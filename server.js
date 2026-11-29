@@ -29,6 +29,8 @@ const MAX_RACE_LAPS = 20;
 
 const app = express();
 app.set('trust proxy', 1);       // (behind Render's proxy: each player's own address, for the accounts' request limits)
+// the privacy page (also at /privacy.html): what the game keeps about you, for Google's sign-in settings too
+app.get('/privacy', function (req, res) { res.sendFile(path.join(__dirname, 'public', 'privacy.html')); });
 app.use(express.static(path.join(__dirname, 'public')));
 app.use('/shared', express.static(path.join(__dirname, 'shared')));
 app.get('/healthz', function (req, res) { res.send('ok'); });
@@ -66,6 +68,11 @@ function newKey() { return crypto.randomBytes(12).toString('hex'); }
 function cleanName(n) {
   const s = String(n || '').replace(/[<>&"'`\\]/g, '').replace(/\s+/g, ' ').trim().slice(0, 16);
   return s || 'Player';
+}
+/* The name shown in a room: names with "Top-Down GP" or "Odd Hours" in them are only for the game's owner. */
+function roomName(socket, n) {
+  const s = cleanName(n);
+  return F1.nameReserved(s) && !socket.data.owner ? 'Player' : s;
 }
 /* The private id a browser keeps for itself, so the season knows you when you come back. */
 function cleanToken(t) {
@@ -624,7 +631,7 @@ function joinRoom(socket, room, name, token, asHost) {
   leaveRoom(socket);
   socket.join(room.code);
   socket.data.room = room.code;
-  const p = { id: socket.id, name: cleanName(name), driverId: null, token: cleanToken(token), eid: null };
+  const p = { id: socket.id, name: roomName(socket, name), driverId: null, token: cleanToken(token), eid: null };
   room.players.set(socket.id, p);
   if (asHost) room.hostId = socket.id;
   if (room.season) seatPlayer(room, p);

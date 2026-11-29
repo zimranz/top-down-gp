@@ -888,21 +888,33 @@
         wet: wet, rain: rain, ld: ld, frame: frame, dt: dt, vc: vc, vr: vr });
     }
 
-    // skid marks (the shape is made again only when marks are added, or the view has moved a fair way: the marks
-    // a little beyond the view are in it too)
+    // skid marks: one shape for all the marks around the view (made again only when the view has moved a fair way,
+    // or when the oldest marks are let go), and a small one for the marks added since (version 18: a car sliding,
+    // on the grass say, adds marks every picture - making the big shape again every picture, up to 3,000 marks, was
+    // work enough to make the game jerky)
     if (this.skids.length) {
-      const sb = this.skidBox;
-      if (!sb || sb.n !== this.skidAdds || Math.abs(vc[0] - sb.x) > vr * 0.3 || Math.abs(vc[1] - sb.y) > vr * 0.3 || vr > sb.r) {
-        const sk = new Path2D(), R2 = vr * 1.3;
-        for (let i = 0; i < this.skids.length; i++) {
-          const s = this.skids[i];
+      let sb = this.skidBox;
+      const SK = this.skids, R2 = vr * 1.3;
+      const add = function (path, from) {
+        for (let i = from; i < SK.length; i++) {
+          const s = SK[i];
           if (Math.abs(s[0] - vc[0]) > R2 || Math.abs(s[1] - vc[1]) > R2) continue;
-          sk.moveTo(s[0], s[1]); sk.lineTo(s[2], s[3]);
+          path.moveTo(s[0], s[1]); path.lineTo(s[2], s[3]);
         }
-        this.skidBox = { n: this.skidAdds, x: vc[0], y: vc[1], r: vr * 1.3 - vr * 0.3, path: sk };
+      };
+      if (!sb || sb.cut !== this.skidCut || SK.length < sb.upTo || SK.length - sb.upTo > 160 ||
+          Math.abs(vc[0] - sb.x) > vr * 0.3 || Math.abs(vc[1] - sb.y) > vr * 0.3 || vr > sb.r) {
+        const sk = new Path2D();
+        add(sk, 0);
+        sb = this.skidBox = { cut: this.skidCut, upTo: SK.length, x: vc[0], y: vc[1], r: vr * 1.3 - vr * 0.3, path: sk, fresh: null, freshTo: SK.length };
+      } else if (sb.freshTo !== SK.length) {
+        sb.fresh = new Path2D();
+        add(sb.fresh, sb.upTo);
+        sb.freshTo = SK.length;
       }
       ctx.strokeStyle = 'rgba(15,15,15,0.33)'; ctx.lineWidth = 0.34; ctx.lineCap = 'round';
-      ctx.stroke(this.skidBox.path);
+      ctx.stroke(sb.path);
+      if (sb.fresh) ctx.stroke(sb.fresh);
     }
 
     // night: floodlight posts behind the barriers, each with a pool of light
@@ -1167,11 +1179,12 @@
     this.stat = { painted: 0, made: 0, paintMs: 0, missed: 0, frames: 0, tiled: 0 };
   }
   /* A tile keeps up to six pictures: the dry ground and the wet ground (v = 0, 1), each sharp and, if needed, at 71 %
-     and 50 % of the pixels (l = 0, 1, 2). c[v * 3 + l]; u: the picture each was last used in. */
+     and 50 % of the pixels (l = 0, 1, 2). c[v * 3 + l]; u: the picture each was last used in. And on a damp track a
+     seventh, c[6]: the dry and the wet picture blended as much as the track is wet (mw), at level ml (see blend). */
   Tiles.prototype.get = function (ix, iy, make) {
     const k = (ix + 32768) * 65536 + (iy + 32768);
     let t = this.map.get(k);
-    if (!t && make) { t = { ix: ix, iy: iy, k: k, c: [null, null, null, null, null, null], u: [0, 0, 0, 0, 0, 0] }; this.map.set(k, t); }
+    if (!t && make) { t = { ix: ix, iy: iy, k: k, c: [null, null, null, null, null, null, null], u: [0, 0, 0, 0, 0, 0, 0], mw: -1, ml: -1 }; this.map.set(k, t); }
     return t;
   };
   Tiles.prototype.canvas = function (l) {
@@ -1227,15 +1240,16 @@
     return true;
   };
   Tiles.prototype.free = function (t, i) {
-    const cv = t.c[i];
+    const cv = t.c[i], pl = i === 6 ? t.ml : i % 3;
     t.c[i] = null;
+    if (i === 6) { t.mw = -1; t.ml = -1; }
     this.bytes -= cv.width * cv.height * 4;
-    if (this.pool[i % 3].length < 8) this.pool[i % 3].push(cv); else cv.width = cv.height = 0;
-    for (let q = 0; q < 6; q++) if (t.c[q]) return;
+    if (this.pool[pl].length < 8) this.pool[pl].push(cv); else cv.width = cv.height = 0;
+    for (let q = 0; q < 7; q++) if (t.c[q]) return;
     this.map.delete(t.k);
   };
   Tiles.prototype.drop = function () {
-    this.map.forEach(function (t) { for (let q = 0; q < 6; q++) if (t.c[q]) t.c[q].width = t.c[q].height = 0; });
+    this.map.forEach(function (t) { for (let q = 0; q < 7; q++) if (t.c[q]) t.c[q].width = t.c[q].height = 0; });
     this.map.clear(); this.bytes = 0;
     this.pool.forEach(function (p) { p.forEach(function (cv) { cv.width = cv.height = 0; }); p.length = 0; });
   };
@@ -1320,25 +1334,29 @@
         t.u[v * 3 + l] = n;
       }
     };
-    if (needDry) layDown(ctx, 0);
     if (needWet && needDry) {
-      /* A partly wet track: the wet pictures go into a layer of their own first, fully, and that layer then over the
-         dry ones as much as the track is wet. (Laid straight over them, see-through, the overlaps between neighbouring
-         tiles would get the wet tint twice: a grid of darker lines, the squares showing.) */
-      const cv = ctx.canvas, W = cv.width, H = cv.height;
-      let lc = R.wetLayer;
-      if (!lc) lc = R.wetLayer = document.createElement('canvas');
-      if (lc.width !== W || lc.height !== H) { lc.width = W; lc.height = H; }
-      const lg = lc.getContext('2d');
-      lg.setTransform(1, 0, 0, 1, 0, 0);
-      lg.clearRect(0, 0, W, H);
-      lg.setTransform(ctx.getTransform());
-      lg.imageSmoothingEnabled = true; lg.imageSmoothingQuality = 'low';
-      layDown(lg, 1);
-      ctx.setTransform(1, 0, 0, 1, 0, 0);
-      ctx.globalAlpha = wa;
-      ctx.drawImage(lc, 0, 0);
-    } else if (needWet) layDown(ctx, 1);             // (soaked: the wet pictures alone, not see-through)
+      /* A partly wet track (version 18): each tile's dry and wet pictures blended into one, as much as the track is
+         wet, and those laid down like the dry ones. (Up to version 17 the wet pictures went into a layer of their own
+         the size of the screen, every picture, and that layer over the dry ones: the same look, but nearly twice the
+         work for the graphics chip, so light rain made the game jerky. Laid straight over the dry ones, see-through,
+         the overlaps between neighbouring tiles would get the wet tint twice: a grid of darker lines.) The blend is
+         made again when the track's wetness has changed by a step (1/40), a few tiles a picture. */
+      const wq = Math.round(wa * 40) / 40;
+      let redo = 0;
+      for (let i = 0; i < vis.length; i++) {
+        const t = vis[i];
+        if (!t.c[6] || t.ml !== l) this.blend(t, l, wq);
+        else if (t.mw !== wq && redo < 6) { this.blend(t, l, wq); redo++; }
+      }
+      for (let i = 0; i < vis.length; i++) {
+        const t = vis[i];
+        ctx.drawImage(t.c[6], sx, sx, sw, sw, t.ix * TS - e, t.iy * TS - e, TS + 2 * e, TS + 2 * e);
+        t.u[6] = n; t.u[l] = n; t.u[3 + l] = n;
+      }
+    } else {
+      if (needDry) layDown(ctx, 0);
+      else if (needWet) layDown(ctx, 1);             // (soaked: the wet pictures alone, not see-through)
+    }
     ctx.restore();
     this.stat.tiled++;
     // paint ahead
@@ -1376,18 +1394,33 @@
       if (wetToo && !t.c[3 + l] && done < most) { this.ready(t, l, 1, false); done++; }
     }
   };
+  /* Tile t's dry and wet pictures (level l, both there) blended into one: the wet one over the dry one as much as the
+     track is wet (w). */
+  Tiles.prototype.blend = function (t, l, w) {
+    let cv = t.c[6];
+    if (cv && t.ml !== l) { this.free(t, 6); cv = null; }
+    if (!cv) { cv = this.canvas(l); this.bytes += cv.width * cv.height * 4; }
+    const g = cv.getContext('2d');
+    g.globalCompositeOperation = 'copy';
+    g.drawImage(t.c[l], 0, 0);
+    g.globalCompositeOperation = 'source-over';
+    g.globalAlpha = w;
+    g.drawImage(t.c[3 + l], 0, 0);
+    g.globalAlpha = 1;
+    t.c[6] = cv; t.ml = l; t.mw = w; t.u[6] = this.n;
+    this.stat.blended = (this.stat.blended || 0) + 1;
+  };
   /* Too much memory: let go of the pictures used longest ago (never ones in this picture). */
   Tiles.prototype.evict = function () {
     const n = this.n, all = [];
-    this.map.forEach(function (t) { for (let q = 0; q < 6; q++) if (t.c[q] && t.u[q] < n) all.push([t.u[q], q, t]); });
+    this.map.forEach(function (t) { for (let q = 0; q < 7; q++) if (t.c[q] && t.u[q] < n) all.push([t.u[q], q, t]); });
     all.sort(function (a, b) { return a[0] - b[0]; });
     for (let i = 0; i < all.length && this.bytes > this.limit() * 0.8; i++) this.free(all[i][2], all[i][1]);
   };
   /* Dry for a while: the wet pictures are let go. */
   Tiles.prototype.dropWet = function () {
-    if (this.R.wetLayer) { this.R.wetLayer.width = this.R.wetLayer.height = 0; this.R.wetLayer = null; }
     const self = this, list = [];
-    this.map.forEach(function (t) { for (let q = 3; q < 6; q++) if (t.c[q]) list.push([t, q]); });
+    this.map.forEach(function (t) { for (let q = 3; q < 7; q++) if (t.c[q]) list.push([t, q]); });
     for (let i = 0; i < list.length; i++) self.free(list[i][0], list[i][1]);
   };
   /* How far from the middle of the screen the camera can see, in metres, when zoomed right out (at top speed). */
@@ -1396,11 +1429,12 @@
     return Math.hypot(R.w, R.h) / 2 / (0.7 * (R.camBase || R.cam.z));
   };
   /* The memory the tiles may use: 192 MB (64 on a phone), or more if the screen needs it (about twice the tiles
-     around the camera when zoomed right out, so the ones painted ahead are never let go before they are used); twice
-     that while the wet pictures are kept too. At most 1 GB (320 MB on a phone or tablet). */
+     around the camera when zoomed right out, so the ones painted ahead are never let go before they are used); three
+     times that while the wet pictures are kept too (dry, wet and, on a damp track, the two blended). At most 1 GB
+     (320 MB on a phone or tablet). */
   Tiles.prototype.limit = function () {
     const r = this.reach() + this.TS * 0.75, n = Math.PI * r * r / (this.TS * this.TS) * 1.3;
-    return Math.min(TILE_CAP_MB * 1048576, Math.max(TILE_MB * 1048576, 2 * n * Math.pow(TILE_PX[0] + 2 * TILE_PAD, 2) * 4) * (this.wetMode ? 2 : 1));
+    return Math.min(TILE_CAP_MB * 1048576, Math.max(TILE_MB * 1048576, 2 * n * Math.pow(TILE_PX[0] + 2 * TILE_PAD, 2) * 4) * (this.wetMode ? 3 : 1));
   };
 
   /* Lay down the ground from the stored tiles (made the first time they are needed). false: not ready this time. */
@@ -2317,7 +2351,8 @@
     if (Math.abs(vl) > 2.4 && sp > 4) {
       this.skidAdds = (this.skidAdds || 0) + 1;
       this.skids.push([prev[0][0], prev[0][1], rl[0], rl[1]], [prev[1][0], prev[1][1], rr[0], rr[1]]);
-      if (this.skids.length > 3000) this.skids.splice(0, this.skids.length - 3000);
+      // (the oldest let go 300 at a time: each time, the marks' shape is made again)
+      if (this.skids.length > 3300) { this.skids.splice(0, this.skids.length - 3000); this.skidCut = (this.skidCut || 0) + 1; }
     }
     if (c.lock && sp > 6) {
       // locked front tyres: flat-spot marks and white smoke
@@ -2835,6 +2870,7 @@
     const mcx = W / 2, mfit = !!TL;
     const mroom = mfit ? 2 * Math.min(W / 2 - (12 + (compact ? 150 : 214) + 8), TL.pause.x - 8 - W / 2) : 0;
     let my2 = hud.resume ? 152 : hud.lights !== undefined && hud.lights !== null ? 128 : phone ? 12 : 26;
+    if (hud.msgTop > 0) my2 = Math.max(my2, hud.msgTop + (phone ? 5 : 8));      // (under the daily challenge box)
     if (hud.msgs) {
       // a phone shows the two newest, so the road ahead stays in view
       const list = phone && hud.msgs.length > 2 ? hud.msgs.slice(-2) : hud.msgs;

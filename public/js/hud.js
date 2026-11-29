@@ -63,6 +63,23 @@
       if (e.id === myId) msgs.add('JUMP START', { sub: '5-second penalty: wait for the lights to go out', sign: 'pen', big: true, from: 'rc', key: 'jump', dur: 6000 });
       else msgs.add('JUMP START  ' + codeOf(e.id), { sub: '5-second penalty', color: '#ffd600', key: 'pen', dur: 3500 });
     }
+    else if (e.k === 'gb') {
+      // places gained with all four wheels off the track: give them back, or a penalty
+      if (e.id === myId) {
+        const who = e.ids.map(codeOf);
+        const what = who.length === 1 ? 'GIVE THE PLACE BACK TO ' + who[0] : 'GIVE ' + who.length + ' PLACES BACK';
+        msgs.add(what + ' \u2014 ' + e.left + ' s', { sub: (who.length > 1 ? 'Let ' + who.join(' and ') + ' past' : 'Let them past') + ': you gained ' + (who.length > 1 ? 'places' : 'the place') + ' off the track (or ' + (10 + 5 * (who.length - 1)) + ' s penalty)', sign: 'warn', from: 'rc', key: 'gb', dur: 5200 });
+      }
+    }
+    else if (e.k === 'gbDone' && e.id === myId) msgs.add('POSITION GIVEN BACK', { sub: 'No penalty', color: '#19c94a', from: 'rc', key: 'gb', dur: 3500 });
+    else if (e.k === 'gbPen') {
+      if (e.id === myId) msgs.add(e.pen + ' SECOND PENALTY', { sub: (e.n > 1 ? e.n + ' places' : 'A place') + ' gained off the track and not given back: added to your race time', sign: 'pen', from: 'rc', key: 'gb', dur: 6000 });
+      else msgs.add('PENALTY  ' + codeOf(e.id), { sub: e.pen + ' seconds: gained a place off the track', color: '#ffd600', key: 'pen', dur: 3000 });
+    }
+    else if (e.k === 'lap' && e.del && e.id === myId) {
+      // all four wheels off on this lap (F1's rule): the time doesn't count as a best lap
+      msgs.add('LAP ' + e.n + '   ' + F1.fmtLap(e.t), { sub: 'LAP TIME DELETED \u00b7 ALL FOUR WHEELS OFF THE TRACK', color: '#9aa0a8', subColor: '#ff9a3c', key: 'mylap', dur: 4500 });
+    }
     else if (e.k === 'lap') {
       if (e.id === myId) {
         // e.record = beat the personal best saved for this track; e.ttRank = place in your time trial best laps
@@ -106,7 +123,7 @@
     }
   };
   SectorTracker.prototype.onLap = function (e) {
-    if (e.sec && !e.pen && e.t < this.sessLap) { this.sessLap = e.t; this.sess = e.sec; }
+    if (e.sec && !e.pen && !e.del && e.t < this.sessLap) { this.sessLap = e.t; this.sess = e.sec; }
   };
   SectorTracker.prototype.view = function () {
     if (this.clearAt && performance.now() > this.clearAt) { this.cols = [null, null, null]; this.clearAt = 0; }
@@ -281,6 +298,32 @@
     msgs.add('THIN AIR', { sub: 'Mexico City is 2,200 m up: faster on the straights, less grip in the corners', color: '#3fb6ff', from: 'eng', key: 'air', dur: 5500 });
   }
 
-  window.HUD = { eventMessage: eventMessage, build: buildHud, bankHint: bankHint, airHint: airHint, GapTracker: GapTracker };
+  /* Version 18: your reaction time at the start of a race, from lights out (as this screen showed them) to pressing the
+     throttle. Kept in your race starts (Starts, util.js) and told to you by your engineer. A jump start is kept as a jump
+     start (race control's message says so). info: { track, kind ('gp', 'champ', 'online', 'daily'), round } */
+  const RCOL = { pur: '#c58bff', grn: '#19c94a', yel: '#ffd600', org: '#ff9a3c' };
+  function StartWatch(info) { this.info = info; this.at = null; this.last = 0; this.done = false; }
+  StartWatch.prototype.event = function (e, myId) {
+    if (this.done) return;
+    if (e.k === 'jump' && e.id === myId) { this.done = true; window.Starts.add(Object.assign({}, this.info, { t: null })); }
+    else if (e.k === 'lightsOut' && this.at === null) this.at = this.last = performance.now();
+  };
+  // each step, with your controls: the first press of the throttle after lights out
+  StartWatch.prototype.input = function (inp, msgs) {
+    if (this.done || this.at === null) return;
+    const now = performance.now();
+    if (now - this.last > 300) { this.done = true; return; }          // (paused, or away from the game meanwhile: no time)
+    this.last = now;
+    if (!(inp.throttle > 0.3)) return;
+    this.done = true;
+    const pressed = window.Input.thrAt > 0 ? Math.min(window.Input.thrAt, now) : now;
+    if (pressed < this.at || now - this.at > 9000) return;             // (held from before the lights went out, or never really started)
+    const t = Math.round(pressed - this.at) / 1000, prev = window.Starts.add(Object.assign({}, this.info, { t: t }));
+    if (prev !== null && t < prev) msgs.add('NEW BEST REACTION  ' + t.toFixed(3) + ' s', { sub: 'Quickest start you have made', color: RCOL.pur, from: 'eng', key: 'react', dur: 8000, quiet: true });
+    else msgs.add('REACTION  ' + t.toFixed(3) + ' s', { sub: window.Starts.word(t) + ' start' + (prev !== null ? '  \u00b7  your best is ' + prev.toFixed(3) + ' s' : ''),
+      color: RCOL[window.Starts.band(t, false)], from: 'eng', key: 'react', dur: 8000, quiet: true });
+  };
+
+  window.HUD = { eventMessage: eventMessage, build: buildHud, bankHint: bankHint, airHint: airHint, GapTracker: GapTracker, StartWatch: StartWatch };
   window.SectorTracker = SectorTracker;
 })();

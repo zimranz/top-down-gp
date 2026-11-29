@@ -39,6 +39,9 @@
     info.entries.forEach(function (e) { self.entries[e.id] = e; });
     const mine = info.entries.find(function (e) { return e.owner === net.id(); });
     this.myId = mine ? mine.id : null;
+    // your reaction time at the start of a race (see HUD.StartWatch); a championship's title starts 'R3 '
+    const rd = /^R(\d+) /.exec(info.title || '');
+    this.startWatch = info.type === 'race' && this.myId !== null ? new window.HUD.StartWatch({ track: info.track, kind: 'online', round: rd ? Number(rd[1]) : 0 }) : null;
     this.remote = {};
     this.own = null;
     this.ownPrev = null;
@@ -322,8 +325,9 @@
     const self = this;
     for (let i = 0; i < evs.length; i++) {
       const e = evs[i];
+      if (this.startWatch) this.startWatch.event(e, this.myId);
       if (e.k === 'sec' && e.id === this.myId) this.sectors.onSector(e, this.msgs);
-      if (e.k === 'lap' && e.id === this.myId) {
+      if (e.k === 'lap' && e.id === this.myId && !e.del) {      // (a deleted lap: all four wheels off - not kept)
         e.record = window.PB.offer(this.T.id, e.t, this.code(this.myId), e.pen ? null : e.sec);
         this.sectors.onLap(e);
       }
@@ -337,6 +341,7 @@
     const own = this.own;
     if (this.frozen || this.myId === null || !own || own.out || this.ended) return;
     const inp = window.Input.sample(DT);
+    if (this.startWatch) this.startWatch.input(inp, this.msgs);
     this.seq++;
     if (this.goOut) { inp.garageOut = true; this.goOut = false; }        // the garage's "Go back out" button
     // the starting tyres are picked on the grid only: after the start the next pick is for a pit stop

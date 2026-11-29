@@ -606,6 +606,8 @@
       } else if (e.k === 'tl' && e.id === myId) { if (e.pen) this.rcPenalty(); else this.rcWarn(); }
       else if (e.k === 'jump' && e.id === myId) this.rcPenalty();
       else if (e.k === 'noStop' && e.id === myId) this.rcPenalty();
+      else if (e.k === 'gb' && e.id === myId && e.left >= 20) this.rcWarn();
+      else if (e.k === 'gbPen' && e.id === myId) this.rcPenalty();
       else if (e.k === 'finish' && e.id === myId) this.chequered();
       else if (e.k === 'chequered' && myId === null) this.chequered();
     }

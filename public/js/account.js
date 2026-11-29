@@ -30,7 +30,7 @@
     return fetch('/api' + path, { method: method, headers: h, body: body ? JSON.stringify(body) : undefined }).then(function (r) {
       return r.json().catch(function () { return {}; }).then(function (j) {
         if (r.status === 401 && Account.token && path !== '/signin') { forget(); refreshAll(); }
-        if (!r.ok) { const e = new Error(j.error || 'The server did not answer'); e.status = r.status; throw e; }
+        if (!r.ok) { const e = new Error(j.error || 'The server did not answer'); e.status = r.status; e.data = j; throw e; }
         return j;
       });
     });
@@ -39,18 +39,39 @@
     Account.token = null; Account.me = null; Account.friends = null; Account.sel = null;
     store('topdowngp.session', null); store('topdowngp.me', null);
   }
+  /* Is sign-in on? Asked when the page opens. No answer (the server may be waking up after a quiet spell, or the
+     connection is down): "Connecting…", and asked again a few seconds later (never taken as "sign-in is off"). */
+  let starting = null, cfgTries = 0, meTries = 0;
   Account.start = function () {
-    return fetch('/api/config').then(function (r) { return r.json(); }).catch(function () { return { signIn: false }; }).then(function (c) {
-      Account.cfg = c || { signIn: false };
-      if (Account.signedIn()) {
-        api('GET', '/me').then(function (j) { setMe(j.me); hello(); syncDaily(); pushStats(true); }).catch(function () { /* (offline) */ });
-      }
+    if (starting) return starting;
+    starting = fetch('/api/config').then(function (r) { if (!r.ok) throw new Error('no answer'); return r.json(); }).then(function (c) {
+      starting = null; cfgTries = 0;
+      Account.cfg = c && typeof c.signIn === 'boolean' ? c : { signIn: false };
+      if (Account.signedIn()) loadMe();
       refreshAll();
+    }, function () {
+      starting = null; cfgTries++;
+      Account.cfg = null;
+      refreshAll();
+      setTimeout(Account.start, Math.min(30000, 2000 * cfgTries));
     });
+    return starting;
   };
+  // (opening Friends, the board or the Account tab while it is still connecting: ask again now)
+  Account.ensure = function () { if (!Account.cfg) Account.start(); };
+  function loadMe() {
+    api('GET', '/me').then(function (j) { meTries = 0; setMe(j.me); hello(); syncDaily(); pushStats(true); refreshAll(); }).catch(function (e) {
+      // (the server still waking up, or offline: try again in a little while; signed out (401) is handled in api)
+      if (e.status !== 401 && meTries < 6) { meTries++; setTimeout(loadMe, 4000 * meTries); }
+    });
+  }
   function setMe(m) {
     if (!m) return;
+    const renamed = m.renamed;
+    if (renamed) { m = Object.assign({}, m); delete m.renamed; }
     Account.me = m; store('topdowngp.me', m);
+    // (your name was taken by a player who signed up first, or it is a blocked name: changed on the server)
+    if (renamed) setTimeout(function () { Account.nameFix({ kind: F1.nameReserved(renamed) ? 'blocked' : 'taken', name: renamed, now: m.name }); }, 400);
     const S = window.Settings;
     if (S && S.data.name !== m.name) { S.data.name = m.name; S.save(); if (Account.hooks.nameChanged) Account.hooks.nameChanged(m.name); }
   }
@@ -96,6 +117,8 @@
       Account.token = j.token; store('topdowngp.session', j.token);
       setMe(j.me);
       Account.hooks.toast('Signed in as ' + j.me.name);
+      // (the name you use in the game is taken, or blocked: you have another one for now)
+      if (j.taken || j.blocked) Account.nameFix({ kind: j.blocked ? 'blocked' : 'taken', name: j.taken || j.blocked, now: j.me.name });
       hello(); syncDaily(); pushStats(true);
       refreshAll();
     }).catch(function (e) { Account.hooks.toast(e.message || 'Sign-in did not work'); });
@@ -119,8 +142,58 @@
     else go();
   };
   Account.rename = function (name) {
-    if (!Account.signedIn()) return Promise.resolve();
-    return api('POST', '/me', { name: name }).then(function (j) { setMe(j.me); refreshAll(); }).catch(function (e) { Account.hooks.toast(e.message); });
+    if (!Account.signedIn()) return Promise.resolve(false);
+    return api('POST', '/me', { name: name }).then(function (j) { setMe(j.me); refreshAll(); return true; }).catch(function (e) {
+      const d = e.data || {};
+      if (e.status === 409 && (d.taken || d.blocked)) Account.nameFix({ kind: d.blocked ? 'blocked' : 'taken', name: d.taken || d.blocked, suggestion: d.suggestion, keep: Account.me && Account.me.name });
+      else Account.hooks.toast(e.message);
+      refreshAll();
+      return false;
+    });
+  };
+  /* A name you want to use while not signed in (online rooms): names with "Top-Down GP" or "Odd Hours" in them are
+     blocked (shows why). True if it can be used. */
+  Account.nameOk = function (name, keep, use) {
+    if (!F1.nameReserved(name) || (Account.me && Account.me.owner && Account.signedIn())) return true;
+    Account.nameFix({ kind: 'blocked', name: name, keep: keep, local: use });
+    return false;
+  };
+  /* The message when a name is taken or blocked.
+     o: { kind: 'taken' | 'blocked', name: the name asked for,
+          suggestion: a free name to use (taken, when changing your name), keep: your name now (a button to keep it),
+          now: the name the server gave you instead (after signing in, or changed on the server),
+          local: not signed in: function (name) that uses the new name }. */
+  Account.nameFix = function (o) {
+    const box = $('namefix');
+    if (!box) return;
+    const Q = function (n) { return '\u201c' + n + '\u201d'; };
+    const blockedWhy = 'Names with \u201cTop-Down GP\u201d or \u201cOdd Hours\u201d in them can\u2019t be used';
+    $('nf-title').textContent = Q(o.name) + (o.kind === 'blocked' ? ' can\u2019t be used' : ' is taken');
+    $('nf-text').textContent = o.kind === 'blocked'
+      ? (o.now ? blockedWhy + ', so for now you are ' + Q(o.now) + '. Keep it, or type a different name.' : blockedWhy + '. Pick a different name.')
+      : (o.now ? 'Someone else already has that name, so for now you are ' + Q(o.now) + '. Keep it, or add something to your name.'
+        : 'Someone else already has that name. Use the one below, or add something to yours.');
+    const use = $('nf-use'), keep = $('nf-keep'), inp = $('nf-input'), save = $('nf-save');
+    const close = function () { box.classList.add('hidden'); refreshAll(); };
+    const first = o.now || o.suggestion;
+    use.classList.toggle('hidden', !first);
+    if (first) use.textContent = (o.now ? 'Keep ' : 'Use ') + Q(first);
+    use.onclick = function () { if (o.now) close(); else { close(); Account.rename(o.suggestion); } };
+    keep.classList.toggle('hidden', !o.keep || !!o.now);
+    if (o.keep) keep.textContent = 'Keep ' + Q(o.keep);
+    keep.onclick = close;
+    $('nf-note').classList.toggle('hidden', !o.now);
+    inp.value = o.kind === 'taken' ? o.name + ' ' : '';
+    const go = function () {
+      const v = inp.value.replace(/\s+/g, ' ').trim().slice(0, 16);
+      if (!v) { inp.focus(); return; }
+      if (o.local) { if (F1.nameReserved(v)) { inp.select(); return; } close(); o.local(v); return; }
+      close(); Account.rename(v);
+    };
+    save.onclick = go;
+    inp.onkeydown = function (e) { if (e.key === 'Enter') { e.preventDefault(); go(); } else if (e.key === 'Escape') { e.preventDefault(); close(); } };
+    box.classList.remove('hidden');
+    setTimeout(function () { try { inp.focus(); const n = inp.value.length; inp.setSelectionRange(n, n); } catch (e) { /* ignore */ } }, 60);
   };
 
   // ------------------------------------------------------------- your results on the server
@@ -174,7 +247,7 @@
     box.innerHTML = '';
     box.appendChild(el('h3', null, 'Today’s board'));
     if (!Account.on()) {
-      box.appendChild(el('p', 'mu', Account.cfg ? 'The board and friends need sign-in, which is not switched on for this game yet.' : 'Loading…'));
+      box.appendChild(el('p', 'mu', Account.cfg ? 'The board and friends need sign-in, which is not switched on for this game yet.' : 'Connecting…'));
       return;
     }
     if (!Account.signedIn()) {
@@ -276,7 +349,7 @@
     left.innerHTML = ''; right.innerHTML = '';
     if (!Account.on()) {
       left.appendChild(el('h3', null, 'Friends'));
-      left.appendChild(el('p', 'mu', Account.cfg ? 'Friends need sign-in, which is not switched on for this game yet.' : 'Loading…'));
+      left.appendChild(el('p', 'mu', Account.cfg ? 'Friends need sign-in, which is not switched on for this game yet.' : 'Connecting…'));
       canDo(right);
       return;
     }
@@ -373,8 +446,29 @@
     const box = $('set-page-account');
     if (!box) return;
     box.innerHTML = '';
+    signInPart(box);
+    progressPart(box);
+  };
+  /* Your progress on this device, to a file and back (version 18): Back up my progress / Restore from a file. */
+  function progressPart(box) {
+    const sec = el('div', 'acct-progress');
+    sec.appendChild(el('h3', 'acct-h', 'Your progress on this device'));
+    const br = el('div', 'acct-row acct-btns');
+    const bk = el('button', 'btn', 'Back up my progress'); bk.type = 'button'; bk.id = 'acct-backup';
+    bk.addEventListener('click', function () { window.Backup.save(); });
+    const rs = el('button', 'btn', 'Restore from a file'); rs.type = 'button'; rs.id = 'acct-restore';
+    rs.addEventListener('click', function () { window.Backup.pick(); });
+    br.append(bk, rs);
+    sec.appendChild(br);
+    const note = el('p', 'note', 'Saves your lap times and ghosts, career, achievements, daily results, start times and settings to a file. Restore puts them back, on this device or another one. ');
+    const pv = el('a', null, 'Privacy'); pv.href = '/privacy'; pv.target = '_blank'; pv.rel = 'noopener';
+    note.appendChild(pv);
+    sec.appendChild(note);
+    box.appendChild(sec);
+  }
+  function signInPart(box) {
     if (!Account.on()) {
-      box.appendChild(el('p', 'note', Account.cfg ? 'Sign-in is not switched on for this game yet. The daily challenge works without it; the board and friends need it.' : 'Loading…'));
+      box.appendChild(el('p', 'note', Account.cfg ? 'Sign-in is not switched on for this game yet. The daily challenge works without it; the board and friends need it.' : 'Connecting…'));
       return;
     }
     if (!Account.signedIn()) {
@@ -405,10 +499,25 @@
     br.append(so, del);
     box.appendChild(br);
     box.appendChild(el('p', 'note', 'Your email is never stored or shown.'));
-  };
+  }
 
+  /* The home screen: signed in or not (tap: Settings, Account). Hidden when sign-in is not switched on. */
+  Account.renderHome = function () {
+    const b = $('home-acct');
+    if (!b) return;
+    const st = !Account.cfg ? 'wait' : !Account.cfg.signIn ? 'off' : Account.signedIn() ? (Account.me ? 'in' : 'wait') : 'out';
+    b.classList.toggle('hidden', st === 'off');
+    b.className = (b.className.replace(/\b(in|out|wait)\b/g, '') + (st === 'off' ? '' : ' ' + st)).replace(/\s+/g, ' ').trim();
+    const t = $('home-acct-t');
+    t.textContent = '';
+    if (st === 'in') t.append('Signed in as ', el('b', null, Account.me.name), el('span', 'g', ' \u00b7 Google'));
+    else if (st === 'out') t.append('Not signed in \u00b7 ', el('span', 'link', 'Sign in'));
+    else t.append('Connecting\u2026');
+    b.setAttribute('aria-label', st === 'in' ? 'Signed in as ' + Account.me.name + ' with Google: open your account' : st === 'out' ? 'Not signed in: sign in with Google' : 'Connecting to the game server');
+  };
   /* Sign-in changed (or the server's answer came): every place that shows it. */
   function refreshAll() {
+    Account.renderHome();
     Account.renderSettings();
     if ($('career') && $('career').classList.contains('active') && $('career-page-friends') && !$('career-page-friends').classList.contains('hidden')) Account.openFriends();
     else Account.renderFriends();

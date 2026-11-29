@@ -718,6 +718,7 @@
   function updateDailyButton() { $('home-daily-sub').textContent = DailyUI.homeLine(); }
   /* The challenge screen: today's challenge (a new day while it is open: the new one), and the board. */
   function openDaily() {
+    window.Account.ensure();
     dailyCh = Daily.today();
     if (!dailyCh) { toast('The daily challenge is not available'); return; }
     DailyUI.render(dailyCh);
@@ -767,6 +768,13 @@
     nameChanged: function (n) { $('online-name').value = n; },
     changed: function () { fitSetPages(); }
   });
+  // Back up / Restore (Settings, Account): messages and the "are you sure?" box from here
+  Object.assign(window.Backup.hooks, {
+    toast: function (t) { toast(t); },
+    confirm: function (o) { askConfirm({ title: o.title, text: o.text, yes: o.yes, no: 'Cancel', onYes: o.go }); }
+  });
+  // the sign-in status on the home screen: opens Settings, Account
+  $('home-acct').addEventListener('click', function () { window.Account.ensure(); openSettings(); $('set-tab-account').click(); });
   $('daily-start').addEventListener('click', function () { fsGate(startDaily); });
   $('dres-again').addEventListener('click', function () { $('dres').classList.add('hidden'); fsGate(startDaily); });
   $('dres-back').addEventListener('click', function () { stopDaily(); goHome(); openDaily(); });
@@ -854,6 +862,7 @@
       weather: gp.champ ? o.weather === true : o.weather !== false,
       laps: type === 'race' ? o.raceLaps : type === 'quali' ? o.qualiLaps : o[stage],
       title: round ? 'R' + round + ' ' + STAGE_NAME[stage].toUpperCase() : type === 'practice' ? STAGE_NAME[stage].toUpperCase() : null,
+      start: type === 'race' ? { kind: gp.champ ? 'champ' : 'gp', round: round } : null,
       onEnd: function (results, g) {
         if (mode !== 'gp' || game.S.results !== results) return;
         const rev = type === 'quali' && !!o.reverseGrid;
@@ -1211,8 +1220,7 @@
      best finish and time played; and your achievements, in a second tab. */
   let careerTab = 'stats';
   /* New achievements: earned since you last opened the Achievements tab. A badge on Career statistics (home screen) and
-     a dot on the tab until then; the new ones carry a NEW tag while you look at them that time. */
-  let achSeenShown = 0;               // (when they were last seen before this look: for the NEW tags)
+     a dot on the tab until then (the NEW tags on the cards stay for 2 days). */
   function achNewCount() {
     const got = window.Ach.got(), seen = window.Ach.seen();
     return Object.keys(got).filter(function (k) { return got[k] > seen; }).length;
@@ -1225,8 +1233,7 @@
   }
   function showCareerTab(t, focus) {
     if (t === 'ach' && (careerTab !== 'ach' || !$('career').classList.contains('active'))) {
-      // looking at them now: the NEW tags stay for this look, the badge and the dot go
-      achSeenShown = window.Ach.seen();
+      // looking at them now: the badge and the dot go
       window.Ach.markSeen();
       renderAchievements();
       updateAchBadge();
@@ -1242,14 +1249,16 @@
     $('career-page-stats').classList.toggle('hidden', t !== 'stats');
     $('career-page-ach').classList.toggle('hidden', t !== 'ach');
     $('career-page-friends').classList.toggle('hidden', t !== 'friends');
-    if (t === 'friends') window.Account.openFriends();
+    $('career-page-starts').classList.toggle('hidden', t !== 'starts');
+    if (t === 'friends') { window.Account.ensure(); window.Account.openFriends(); }
+    if (t === 'starts') renderStarts();
     const sc = $('career').querySelector('.career-wrap:not(.hidden)');
     if (sc) sc.scrollTop = 0;
   }
   document.querySelectorAll('#career-tabs button').forEach(function (b) {
     b.addEventListener('click', function () { showCareerTab(b.dataset.v); });
     b.addEventListener('keydown', function (e) {
-      const order = ['stats', 'ach', 'friends'], k = order.indexOf(careerTab);
+      const order = ['stats', 'ach', 'friends', 'starts'], k = order.indexOf(careerTab);
       if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') { e.preventDefault(); e.stopPropagation(); showCareerTab(order[(k + (e.key === 'ArrowRight' ? 1 : order.length - 1)) % order.length], true); }
     });
   });
@@ -1306,19 +1315,92 @@
     showCareerTab(tab || 'stats');
     show('career');
   }
+  /* The Starts tab (version 18): your reaction time at lights out. Your best, the average of your last 15 (jump starts
+     left out), how many race starts and jump starts, a chart and the list of your last 15 starts (newest first). */
+  const ST_COL = { pur: '#b36bff', grn: '#19c94a', yel: '#ffd600', org: '#ff9a3c', red: '#ff5a4f' };
+  function stDate(at) { return new Date(at).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }); }
+  function stRace(x) {
+    if (x.kind === 'daily') return 'Daily challenge';
+    if (x.kind === 'online') return x.round ? 'Online championship \u00b7 round ' + x.round : 'Online race';
+    if (x.kind === 'champ') return 'Championship' + (x.round ? ' \u00b7 round ' + x.round : '');
+    return 'Grand Prix';
+  }
+  function stTrack(id, short) { const T = F1.TRACK_DEFS[id]; return T ? (short && T.short) || T.name : '—'; }
+  // the bar chart (oldest on the left); narrow: the version for a phone held upright
+  function stChart(list, bestT, avg, narrow) {
+    const W = narrow ? 360 : 800, H = narrow ? 190 : 210, L = narrow ? 34 : 44, R = 6, T = narrow ? 10 : 18, B = narrow ? 34 : 40, n = ST_SLOTS;
+    const top = list.reduce(function (m, x) { return x.t !== null && x.t > m ? x.t : m; }, 0);
+    const max = top <= 0.4 ? 0.4 : top <= 0.6 ? 0.6 : 1.0, step = max > 0.6 ? 0.2 : 0.1, fs = narrow ? 11 : 12;
+    const y = function (v) { return T + (H - T - B) * (1 - Math.min(v, max) / max); }, bw = (W - L - R) / n;
+    let s = '<svg class="' + (narrow ? 'narrow' : 'wide') + '" viewBox="0 0 ' + W + ' ' + H + '" xmlns="http://www.w3.org/2000/svg" font-family="Titillium Web, sans-serif" aria-hidden="true">';
+    for (let v = 0; v <= max + 1e-9; v += step) s += '<line x1="' + L + '" x2="' + (W - R) + '" y1="' + y(v) + '" y2="' + y(v) + '" stroke="rgba(255,255,255,' + (v ? 0.07 : 0.25) + ')"/><text x="' + (L - 6) + '" y="' + (y(v) + 4) + '" text-anchor="end" font-size="' + fs + '" fill="#8b9098">' + v.toFixed(1) + '</text>';
+    const old = list.slice().reverse();
+    old.forEach(function (r, i) {
+      const x = L + i * bw + bw * 0.16, w = bw * 0.68, t = r.t;
+      if (t === null) {
+        s += '<rect x="' + x + '" y="' + y(max) + '" width="' + w + '" height="' + (y(0) - y(max)) + '" fill="rgba(255,90,79,0.12)" stroke="#ff5a4f" stroke-dasharray="4 3" rx="3"/>';
+        s += '<text x="' + (x + w / 2 + 4) + '" y="' + y(max / 2) + '" text-anchor="middle" font-size="' + (narrow ? 10 : 12) + '" font-weight="800" fill="#ff5a4f" transform="rotate(-90 ' + (x + w / 2 + 4) + ' ' + y(max / 2) + ')">' + (narrow ? 'JUMP' : 'JUMP START') + '</text>';
+      } else {
+        s += '<rect x="' + x + '" y="' + y(t) + '" width="' + w + '" height="' + (y(0) - y(t)) + '" fill="' + ST_COL[window.Starts.band(t, t === bestT)] + '" rx="' + (narrow ? 2 : 3) + '"/>';
+        if (!narrow) s += '<text x="' + (x + w / 2) + '" y="' + (y(t) - 4) + '" text-anchor="middle" font-size="11.5" font-weight="800" fill="#dfe3e8">' + (t < 1 ? t.toFixed(3).slice(1) : t.toFixed(2)) + '</text>';
+      }
+      if (!narrow) s += '<text x="' + (x + w / 2) + '" y="' + (H - B + 16) + '" text-anchor="middle" font-size="11" fill="#8b9098">' + stDate(r.at) + '</text>';
+      if (narrow && i === 0) s += '<text x="' + x + '" y="' + (H - B + 16) + '" text-anchor="start" font-size="' + fs + '" fill="#8b9098">' + stDate(r.at) + '</text>';
+      if (i === old.length - 1) s += '<text x="' + (narrow ? x + w : x + w / 2) + '" y="' + (H - B + (narrow ? 16 : 31)) + '" text-anchor="' + (narrow ? 'end' : 'middle') + '" font-size="' + fs + '" font-weight="800" fill="#cfd3d8">latest</text>';
+    });
+    if (avg !== null) {
+      s += '<line x1="' + L + '" x2="' + (W - R) + '" y1="' + y(avg) + '" y2="' + y(avg) + '" stroke="#ffffff" stroke-width="1.5" stroke-dasharray="6 5" opacity="0.8"/>';
+      s += '<text x="' + (L - 6) + '" y="' + (y(avg) + 4) + '" text-anchor="end" font-size="' + fs + '" font-weight="800" fill="#ffffff">avg</text>';
+    }
+    return s + '</svg>';
+  }
+  const ST_SLOTS = 15;
+  function renderStarts() {
+    const d = window.Starts.load(), list = d.list, cards = $('st-cards');
+    const ok = list.filter(function (x) { return x.t !== null; }).map(function (x) { return x.t; });
+    const avg = ok.length ? ok.reduce(function (a, b) { return a + b; }, 0) / ok.length : null, bestT = d.best ? d.best.t : null;
+    cards.innerHTML = '';
+    const card = function (label, num, unit, where, cls) {
+      const c = el('div', 'stat-card' + (cls ? ' ' + cls : '')), n = el('div', 'num', num);
+      if (unit) n.appendChild(el('small', null, ' ' + unit));
+      c.append(el('div', 'lbl', label), n, el('div', 'where', where));
+      cards.appendChild(c);
+    };
+    card('Best reaction', bestT !== null ? bestT.toFixed(3) : '—', bestT !== null ? 's' : null, d.best ? stTrack(d.best.track, true) + ' \u00b7 ' + stDate(d.best.at) : 'no start yet', bestT !== null ? 'best' : null);
+    card('Average (last ' + ST_SLOTS + ')', avg !== null ? avg.toFixed(3) : '—', avg !== null ? 's' : null, 'jump starts left out');
+    card('Race starts', String(d.n), null, d.since ? 'since ' + stDate(d.since) : 'every race counts');
+    card('Jump starts', String(d.jumps), null, d.lastJump ? 'last one: ' + stDate(d.lastJump) : 'none so far');
+    const chart = $('st-chart'), body = $('st-list');
+    chart.innerHTML = ''; body.innerHTML = '';
+    let empty = $('career-page-starts').querySelector('.st-empty');
+    if (!list.length) {
+      chart.classList.add('hidden'); $('st-scroll').classList.add('hidden');
+      if (!empty) { empty = el('p', 'st-empty', 'No race starts yet. Your reaction time is measured at the start of every race: Grand Prix, Championship, online and the daily race challenges.'); chart.parentNode.insertBefore(empty, chart); }
+      return;
+    }
+    if (empty) empty.remove();
+    chart.classList.remove('hidden'); $('st-scroll').classList.remove('hidden');
+    const key = '<span class="key"><span><i style="background:' + ST_COL.pur + '"></i>your best</span><span><i style="background:' + ST_COL.grn + '"></i>under 0.250</span>' +
+      '<span><i style="background:' + ST_COL.yel + '"></i>0.250 \u2013 0.350</span><span><i style="background:' + ST_COL.org + '"></i>slower</span><span><i style="background:' + ST_COL.red + '"></i>jump start</span>' +
+      (avg !== null ? '<span><i class="avg"></i>your average</span>' : '') + '</span>';
+    chart.innerHTML = '<h3>Your last ' + (list.length === 1 ? 'start' : list.length + ' starts') + ' ' + key + '</h3>' + stChart(list, bestT, avg, false) + stChart(list, bestT, avg, true);
+    list.forEach(function (x) {
+      const cl = window.Starts.band(x.t, x.t !== null && x.t === bestT), tr = el('tr');
+      tr.appendChild(el('td', null, stDate(x.at)));
+      tr.appendChild(el('td', 'drv', stTrack(x.track)));
+      tr.appendChild(el('td', null, stRace(x)));
+      tr.appendChild(el('td', 'r rt ' + cl, x.t === null ? 'JUMP' : x.t.toFixed(3) + ' s'));
+      tr.appendChild(el('td', 'hw ' + cl, x.t === null ? 'Jump start (+5 s)' : x.t === bestT ? 'Your best' : window.Starts.word(x.t)));
+      body.appendChild(tr);
+    });
+  }
   /* The Achievements tab: in groups, unlocked ones in gold; the counted ones still to come show how far you are. */
   const ICON_TROPHY = '<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M7 4h10v3.5A5 5 0 0 1 12 12.5 5 5 0 0 1 7 7.5V4z" fill="currentColor"/>' +
     '<path d="M7 5.5H4.5v1.2A3.3 3.3 0 0 0 7.6 10M17 5.5h2.5v1.2A3.3 3.3 0 0 1 16.4 10" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M10.6 12.3h2.8l.5 3.7h-3.8z" fill="currentColor"/><rect x="7.5" y="16.6" width="9" height="3" rx="1" fill="currentColor"/></svg>';
   const ICON_LOCK = '<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><rect x="5" y="10.5" width="14" height="10" rx="2" fill="currentColor"/>' +
     '<path d="M8 10.5V8a4 4 0 0 1 8 0v2.5" fill="none" stroke="currentColor" stroke-width="2.2"/></svg>';
-  /* "today", "yesterday", "3 days ago" (by the calendar), or the date */
-  function earnedWhen(t) {
-    const day = function (x) { const d = new Date(x); d.setHours(0, 0, 0, 0); return d.getTime(); };
-    const n = Math.round((day(Date.now()) - day(t)) / 86400000);
-    return n <= 0 ? 'today' : n === 1 ? 'yesterday' : n < 7 ? n + ' days ago' : new Date(t).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
-  }
-  /* The Achievements tab: the ones earned in the last week first (newest first, NEW until you have seen them), then
-     the rest in their groups; every earned one says when; the counted ones still to come show how far you are. */
+  /* The Achievements tab: every achievement in its own group; every earned one shows the date it was earned, and a NEW
+     tag for 2 days; the counted ones still to come show how far you are. */
   function renderAchievements(got) {
     const Ach = window.Ach, st = Ach.stats(), wrap = $('ach-groups');
     got = got || Ach.got();
@@ -1336,8 +1418,9 @@
       c.append(ico, txt);
       const goal = Ach.goal(a);
       if (on) {
-        c.appendChild(el('span', 'ach-when', 'Earned ' + earnedWhen(got[a.id])));
-        if (got[a.id] > achSeenShown) { c.classList.add('is-new'); c.appendChild(el('span', 'ach-new', 'NEW')); }
+        // (the date it was earned, always; NEW for 2 days)
+        c.appendChild(el('span', 'ach-when', 'Earned ' + new Date(got[a.id]).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })));
+        if (now - got[a.id] < 2 * 86400000) { c.classList.add('is-new'); c.appendChild(el('span', 'ach-new', 'NEW')); }
       } else if (a.v && goal > 1) {
         const v = Math.min(goal, Math.floor(a.v(st))), bar = el('div', 'ach-bar'), fill = el('i');
         fill.style.width = (100 * v / goal).toFixed(1) + '%';
@@ -1346,18 +1429,9 @@
       }
       return c;
     };
-    // earned in the last 7 days: at the top, newest first (not in their groups then)
-    const recent = Ach.LIST.filter(function (a) { return got[a.id] && now - got[a.id] < 7 * 86400000; })
-      .sort(function (x, y) { return got[y.id] - got[x.id]; });
-    const top = {};
-    if (recent.length) {
-      const grid = el('div', 'ach-grid ach-recent');
-      recent.forEach(function (a) { top[a.id] = true; grid.appendChild(card(a)); });
-      wrap.appendChild(grid);
-    }
+    // (every achievement in its own group: no list of recent ones at the top)
     let grid = null, group = null;
     Ach.LIST.forEach(function (a) {
-      if (top[a.id]) return;
       if (a.group !== group) {
         group = a.group;
         wrap.appendChild(el('h3', 'ach-head', group));
@@ -1454,6 +1528,7 @@
   new MutationObserver(fitSetPages).observe(document.body, { attributes: true, attributeFilter: ['class'] });   // (touch controls switched on)
   function openSettings() {
     const d = Settings.data;
+    window.Account.ensure();
     window.Account.renderSettings();
     $('set-steer').value = d.steering;
     $('set-steer-val').textContent = d.steering;
@@ -1809,8 +1884,15 @@
     ensureNet();
     showFinder(finder.open);
   }
+  /* Your name for an online room. Null when it can't be used (names with "Top-Down GP" or "Odd Hours" in them): the
+     message says why, and the room is not joined. */
   function playerName() {
-    const n = $('online-name').value.trim() || 'Player';
+    const n = $('online-name').value.replace(/\s+/g, ' ').trim() || 'Player';
+    const prev = Settings.data.name || '';
+    if (!window.Account.nameOk(n, prev && !F1.nameReserved(prev) ? prev : null, function (v) { $('online-name').value = v; Settings.data.name = v; Settings.save(); })) {
+      $('online-name').value = prev && !F1.nameReserved(prev) ? prev : '';
+      return null;
+    }
     Settings.data.name = n;
     Settings.save();
     const A = window.Account;
@@ -1820,7 +1902,9 @@
   $('online-create').addEventListener('click', function () {
     const n = ensureNet();
     $('online-error').textContent = '';
-    n.socket.emit('createRoom', { name: playerName(), token: myToken() }, function (res) {
+    const nm = playerName();
+    if (nm === null) return;
+    n.socket.emit('createRoom', { name: nm, token: myToken() }, function (res) {
       if (!res || !res.ok) { $('online-error').textContent = (res && res.error) || 'Could not create a room'; return; }
       history.replaceState(null, '', '?room=' + res.code);
     });
@@ -1831,7 +1915,9 @@
     if (code.length !== 4) { $('online-error').textContent = 'Room codes have 4 characters'; return; }
     $('online-error').textContent = '';
     const sv = OnlineSeason.load();      // your own season's room: you come back as its host
-    n.socket.emit('joinRoom', { code: code, name: playerName(), token: myToken(), key: sv && sv.code === code ? sv.key : undefined }, function (res) {
+    const nm = playerName();
+    if (nm === null) return;
+    n.socket.emit('joinRoom', { code: code, name: nm, token: myToken(), key: sv && sv.code === code ? sv.key : undefined }, function (res) {
       if (!res || !res.ok) { $('online-error').textContent = (res && res.error) || 'Could not join'; return; }
       history.replaceState(null, '', '?room=' + res.code);
     });
@@ -1932,7 +2018,9 @@
     openOnline();
     const n = ensureNet();
     $('online-error').textContent = 'Opening your season…';
-    n.socket.emit('rejoinSeason', { code: sv.code, key: sv.key, season: sv.season, name: playerName(), token: myToken() }, function (res) {
+    const nm = playerName();
+    if (nm === null) return;
+    n.socket.emit('rejoinSeason', { code: sv.code, key: sv.key, season: sv.season, name: nm, token: myToken() }, function (res) {
       if (!res || !res.ok) { $('online-error').textContent = (res && res.error) || 'Could not open the season'; return; }
       $('online-error').textContent = '';
       history.replaceState(null, '', '?room=' + res.code);
@@ -1946,7 +2034,9 @@
     openOnline(fr.code);
     const n = ensureNet();
     $('online-error').textContent = 'Joining the season…';
-    n.socket.emit('joinRoom', { code: fr.code, name: playerName(), token: myToken() }, function (res) {
+    const nm = playerName();
+    if (nm === null) return;
+    n.socket.emit('joinRoom', { code: fr.code, name: nm, token: myToken() }, function (res) {
       if (!res || !res.ok) {
         $('online-error').textContent = /No room/.test((res && res.error) || '')
           ? (fr.host || 'The host') + ' has not opened the season again yet. Try again when they are back.' : (res && res.error) || 'Could not join';
@@ -2768,6 +2858,18 @@
   graphicsChip();
   goHome();
   window.Account.start();
+  // version 18: the one-time check of your saved laps for the track limits rule (a few seconds after the game opens)
+  setTimeout(function () {
+    window.LapCheck18.run(function (r) {
+      if (!r) return;
+      window.PB.load();
+      if (window.TTBoard) window.TTBoard.data = null;
+      window.Account.pushStats(true);
+      const n = r.cut + r.noReplay + r.ttOut;
+      if (n) toast('Your saved laps were checked for the track limits rule: ' + n + (n === 1 ? ' lap was' : ' laps were') + ' taken out (kept in your backups)');
+    });
+  }, 4000);
+  try { if (window.sessionStorage.getItem('topdowngp.restored')) { window.sessionStorage.removeItem('topdowngp.restored'); setTimeout(function () { toast('Your progress is restored'); }, 600); } } catch (e) { /* ignore */ }
   if (params.get('room')) openOnline(params.get('room').toUpperCase().slice(0, 4));
   requestAnimationFrame(frame);
 })();

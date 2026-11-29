@@ -4,7 +4,14 @@
   const F1 = (root.F1 = root.F1 || {});
 
   // Game version: goes up by one with every update
-  F1.VERSION = '17.0';
+  F1.VERSION = '18.0';
+  /* Names of signed-in players: no two the same, whatever the capitals (nameKey). Names with "Top-Down GP" or "Odd
+     Hours" in them can't be used (only by the game's owner): capitals, spaces and punctuation don't get round it. */
+  F1.nameKey = function (n) { return String(n || '').replace(/\s+/g, ' ').trim().toLowerCase(); };
+  F1.nameReserved = function (n) {
+    const k = String(n || '').toLowerCase().replace(/[^a-z0-9]+/g, '');
+    return k.indexOf('topdowngp') >= 0 || k.indexOf('oddhours') >= 0;
+  };
 
   // Quick messages for online rooms (ready-made, no typing). The server only passes on their number.
   F1.QUICK_MSGS = [

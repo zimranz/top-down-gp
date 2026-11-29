@@ -17,6 +17,18 @@ function cleanName(n) {
   const s = String(n || '').replace(/[\u0000-\u001f\u007f<>&"'`\\]/g, '').replace(/\s+/g, ' ').trim().slice(0, 16);
   return s;
 }
+/* "Sam" taken: "Sam 2", "Sam 3", ... (shortened so it fits 16 letters). used: a Set of nameKeys. */
+function numbered(name, used) {
+  for (let k = 2; k < 1000; k++) {
+    const tail = ' ' + k, n = name.slice(0, 16 - tail.length).trim() + tail;
+    if (!used.has(n.toLowerCase())) return n;
+  }
+  return 'Driver ' + crypto.randomInt(100000, 999999);
+}
+function driverName(used) {
+  for (let k = 0; k < 200; k++) { const n = 'Driver ' + (k < 100 ? 100 + crypto.randomInt(900) : crypto.randomInt(1000, 99999)); if (!used.has(n.toLowerCase())) return n; }
+  return 'Driver ' + crypto.randomInt(100000, 999999);
+}
 function cleanCode(c) { return String(c || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 8); }
 function showCode(c) { return c.slice(0, 4) + '-' + c.slice(4); }
 function newFriendCode() { let c = ''; const b = crypto.randomBytes(8); for (let i = 0; i < 8; i++) c += CODE_CHARS[b[i] % CODE_CHARS.length]; return c; }
@@ -99,8 +111,11 @@ const SCHEMA = [
      attempts INT NOT NULL DEFAULT 0,
      updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
      PRIMARY KEY (day, user_id))`,
-  `CREATE INDEX IF NOT EXISTS tdgp_daily_day ON tdgp_daily (day, score)`
+  `CREATE INDEX IF NOT EXISTS tdgp_daily_day ON tdgp_daily (day, score)`,
+  `ALTER TABLE tdgp_users ADD COLUMN IF NOT EXISTS owner BOOLEAN NOT NULL DEFAULT false`,
+  `ALTER TABLE tdgp_users ADD COLUMN IF NOT EXISTS renamed TEXT`
 ];
+const NAME_INDEX = 'CREATE UNIQUE INDEX IF NOT EXISTS tdgp_users_name ON tdgp_users (lower(name))';
 
 /* app: the Express app; F1: the shared game code; roomOf(socket) -> { code, open, full, racing } or null. */
 module.exports = function setupAccounts(app, express, F1, roomOf) {
@@ -110,9 +125,35 @@ module.exports = function setupAccounts(app, express, F1, roomOf) {
   const A = { ready: false, pool: null, google: clientId ? new GoogleCheck(clientId) : null, online: new Map() };
   const why = !dbUrl ? 'no DATABASE_URL' : !clientId ? 'no GOOGLE_CLIENT_ID' : !pg ? 'the pg package is missing' : null;
 
+  /* Once, when names became unique (version 18): the game's owner is the first account named "Odd Hours"; anyone
+     else with a blocked name becomes "Driver" + a number; of players sharing a name, the first to sign up keeps it and
+     the others get a number added. They see a message the next time they open the game (renamed). Then the index. */
+  function tidyNames() {
+    return A.pool.query("UPDATE tdgp_users SET owner = true WHERE id = (SELECT id FROM tdgp_users WHERE lower(name) = 'odd hours' ORDER BY created_at, id LIMIT 1) " +
+      'AND NOT EXISTS (SELECT 1 FROM tdgp_users WHERE owner)').then(function () {
+      return A.pool.query('SELECT id, name, owner FROM tdgp_users ORDER BY created_at, id');
+    }).then(function (r) {
+      const used = new Set(), jobs = [];
+      r.rows.forEach(function (u) {
+        let name = u.name;
+        if (F1.nameReserved(name) && !u.owner) name = driverName(used);
+        else if (used.has(F1.nameKey(name))) name = numbered(name, used);
+        used.add(F1.nameKey(name));
+        if (name !== u.name) jobs.push([u.id, name, u.name]);
+      });
+      return jobs.reduce(function (p, j) {
+        return p.then(function () { return A.pool.query('UPDATE tdgp_users SET name = $2, renamed = $3 WHERE id = $1', j); });
+      }, Promise.resolve()).then(function () {
+        if (jobs.length) console.log('Accounts: ' + jobs.length + ' name(s) changed (taken or blocked)');
+        return A.pool.query(NAME_INDEX);
+      });
+    });
+  }
+  let readyWaits = [];
   function init() {
-    A.pool.query(SCHEMA.join(';\n')).then(function () {
+    A.pool.query(SCHEMA.join(';\n')).then(tidyNames).then(function () {
       A.ready = true;
+      readyWaits.forEach(function (f) { f(true); }); readyWaits = [];
       console.log('Accounts: on (sign-in, daily board, friends)');
       // old sign-ins that have not been used for half a year
       A.pool.query("DELETE FROM tdgp_sessions WHERE used_at < now() - interval '" + SESSION_DAYS + " days'").catch(function () {});
@@ -146,10 +187,23 @@ module.exports = function setupAccounts(app, express, F1, roomOf) {
     next();
   });
   /* Whether sign-in is on, and the Google client ID the page needs for the button. */
-  api.get('/config', function (req, res) { res.json({ signIn: A.ready && !!A.google, clientId: A.ready ? clientId : null }); });
+  // (on as soon as it is set up, even while the database is still waking up: the calls that need it wait for it)
+  api.get('/config', function (req, res) { res.json({ signIn: !why, clientId: why ? null : clientId, ready: A.ready }); });
+  /* The database not ready yet (the server and the database sleep after a quiet spell, and wake up when someone opens
+     the game): wait for it (up to 25 s) rather than answer that sign-in is off. */
+  function waitReady(ms) {
+    if (A.ready) return Promise.resolve(true);
+    return new Promise(function (done) {
+      readyWaits.push(done);
+      setTimeout(function () { const i = readyWaits.indexOf(done); if (i >= 0) { readyWaits.splice(i, 1); done(false); } }, ms);
+    });
+  }
   api.use(function (req, res, next) {
-    if (!A.ready) return res.status(503).json({ error: 'Sign-in is not switched on for this game' });
-    next();
+    if (why) return res.status(503).json({ error: 'Sign-in is not switched on for this game' });
+    waitReady(25000).then(function (ok) {
+      if (ok) next();
+      else res.status(503).json({ error: 'The game server is just waking up: try again in a moment', waking: true });
+    });
   });
   // ---- who is calling (a sign-in token in the Authorization header)
   const seenAt = new Map();
@@ -171,8 +225,40 @@ module.exports = function setupAccounts(app, express, F1, roomOf) {
     }).catch(next);
   }
   function me(id) {
-    return q('SELECT name, code FROM tdgp_users WHERE id = $1', [id]).then(function (r) {
-      return r.rows.length ? { name: r.rows[0].name, code: showCode(r.rows[0].code) } : null;
+    return q('SELECT name, code, owner, renamed FROM tdgp_users WHERE id = $1', [id]).then(function (r) {
+      if (!r.rows.length) return null;
+      const u = r.rows[0], m = { name: u.name, code: showCode(u.code) };
+      if (u.owner) m.owner = true;
+      // (your name was changed because it was taken or blocked: told once)
+      if (u.renamed) { m.renamed = u.renamed; q('UPDATE tdgp_users SET renamed = NULL WHERE id = $1', [id]).catch(function () {}); }
+      return m;
+    });
+  }
+  // names already used that start like this one (nameKeys), for numbered() and driverName()
+  function namesLike(start) {
+    const k = F1.nameKey(start).slice(0, 12).replace(/[\\%_]/g, '\\$&');
+    return q("SELECT lower(name) AS k FROM tdgp_users WHERE lower(name) LIKE $1 || '%'", [k]).then(function (r) { return new Set(r.rows.map(function (x) { return x.k; })); });
+  }
+  /* A new account: the name asked for, or "Sam 2" when "Sam" is taken, or "Driver 123" when the name is blocked
+     (the page then shows the "is taken" / "can't be used" message). */
+  function newUser(gid, asked) {
+    let pick;
+    if (!asked || F1.nameReserved(asked)) pick = namesLike('driver ').then(function (used) { return { name: driverName(used), blocked: asked || undefined }; });
+    else pick = q('SELECT 1 FROM tdgp_users WHERE lower(name) = lower($1)', [asked]).then(function (r) {
+      return r.rows.length ? namesLike(asked).then(function (used) { return { name: numbered(asked, used), taken: asked }; }) : { name: asked };
+    });
+    return pick.then(function (p) {
+      const ins = function (k) {
+        return q('INSERT INTO tdgp_users (gid, name, code) VALUES ($1, $2, $3) ON CONFLICT (gid) DO UPDATE SET seen_at = now() RETURNING id',
+          [gid, p.name, newFriendCode()]).then(function (r) { return Object.assign({ id: Number(r.rows[0].id) }, p); }).catch(function (e) {
+          if (k < 5 && e.code === '23505' && /code/.test(e.constraint || '')) return ins(k + 1);
+          if (k < 5 && e.code === '23505' && /name/.test(e.constraint || '')) {       // (taken a moment ago by someone else)
+            return namesLike(p.name).then(function (used) { p.taken = p.taken || asked || undefined; p.name = numbered(asked || p.name, used); return ins(k + 1); });
+          }
+          throw e;
+        });
+      };
+      return ins(0);
     });
   }
 
@@ -181,15 +267,18 @@ module.exports = function setupAccounts(app, express, F1, roomOf) {
     if (limited(req, 'signin', 20)) return res.status(429).json({ error: 'Too many sign-ins: try again in a minute' });
     const b = req.body || {};
     A.google.verify(b.credential).then(function (sub) {
-      const gid = sha('tdgp|' + sub), name = cleanName(b.name) || 'Driver ' + (100 + crypto.randomInt(900));
-      const tryInsert = function (k) {
-        return q('INSERT INTO tdgp_users (gid, name, code) VALUES ($1, $2, $3) ON CONFLICT (gid) DO UPDATE SET seen_at = now() RETURNING id',
-          [gid, name, newFriendCode()]).catch(function (e) { if (k < 4 && /code/.test(e.detail || e.message)) return tryInsert(k + 1); throw e; });
-      };
-      return tryInsert(0).then(function (r) {
-        const id = Number(r.rows[0].id), token = crypto.randomBytes(32).toString('base64url');
-        return q('INSERT INTO tdgp_sessions (token, user_id) VALUES ($1, $2)', [sha(token), id]).then(function () { return me(id); })
-          .then(function (m) { res.json({ token: token, me: m }); });
+      const gid = sha('tdgp|' + sub), asked = cleanName(b.name);
+      return q('UPDATE tdgp_users SET seen_at = now() WHERE gid = $1 RETURNING id', [gid]).then(function (r) {
+        return r.rows.length ? { id: Number(r.rows[0].id) } : newUser(gid, asked);     // (signed in before: keeps its name)
+      }).then(function (u) {
+        const token = crypto.randomBytes(32).toString('base64url');
+        return q('INSERT INTO tdgp_sessions (token, user_id) VALUES ($1, $2)', [sha(token), u.id]).then(function () { return me(u.id); })
+          .then(function (m) {
+            const out = { token: token, me: m };
+            if (u.taken) out.taken = u.taken;
+            if (u.blocked) out.blocked = u.blocked;
+            res.json(out);
+          });
       });
     }, function (e) { res.status(401).json({ error: 'Google sign-in did not work (' + e.message + ')' }); }).catch(next);
   });
@@ -197,11 +286,22 @@ module.exports = function setupAccounts(app, express, F1, roomOf) {
     q('DELETE FROM tdgp_sessions WHERE token = $1', [req.user.token]).then(function () { res.json({ ok: true }); }).catch(next);
   });
   api.get('/me', auth, function (req, res, next) { me(req.user.id).then(function (m) { res.json({ me: m }); }).catch(next); });
+  /* A new name: not one someone else has ("is taken": with a free one to use instead), and not a blocked one. */
   api.post('/me', auth, function (req, res, next) {
     const name = cleanName(req.body && req.body.name);
     if (!name) return res.status(400).json({ error: 'Type a name' });
-    q('UPDATE tdgp_users SET name = $2 WHERE id = $1', [req.user.id, name]).then(function () { return me(req.user.id); })
-      .then(function (m) { res.json({ me: m }); }).catch(next);
+    const taken = function () {
+      return namesLike(name).then(function (used) { res.status(409).json({ error: '\u201c' + name + '\u201d is taken', taken: name, suggestion: numbered(name, used) }); });
+    };
+    q('SELECT owner FROM tdgp_users WHERE id = $1', [req.user.id]).then(function (r) {
+      if (!r.rows.length) return res.status(401).json({ error: 'Signed out: sign in again' });
+      if (F1.nameReserved(name) && !r.rows[0].owner) return res.status(409).json({ error: '\u201c' + name + '\u201d can\u2019t be used', blocked: name });
+      return q('SELECT 1 FROM tdgp_users WHERE lower(name) = lower($1) AND id <> $2', [name, req.user.id]).then(function (t) {
+        if (t.rows.length) return taken();
+        return q('UPDATE tdgp_users SET name = $2 WHERE id = $1', [req.user.id, name]).then(function () { return me(req.user.id); })
+          .then(function (m) { res.json({ me: m }); }, function (e) { if (e.code === '23505') return taken(); throw e; });
+      });
+    }).catch(next);
   });
   /* Delete my online data: the account and everything kept with it (the results in this browser stay). */
   api.delete('/me', auth, function (req, res, next) {
@@ -338,9 +438,10 @@ module.exports = function setupAccounts(app, express, F1, roomOf) {
       const now = Date.now();
       if (now - (socket.data.helloAt || 0) < 2000) return;           // (at most once every 2 seconds)
       socket.data.helloAt = now;
-      q('SELECT user_id FROM tdgp_sessions WHERE token = $1', [sha(msg.token)]).then(function (r) {
+      q('SELECT s.user_id, u.owner FROM tdgp_sessions s JOIN tdgp_users u ON u.id = s.user_id WHERE s.token = $1', [sha(msg.token)]).then(function (r) {
         if (!r.rows.length || socket.disconnected) return;
         const id = Number(r.rows[0].user_id);
+        socket.data.owner = !!r.rows[0].owner;          // (the game's owner may use the blocked names in rooms too)
         if (socket.data.uid && socket.data.uid !== id) gone(socket);
         socket.data.uid = id;
         if (!A.online.has(id)) A.online.set(id, new Set());

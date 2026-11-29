@@ -52,6 +52,12 @@
   // places to gain for bronze, silver, gold (from the AI driving your car: the Expert AI gains 2 places from a Medium
   // pack about half the time, 4 one time in ten)
   F1.DAILY_CLIMB = { medium: [1, 3, 5], hard: [1, 2, 4] };
+  /* From 1 December 2026 (version 18): the faster AI; the medal times measured with it (DAILY_REF; the days before
+     use DAILY_REF17), Short race to win against Hard, Climb the field against Hard or Expert (the day decides), and
+     these Climb the field targets. (From the AI driving your car at Expert pace, 72 runs on 12 tracks: against Hard it gains
+     at least 1 place 76% of the time, 2 49%, 4 14%; against Expert, 1 44%, 2 22%, 3 8%.) */
+  F1.DAILY_V18 = 334;                                     // (F1.dailyNum('2026-12-01'))
+  F1.DAILY_CLIMB18 = { hard: [1, 2, 4], expert: [1, 2, 3] };
 
   function shuffle(a, seed) {
     const r = F1.rng(seed >>> 0), o = a.slice();
@@ -82,7 +88,8 @@
     const n = F1.dailyNum(k), ids = F1.dailyTracks();
     if (!ids.length) return null;
     const type = deal(F1.DAILY_TYPE_IDS, n, 101), track = deal(ids, n, 202);
-    const r = F1.rng(((n + 7) * 2654435761) >>> 0), TY = TYPES[type], ref = F1.DAILY_REF[track];
+    const v18 = n >= F1.DAILY_V18;
+    const r = F1.rng(((n + 7) * 2654435761) >>> 0), TY = TYPES[type], ref = ((!v18 && F1.DAILY_REF17) || F1.DAILY_REF)[track];
     const wetChance = { lap: 0, sector: 0.25, sectors2: 0.25, climb: 0.2, pitexit: 0.2, race: 0.25, defend: 0.25, trap: 0, wetlap: 1 }[type];
     const ch = { key: k, n: n, type: type, name: TY.name, better: TY.better, what: TY.what, track: track, sector: Math.floor(r() * 3),
       wet: r() < wetChance, laps: 0, cars: 1, grid: 1, level: null, medals: null, seed: (n * 48271 + 11) >>> 0 };
@@ -98,13 +105,23 @@
       const e = R.trap[2];
       ch.medals = [Math.round(Math.min(R.trap[0], e - 6) * 10) / 10, Math.round(Math.min(R.trap[1], e - 2.5) * 10) / 10, e];
     }
-    else if (type === 'climb') { ch.cars = 12; ch.grid = 12; ch.level = r() < 0.5 ? 'medium' : 'hard'; ch.medals = F1.DAILY_CLIMB[ch.level].slice(); }
+    else if (type === 'climb') {
+      ch.cars = 12; ch.grid = 12;
+      if (v18) { ch.level = r() < 0.5 ? 'hard' : 'expert'; ch.medals = F1.DAILY_CLIMB18[ch.level].slice(); }
+      else { ch.level = r() < 0.5 ? 'medium' : 'hard'; ch.medals = F1.DAILY_CLIMB[ch.level].slice(); }
+    }
     else if (type === 'race' || type === 'defend') {
-      // (from the AI driving your car: from 6th, the Expert AI wins about half the time against the Medium AI and
-      // gets on the podium about half the time against the Hard AI; on pole, the Hard AI holds off the Expert AI
-      // about two times in three)
+      /* (Up to version 17, from the AI driving your car: from 6th, the Expert AI won about half the time against the
+         Medium AI and got on the podium about half the time against the Hard AI; on pole, the Hard AI held off the
+         Expert AI about two times in three.) From 1 December 2026, with your car driven at Expert pace (12 tracks): from
+         6th against Hard it wins 12% of the time, is on the podium 69% and 4th or better 76% (96 races); against
+         Expert it never won (48 races), so Short race to win is always against Hard. On pole against Expert it holds
+         on to win 81% of the time, 2nd or better 94% (48 races). */
       ch.laps = (F1.TRACK_DEFS[track].officialLength || 5000) > 5600 ? 2 : 3; ch.cars = 10;
-      if (type === 'race') { ch.grid = 6; ch.level = r() < 0.5 ? 'medium' : 'hard'; ch.medals = [4, 3, 1]; }
+      if (type === 'race') {
+        const coin = r();                  // (drawn on every day, so the days before keep what they had)
+        ch.grid = 6; ch.level = v18 ? 'hard' : coin < 0.5 ? 'medium' : 'hard'; ch.medals = [4, 3, 1];
+      }
       else { ch.grid = 1; ch.level = 'expert'; ch.medals = [3, 2, 1]; }
     }
     return ch;
@@ -180,15 +197,15 @@
   F1.dailyText = function (ch) {
     const s1 = SEC[ch.sector], s2 = SEC[(ch.sector + 1) % 3];
     switch (ch.type) {
-      case 'lap': return 'One flying lap. Each track-limits offence adds 5 seconds.';
-      case 'wetlap': return 'One flying lap in the rain. The lap only counts if it is clean: no track-limits offences.';
-      case 'sector': return 'A flying run through ' + s1 + ' only. The clock starts and stops at the sector lines.';
-      case 'sectors2': return 'A flying run through ' + s1 + ' and ' + s2 + '. The clock starts and stops at the sector lines.';
-      case 'climb': return 'You start last, at the beginning of ' + s1 + ', with the field just ahead of you. Gain as many places as you can before the end of the sector. Running into a car costs a place.';
-      case 'pitexit': return 'You start in your garage and the car drives itself down the pit lane. The clock starts at the pit exit and stops at the finish line.';
-      case 'race': return 'A ' + ch.laps + '-lap race against ' + (ch.cars - 1) + ' cars. You start ' + ord(ch.grid) + '.';
-      case 'defend': return 'You start on pole with ' + (ch.cars - 1) + ' cars behind you. Hold on to the lead for ' + ch.laps + ' laps.';
-      case 'trap': return 'Come out of the corner onto the fastest straight as fast as you can: the speed trap is 250 m down the straight. You start just before the corner.';
+      case 'lap': return 'One flying lap. All four wheels off the track and the run is over.';
+      case 'wetlap': return 'One flying lap in the rain. All four wheels off the track and the run is over.';
+      case 'sector': return 'A flying run through ' + s1 + ' only. The clock starts and stops at the sector lines. All four wheels off the track and the run is over.';
+      case 'sectors2': return 'A flying run through ' + s1 + ' and ' + s2 + '. The clock starts and stops at the sector lines. All four wheels off the track and the run is over.';
+      case 'climb': return 'You start last, at the beginning of ' + s1 + ', with the field just ahead of you. Gain as many places as you can before the end of the sector. Running into a car costs a place, and cutting a corner ends the attempt.';
+      case 'pitexit': return 'You start in your garage and the car drives itself down the pit lane. The clock starts at the pit exit and stops at the finish line. All four wheels off the track and the run is over.';
+      case 'race': return 'A ' + ch.laps + '-lap race against ' + (ch.cars - 1) + ' cars. You start ' + ord(ch.grid) + '. Cutting a corner ends the attempt.';
+      case 'defend': return 'You start on pole with ' + (ch.cars - 1) + ' cars behind you. Hold on to the lead for ' + ch.laps + ' laps. Cutting a corner ends the attempt.';
+      case 'trap': return 'Come out of the corner onto the fastest straight as fast as you can: the speed trap is 250 m down the straight. You start just before the corner. All four wheels off the track and the run is over.';
     }
     return '';
   };
@@ -199,7 +216,7 @@
      you came out of the corner), and the start of the run to it: 200 m before that corner's slowest point. { s, start, v } */
   F1.dailyTrap = function (T) {
     if (T._trap) return T._trap;
-    const N = T.n, ds = T.ds, prof = F1.speedProfile(T, 'hard'), vr = F1.dailyFly(T);
+    const N = T.n, ds = T.ds, prof = F1.speedProfile(T, 'ref'), vr = F1.dailyFly(T);
     let top = 0;
     for (let i = 1; i < N; i++) if (vr[i] > vr[top]) top = i;
     // back from the trap to the slowest point before it (the corner onto the straight)
@@ -220,7 +237,7 @@
      track should be going). */
   F1.dailyFly = function (T) {
     if (T._dfly) return T._dfly;
-    const N = T.n, ds = T.ds, prof = F1.speedProfile(T, 'hard'), P = F1.PHYS, CAR = F1.CAR, vr = new Float64Array(N);
+    const N = T.n, ds = T.ds, prof = F1.speedProfile(T, 'ref'), P = F1.PHYS, CAR = F1.CAR, vr = new Float64Array(N);
     let w = 20;
     for (let lap = 0; lap < 2; lap++) {
       for (let i = 0; i < N; i++) {

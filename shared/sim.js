@@ -375,21 +375,44 @@
   // fight    = 0..1: chance of fighting back after losing a place (stays in its tow, goes for the switchback)
   // fake     = 0..1: chance of a dummy move to one side before pulling out the other way
   // undercut = 0..1: chance of pitting a lap or two early to get past a car it is stuck behind (with tyre wear)
+  // reach    = 1 (version 18, Hard and up, now that they corner faster): goes for a pass from a little further back,
+  //            with a little less of a speed advantage; the slipstream move from further back and at more corners
+  // (lat and brake of Extra hard and Expert are set for each track: see F1.AI_TUNE below; these are only used for a
+  // track that has no setting. Hard drives as Expert did up to version 17.)
   const AI_LEVELS = (F1.AI_LEVELS = {
-    easy: { lat: 0.8, brake: 0.72, pace: 0.965, mistake: 0.34, divebomb: 0.05, gap: 0.2, react: [0.2, 0.55],
+    easy: { lat: 0.8, brake: 0.72, pace: 0.965, mistake: 0.34, divebomb: 0.05, gap: 0.2, react: [0.28, 0.6],
       tow: 0.15, towFit: 0 },
-    medium: { lat: 0.88, brake: 0.84, pace: 0.985, mistake: 0.18, divebomb: 0.025, gap: 0.16, react: [0.15, 0.4],
+    medium: { lat: 0.88, brake: 0.84, pace: 0.985, mistake: 0.18, divebomb: 0.025, gap: 0.16, react: [0.25, 0.45],
       tow: 0.4, towFit: 0.3, fight: 0.35 },
-    hard: { lat: 0.95, brake: 0.93, pace: 1.0, mistake: 0.1, divebomb: 0.015, gap: 0.13, react: [0.1, 0.28], defend: 0.25,
-      tow: 0.75, towFit: 0.6, late: 0.6, fight: 0.75, undercut: 0.5 },
-    extrahard: { lat: 0.975, brake: 0.965, pace: 1.0, spread: 0.008, mistake: 0.05, divebomb: 0.008, gap: 0.12, react: [0.07, 0.2], slowStart: 0.05, attack: 0.5, defend: 0.5,
-      tow: 0.9, towFit: 0.85, late: 0.8, fight: 0.9, fake: 0.35, undercut: 0.7 },
-    expert: { lat: 1.0, brake: 1.0, pace: 1.0, spread: 0.004, mistake: 0.015, divebomb: 0.004, gap: 0.11, react: [0.05, 0.15], slowStart: 0.03, attack: 1, defend: 1,
-      tow: 1, towFit: 1, late: 1, fight: 1, fake: 0.8, undercut: 1 }
+    hard: { lat: 1.0, brake: 1.0, pace: 1.0, mistake: 0.1, divebomb: 0.015, gap: 0.13, react: [0.22, 0.38], defend: 0.25,
+      tow: 0.75, towFit: 0.6, late: 0.6, fight: 0.75, undercut: 0.5, reach: 1 },
+    extrahard: { lat: 1.04, brake: 1.068, pace: 1.0, spread: 0.008, mistake: 0.05, divebomb: 0.008, gap: 0.12, react: [0.2, 0.33], slowStart: 0.05, attack: 0.5, defend: 0.5,
+      tow: 0.9, towFit: 0.85, late: 0.8, fight: 0.9, fake: 0.35, undercut: 0.7, reach: 1 },
+    expert: { lat: 1.08, brake: 1.136, pace: 1.0, spread: 0.004, mistake: 0.015, divebomb: 0.004, gap: 0.11, react: [0.18, 0.3], slowStart: 0.03, attack: 1, defend: 1,
+      tow: 1, towFit: 1, late: 1, fight: 1, fake: 0.8, undercut: 1, reach: 1 }
   });
   F1.AI_LEVEL_IDS = ['easy', 'medium', 'hard', 'extrahard', 'expert'];
   F1.isAILevel = function (v) { return typeof v === 'string' && F1.AI_LEVEL_IDS.indexOf(v) >= 0; };
-  const LIMIT = { lat: 1, brake: 1 };   // what the car can really do (used when an AI overdoes it)
+  /* For each track (made by tests/aitune-gen.js, in shared/aitune.js): how hard Extra hard and Expert corner and brake
+     (x: cornering grip used, x 1 = Expert up to version 17; braking 1 + 1.7 (x - 1)), and 'limit': the most the car
+     can do there with all four wheels staying on the track (used when an AI overdoes it). */
+  F1.AI_TUNE = F1.AI_TUNE || {};
+  const TUNED = { extrahard: 1.04, expert: 1.08, limit: 1.12 };          // (a track with no setting)
+  const xLB = function (x) { return { lat: x, brake: 1 + 1.7 * (x - 1) }; };
+  const REF = { lat: 0.95, brake: 0.93 };   // a fixed yardstick (Hard up to version 17): flying starts, cut checks
+  function levelLB(T, lv) {
+    if (lv === 'ref') return REF;
+    if (lv === 'limit' || lv === 'extrahard' || lv === 'expert') {
+      const t = F1.AI_TUNE[T.id];
+      return xLB((t && t[lv]) || TUNED[lv]);
+    }
+    return AI_LEVELS[lv] || AI_LEVELS.medium;
+  }
+  F1.aiLevelLB = levelLB;
+  // the AI is not the same every lap: each lap, and each corner, a touch different (Extra hard and Expert drive close to
+  // what the car can do, so for them only ever a touch slower - their settings for each track allow for it; the
+  // others a touch either way, so on average they are as fast as before)
+  const FORM_LAP = 0.004, FORM_ZONE = 0.008;
   const MK_MIX = [0.3, 0.55, 0.78];     // share of lock-ups / running wide / snaps (the rest: kerb strikes)
 
   /* The AI's target speed all round the lap (the racing line). g: grip from the tyres (1 = new softs, dry), rounded
@@ -399,10 +422,11 @@
     const gq = g === undefined || g >= 0.995 ? 1 : Math.max(0.5, Math.round(g * 100) / 100);
     const key = gq === 1 ? level : level + '@' + gq;
     if (T._prof[key]) return T._prof[key];
-    // 'hard!late': the same cornering, braking later (an attack up the inside; as late as the car can)
+    // 'hard!late': the same cornering, braking later (an attack up the inside: 12% later than usual - now and then more
+    // than the car can do, and it runs wide, as people do)
     const late = level.slice(-5) === '!late', lv0 = late ? level.slice(0, -5) : level;
-    const B0 = lv0 === 'limit' ? LIMIT : AI_LEVELS[lv0] || AI_LEVELS.medium;
-    const L0 = late ? { lat: B0.lat, brake: 1 } : B0;
+    const B0 = levelLB(T, lv0);
+    const L0 = late ? { lat: B0.lat, brake: Math.max(1, B0.brake * 1.12) } : B0;
     const Lv = gq === 1 ? L0 : { lat: L0.lat * gq, brake: L0.brake * (0.35 + 0.65 * gq) };
     const N = T.n, K = T.rlK, ds = T.ds, BK = T.bank, AD = T.airDown, AR = T.airDrag;
     const v = new Float64Array(N);
@@ -714,6 +738,7 @@
       bias: 0, stuck: 0, backward: 0, wait: 0,
       latT: c.d, gridLane: c.d, along: {}, pass: null, mk: null, lastMk: -99, dispT: -99,
       pace: lvl.pace * (1 - rng() * (lvl.spread === undefined ? 0.012 : lvl.spread)),
+      form: 1, formLap: -99, zf: 1, zfS: null,
       // reaction to lights out: quicker on harder levels, and now and then a slow getaway
       react: lvl.react[0] + rng() * (lvl.react[1] - lvl.react[0]) + (rng() < (lvl.slowStart === undefined ? 0.08 : lvl.slowStart) ? 0.2 + rng() * 0.35 : 0),
       cover: null, coveredS: -1, tow: null, towS: -1, fight: null, lost: null, behind: -1, behindLaps: 0
@@ -725,6 +750,7 @@
     inp.reset = false; inp.drs = false; inp.lock = false;
     if (S.phase === 'countdown' || c.locked) { inp.throttle = 0; inp.brake = 1; inp.steer = 0; return inp; }
     const lvl = AI_LEVELS[S.aiLevel] || AI_LEVELS.medium;
+    const rk = lvl.reach || 0;          // (version 18: Hard and up set up a pass from a little further back - see AI_LEVELS)
     const sp = Math.hypot(c.vx, c.vy);
     const prof = F1.speedProfile(T, S.aiLevel, c.tg);       // (slower on worn or harder tyres)
     const look = 8 + sp * 0.3;
@@ -879,7 +905,7 @@
           towGap = tw.hold && toZ > release ? 6.5 : gMin;                  // well timed: not too soon
         }
       }
-    } else if (race && S.drafting && lvl.tow && settled && !ai.mk && !pitting && Zn && Zn.s !== ai.towS && Zn.drop >= 15 && (S.tick + c.id) % 4 === 0) {
+    } else if (race && S.drafting && lvl.tow && settled && !ai.mk && !pitting && Zn && Zn.s !== ai.towS && Zn.drop >= (rk ? 10 : 15) && (S.tick + c.id) % 4 === 0) {
       // the car to tow behind: the one ahead of us, or the one we have just pulled out on (not alongside it yet)
       let tg = lead, tGap = leadGap, tV = leadV;
       if (!ai.pass && tg && Math.abs(tg.d - c.d) > 2.4) tg = null;
@@ -889,7 +915,7 @@
         tg = dS > CAR.length + 1.5 ? o : null;
         if (tg) { tGap = dS - CAR.length; tV = o.vx * T.tx[o.seg] + o.vy * T.ty[o.seg]; }
       }
-      if (tg && tGap < 18 && toB > 170 + Math.max(0, tGap - 6) * 40 && tV > 40 && cv - tV > -2 && cv - tV < 5 && flatTo(T, prof, c.s, Zn.s, cv + 4)) {
+      if (tg && tGap < 18 + 6 * rk && toB > 170 - 50 * rk + Math.max(0, tGap - 6) * 40 && tV > 40 && cv - tV > -2 && cv - tV < 5 + 2 * rk && flatTo(T, prof, c.s, Zn.s, cv + 4)) {
         ai.towS = Zn.s;                                                 // one decision per braking zone
         const fit = tg.id === fightId ? Math.max(lvl.towFit, 0.85) : lvl.towFit;
         if (tg.id === fightId || S.rng() < lvl.tow) {
@@ -930,8 +956,8 @@
       const fightIt = lead.id === fightId, ak = fightIt ? 1 : lvl.attack || 0;
       const closing = cv - leadV;
       const slow = leadV < Math.max(8, cv * 0.6);
-      if ((slow || !towing) && leadGap < (slow ? 90 : 38 + 12 * ak) &&
-          (slow || closing > 1 - 0.6 * ak || (leadGap < 14 + 6 * ak && vFree > leadV + 2 - ak) || (fightIt && leadGap < 12 && closing > -1.5))) {
+      if ((slow || !towing) && leadGap < (slow ? 90 : 38 + 8 * rk + 12 * ak) &&
+          (slow || closing > 1 - 0.6 * rk - 0.6 * ak || (leadGap < 14 + 4 * rk + 6 * ak && vFree > leadV + 2 - 0.8 * rk - ak) || (fightIt && leadGap < 12 && closing > -1.5))) {
         let best = 0, bestScore = -Infinity;
         for (let side = -1; side <= 1; side += 2) {
           const lane = lead.d + side * 2.9, lim = slow ? room + 0.3 : passMax;
@@ -970,7 +996,7 @@
       }
     } else if (lvl.defend && race && atk && !passing && !towing && !ai.mk && !pitting && settled) {
       const reach = 10 + 15 * lvl.defend;                 // how close the car behind must be
-      if (Zn && Zn.drop >= 25 && toB > 40 && toB < 300 && Zn.s !== ai.coveredS && -atkDS < reach && atkV - cv > -2 &&
+      if (!c.gb && Zn && Zn.drop >= 25 && toB > 40 && toB < 300 && Zn.s !== ai.coveredS && -atkDS < reach && atkV - cv > -2 &&
           Math.abs(atk.d - c.d) < 1.4 && c.d * Zn.turn < room - 2.4 && straightTo(T, c.s, Zn.s)) {
         ai.coveredS = Zn.s;                               // one decision per braking zone (expert: always covers)
         if (S.rng() < 0.5 + 0.5 * lvl.defend) {
@@ -1039,7 +1065,12 @@
     inp.steer = clamp(steer, -1, 1);
 
     // ---- speed
-    let vt = vFree;
+    // not the same every lap: each lap a touch different, and each corner (see FORM_LAP)
+    const fc = S.aiLevel === 'expert' || S.aiLevel === 'extrahard' ? 0 : 0.5;
+    if (ai.formLap !== c.lapsDone) { ai.formLap = c.lapsDone; ai.form = F1.AI_NO_FORM ? 1 : 1 - (S.rng() - fc) * FORM_LAP; }
+    const zNext = Zc || Zn;
+    if (zNext && ai.zfS !== zNext.s) { ai.zfS = zNext.s; ai.zf = F1.AI_NO_FORM ? 1 : 1 - (S.rng() - fc) * FORM_ZONE; }   // (AI_NO_FORM: tests)
+    let vt = vFree * ai.form * ai.zf;
     if (c.dirty < 1 && vt < 80) vt *= Math.sqrt(c.dirty);            // lift a touch in dirty air
     const offLine = Math.abs(latT - T.rlOff[i]);
     if (offLine > 1.5 && vt < 70) vt *= 1 - Math.min(0.08, (offLine - 1.5) * 0.015);   // off line = less grip
@@ -1051,6 +1082,11 @@
       const dS = o ? realDS(T, c, o, wrapD(o.s - c.s, L)) : 99;
       if (dS < CAR.length + 3.5 && dS > -6 && Math.abs(o.d - c.d) > 2.2 && !(o.pitPlan && o.pitPlan.stage === 'in'))
         vt = Math.max(vt, F1.speedProfile(T, S.aiLevel + '!late', c.tg)[iv] * ai.pace);
+    }
+    // a place gained with all four wheels off the track: lift and let that car back past (F1's rule, as players must)
+    if (c.gb && c.gb.ids.length && race) {
+      const o = S.byId[c.gb.ids[0]];
+      if (o && c.raceDist - o.raceDist > -5 && c.raceDist - o.raceDist < 250) vt = Math.min(vt, vFree * 0.82);
     }
     if (lead) {   // keep a safe gap to the car in front: always able to slow to its speed in time
       const lv = Math.max(0, leadV);
@@ -1123,7 +1159,7 @@
         const Z = zones[z];
         if (!passed(ai.lastS, c.s, Z.s, L)) continue;
         // a late lunge only into a proper braking zone (hairpins, chicanes), not quick esses
-        const attacking = ai.pass && !ai.pass.urgent && ai.pass.side === Z.turn && race && Z.drop >= 25;
+        const attacking = ai.pass && !ai.pass.urgent && ai.pass.side === Z.turn && race && Z.drop >= (rk ? 18 : 25);
         let p = attacking ? lvl.divebomb : lvl.mistake / zones.length;
         if (race && c.lapsDone === 0) p *= 0.6;                 // a bit more careful in the opening-lap pack
         else if (chased) p *= 1.5;                              // pressure from the car behind
@@ -1177,7 +1213,7 @@
   // the quickest a hard AI could get between two points on the racing line (no time lost accelerating)
   function tlRefTime(T, s0, s1) {
     if (!T._tlCum) {
-      const prof = F1.speedProfile(T, 'hard'), N = T.n, cum = new Float64Array(N + 1);
+      const prof = F1.speedProfile(T, 'ref'), N = T.n, cum = new Float64Array(N + 1);
       for (let i = 0; i < N; i++) {
         const j = (i + 1) % N;
         cum[i + 1] = cum[i] + Math.hypot(T.rlX[j] - T.rlX[i], T.rlY[j] - T.rlY[i]) / Math.max(5, 0.5 * (prof[i] + prof[j]));
@@ -1556,7 +1592,7 @@
      at the speed it would have there), not in the corner itself. { s, idx, v (speed, m/s), d (metres before the line) } */
   F1.flyingStart = function (T) {
     if (T._fly) return T._fly;
-    const L = T.length, N = T.n, ds = T.ds, prof = F1.speedProfile(T, 'hard');
+    const L = T.length, N = T.n, ds = T.ds, prof = F1.speedProfile(T, 'ref');
     // the speed all round the lap, flat out between the corners (the profile is only how fast each point can be taken)
     const vr = new Float64Array(N);
     let w = 20, vmax = 0;
@@ -1918,6 +1954,7 @@
         if (T.bridge && F1.levelAt(T, A.s) * F1.levelAt(T, B.s) < 0) continue;   // one on the bridge, one underneath
         const imp = F1.collideCars(A, B, true);
         if (imp > 1500) this.fx.push([Math.round(F1.lastContact.x * 10) / 10, Math.round(F1.lastContact.y * 10) / 10, Math.round(imp)]);
+        if (imp > 600) { A.hitT = this.time; B.hitT = this.time; }      // (pushed off: not your fault, see trackLimits)
         if (imp > 1500 && this.contactEvents && (!A.isAI || !B.isAI)) {
           // which car was behind (along the track): a player who runs into a car ahead or alongside hit it
           const H = !A.isAI ? A : B, O = H === A ? B : A, L = T.length;
@@ -1980,6 +2017,7 @@
     for (let z = 0; z < T.drs.length; z++) if (passed(ps, ns, T.drs[z].detect, L)) this.onDetection(c, z);
     c.raceDist = (c.lineCount - 1) * L + c.s;
     this.trackLimits(c, dt);
+    if (this.type === 'race' && c.gb) this.giveBackCheck(c);
     // in trouble: off the track, pointing the wrong way or far slower than normal there (passing it is no overtake)
     if (this.type === 'race') {
       const prof = F1.speedProfile(T, 'medium');
@@ -1995,10 +2033,18 @@
     }
   };
 
+  /* All four wheels past the white line (or past the kerb where there is one), not on the pit roads. */
+  function pitRoad(T, c, side) { return c.inPit || !!(T.pit && side === T.pit.side && T.pitOff[c.seg] === T.pitOff[c.seg]); }
+  F1.allFourOff = function (T, c) { return c.dist > tlEdge(T, c.seg) && !pitRoad(T, c, c.d > 0 ? 1 : -1); };
+
   Session.prototype.trackLimits = function (c, dt) {
     const T = this.track;
-    if (this.phase === 'countdown' || this.phase === 'done' || c.finished || c.qualiDone) { c.tlOff = false; return; }
+    if (this.phase === 'countdown' || this.phase === 'done' || c.finished || c.qualiDone) { c.tlOff = false; this.giveBackOff(c, false); return; }
     const side = c.d > 0 ? 1 : -1;
+    const off = c.dist > tlEdge(T, c.seg) && !pitRoad(T, c, side);
+    // a lap with all four wheels off the track is deleted (F1's rule): it doesn't count as a best lap anywhere
+    if (off) { c.offAt = this.time; if (c.lapStart !== null) c.lapOff = true; }
+    if (this.type === 'race') this.giveBackOff(c, off);
     if (c.dist > tlEdge(T, c.seg)) {
       if (!c.tlOff) { c.tlOff = true; c.tlSide = side; c.tlS = c.s; c.tlDist = c.raceDist; c.tlT0 = this.time; c.tlPath = 0; c.tlBad = false; }
       c.tlPath += Math.hypot(c.vx, c.vy) * dt;
@@ -2016,6 +2062,55 @@
     const shorter = c.tlPath < legal - (2 + 0.04 * legal);
     const quicker = prog >= 30 && this.time - c.tlT0 < tlRefTime(T, c.tlS, c.s);
     if (shorter || quicker) this.cutCorner(c);
+  };
+
+  /* Gaining places with all four wheels off the track (F1's rule): give them back within 20 seconds, or a time
+     penalty: 10 s, and 5 s more for each extra place. Not counted: a car that pitted, went off or spun itself, a car
+     that is out, or when you were pushed off (contact just before). The AI gives places back too (see aiDrive). */
+  const GB_TIME = 20, GB_PEN = 10, GB_EXTRA = 5;
+  Session.prototype.giveBackOff = function (c, off) {
+    if (off && !c.gbOff) {
+      c.gbOff = true; c.gbT0 = this.time;
+      c.gbHit = c.hitT !== undefined && this.time - c.hitT < 1.5;
+      c.gbAhead = [];
+      for (const o of this.cars) {
+        if (o === c || o.out || o.finished) continue;
+        const ahead = o.raceDist - c.raceDist;
+        if (ahead > 0 && ahead < 250) c.gbAhead.push({ id: o.id, stops: o.stops || 0 });
+      }
+    } else if (!off && c.gbOff) {
+      c.gbOff = false;
+      if (c.gbHit || c.out || this.phase !== 'running') return;
+      const gained = [];
+      for (const a of c.gbAhead) {
+        const o = this.byId[a.id];
+        if (!o || o.out || o.finished || o.raceDist > c.raceDist) continue;
+        if ((o.stops || 0) !== a.stops || o.inPit || (o.pitPlan && o.pitPlan.entered)) continue;    // it pitted
+        if (o.offAt !== undefined && o.offAt >= c.gbT0 - 1) continue;                               // it went off too
+        if (Math.abs(F1.wrapAngle(o.a - this.track.hd[o.seg])) > 1.2) continue;                     // it spun
+        gained.push(o.id);
+      }
+      if (!gained.length) return;
+      const ids = (c.gb ? c.gb.ids : []).concat(gained.filter(function (id) { return !c.gb || c.gb.ids.indexOf(id) < 0; }));
+      c.gb = { ids: ids, until: this.time + GB_TIME, told: this.time };
+      this.events.push({ k: 'gb', id: c.id, ids: ids.slice(), left: GB_TIME });
+    }
+  };
+  // each step (races): places given back, or the time is up
+  Session.prototype.giveBackCheck = function (c) {
+    const g = c.gb;
+    if (!g) return;
+    const self = this;
+    g.ids = g.ids.filter(function (id) { const o = self.byId[id]; return o && !o.out && !o.finished && !o.inPit && o.raceDist <= c.raceDist; });
+    if (!g.ids.length) { c.gb = null; this.events.push({ k: 'gbDone', id: c.id }); return; }
+    if (this.time >= g.until || c.finished) { this.giveBackPenalty(c); return; }
+    if (this.time - g.told >= 5) { g.told = this.time; this.events.push({ k: 'gb', id: c.id, ids: g.ids.slice(), left: Math.max(1, Math.round(g.until - this.time)) }); }
+  };
+  Session.prototype.giveBackPenalty = function (c) {
+    const g = c.gb, n = g.ids.length, pen = GB_PEN + GB_EXTRA * (n - 1);
+    c.gb = null;
+    c.penalty += pen;
+    this.events.push({ k: 'gbPen', id: c.id, pen: pen, n: n });
   };
 
   /* Practice and time trial: a warning only. Race and qualifying: 3 warnings, then 5 seconds for every cut
@@ -2044,6 +2139,7 @@
       this.recordLap(c, t - c.lapStart);
       c.lapsDone = c.maxLine - 1;
       c.lapStart = t;
+      c.lapOff = false;
       if (!c.finished && (this.leaderFinishTime !== null || c.lapsDone >= this.laps)) this.finishCar(c, t);
       else if (!this.finalLapAnnounced && this.leaderFinishTime === null && c.lapsDone === this.laps - 1 && this.laps > 1) {
         this.finalLapAnnounced = true;
@@ -2058,7 +2154,7 @@
       return;
     }
     if (this.phase !== 'running' || c.qualiDone) return;
-    if (c.inPit) { c.lapStart = null; c.lapPen = 0; return; }
+    if (c.inPit) { c.lapStart = null; c.lapPen = 0; c.lapOff = false; return; }
     if (c.lapStart !== null) {
       this.recordLap(c, t - c.lapStart + c.lapPen, c.lapPen);
       c.lapsDone++;
@@ -2072,12 +2168,13 @@
     }
     c.lapStart = t;
     c.lapPen = 0;
+    c.lapOff = false;
   };
 
   /* A sector of a timed lap is done (n = 0, 1, 2). Players get an event; 'best' = the fastest by anyone so far. */
   Session.prototype.onSector = function (c, n, t) {
     c.secT[n] = t;
-    const best = this.secBest[n] === null || t < this.secBest[n];
+    const best = !c.lapOff && (this.secBest[n] === null || t < this.secBest[n]);
     if (best) this.secBest[n] = t;
     if (!c.isAI) this.events.push({ k: 'sec', id: c.id, n: n, t: Math.round(t * 1000) / 1000, best: best && this.cars.length > 1 });
   };
@@ -2093,19 +2190,24 @@
         sec = [Math.round(c.secT[0] * 1000) / 1000, Math.round(c.secT[1] * 1000) / 1000, Math.round(s3 * 1000) / 1000];
       }
     }
+    // (all four wheels off on this lap: deleted - it still counts in a race's time, but never as a best lap)
+    const del = !!c.lapOff;
+    c.lapOff = false;
     c.lastLap = lt;
     c.laps.push(lt);
-    const pb = c.bestLap === null || lt < c.bestLap;
+    const pb = !del && (c.bestLap === null || lt < c.bestLap);
     if (pb) c.bestLap = lt;
-    const fastest = this.fastest === null || lt < this.fastest.time;
+    const fastest = !del && (this.fastest === null || lt < this.fastest.time);
     if (fastest) this.fastest = { id: c.id, time: lt };
     const e = { k: 'lap', id: c.id, t: lt, pb: pb, fastest: fastest, n: c.laps.length };
+    if (del) e.del = true;
     if (pen) e.pen = pen;
     if (sec && !c.isAI) e.sec = sec;
     this.events.push(e);
   };
 
   Session.prototype.finishCar = function (c, t) {
+    if (c.gb) this.giveBackPenalty(c);          // (places gained off the track and not given back by the flag)
     c.finished = true;
     c.finishTime = t;
     if (this.mustStop && c.stops === 0 && !c.usedWet) {    // the compulsory pit stop was not made
@@ -2337,5 +2439,9 @@
 
   F1.Session = Session;
 
-  if (typeof module !== 'undefined' && module.exports) module.exports = F1;
+  if (typeof module !== 'undefined' && module.exports) {
+    module.exports = F1;
+    // (on the server and in tests: the AI settings for each track; the page loads shared/aitune.js itself)
+    if (typeof require === 'function') { try { require('./aitune'); } catch (e) { /* no settings: TUNED is used */ } }
+  }
 })(typeof window !== 'undefined' ? window : globalThis);

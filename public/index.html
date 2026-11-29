@@ -21,6 +21,7 @@
   <div id="overlay">
     <!-- HOME -->
     <section id="home" class="screen active">
+      <button id="home-acct" class="hidden" type="button"><i class="dot" aria-hidden="true"></i><span id="home-acct-t"></span></button>
       <div class="brand">
         <div class="logo">TOP-DOWN <span>GP</span></div>
         <div class="tag">2026 grid · 11 teams · 22 drivers · 38 circuits</div>
@@ -42,7 +43,7 @@
         <span><b>↑ / W</b> throttle</span><span><b>↓ / S</b> brake</span><span><b>← → / A D</b> steer</span>
         <span><b>Shift / Space</b> DRS</span><span><b>R</b> reset car</span><span><b>C</b> camera</span><span><b>F</b> full screen</span><span><b>Esc</b> pause</span>
       </div>
-      <div class="version" id="version"></div>
+      <div class="version"><span id="version"></span> · <a href="/privacy" target="_blank" rel="noopener" id="home-privacy">Privacy</a></div>
     </section>
 
     <!-- PRACTICE SETUP -->
@@ -128,7 +129,7 @@
       </div>
       <div class="career-tabs-row">
         <div class="seg career-tabs" id="career-tabs" role="tablist" aria-label="Career statistics">
-          <button type="button" role="tab" data-v="stats" id="career-tab-stats" aria-controls="career-page-stats">My statistics</button><button type="button" role="tab" data-v="ach" id="career-tab-ach" aria-controls="career-page-ach">Achievements <span class="tab-n" id="career-ach-n"></span><span class="tab-dot hidden" id="career-ach-dot" aria-label="new"></span></button><button type="button" role="tab" data-v="friends" id="career-tab-friends" aria-controls="career-page-friends">Friends</button>
+          <button type="button" role="tab" data-v="stats" id="career-tab-stats" aria-controls="career-page-stats">My statistics</button><button type="button" role="tab" data-v="ach" id="career-tab-ach" aria-controls="career-page-ach">Achievements <span class="tab-n" id="career-ach-n"></span><span class="tab-dot hidden" id="career-ach-dot" aria-label="new"></span></button><button type="button" role="tab" data-v="friends" id="career-tab-friends" aria-controls="career-page-friends">Friends</button><button type="button" role="tab" data-v="starts" id="career-tab-starts" aria-controls="career-page-starts">Starts</button>
         </div>
       </div>
       <div class="results-wrap career-wrap" id="career-page-stats" role="tabpanel" aria-labelledby="career-tab-stats">
@@ -148,6 +149,17 @@
       </div>
       <div class="results-wrap career-wrap hidden" id="career-page-friends" role="tabpanel" aria-labelledby="career-tab-friends">
         <div class="friends-grid"><div class="dbox" id="friends-left"></div><div class="dbox" id="friends-right"></div></div>
+      </div>
+      <div class="results-wrap career-wrap hidden st-page" id="career-page-starts" role="tabpanel" aria-labelledby="career-tab-starts">
+        <div class="career-stats st-cards" id="st-cards"></div>
+        <div class="st-chart" id="st-chart"></div>
+        <div class="career-scroll st-scroll" id="st-scroll">
+          <table class="results career-table">
+            <thead><tr><th>Date</th><th>Track</th><th>Race</th><th class="r">Reaction</th><th>How it went</th></tr></thead>
+            <tbody id="st-list"></tbody>
+          </table>
+        </div>
+        <p class="tt-note">Reaction time = from the moment the lights go out to when you press the throttle. Every race start counts: Grand Prix, Championship, online and the daily race challenges.</p>
       </div>
     </section>
 
@@ -410,6 +422,18 @@
       <button class="btn" id="confirm-no">Keep driving</button>
     </div>
   </div>
+  <div id="namefix" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="nf-title">
+    <div class="modal-box confirm-box">
+      <div class="nf-badge" aria-hidden="true">!</div>
+      <h2 id="nf-title"></h2>
+      <p id="nf-text"></p>
+      <button class="btn red big nf-use" id="nf-use" type="button"></button>
+      <div class="nf-or">or type a different name</div>
+      <div class="nf-row"><input id="nf-input" maxlength="16" autocomplete="off" aria-label="A different name"><button class="btn" id="nf-save" type="button">Save</button></div>
+      <button class="btn ghost nf-keep" id="nf-keep" type="button"></button>
+      <p class="nf-note" id="nf-note">You can change it any time in Settings, Account.</p>
+    </div>
+  </div>
   <div id="busy" class="hidden">
     <div class="busy-box">
       <div id="busy-text">Finishing qualifying…</div>
@@ -659,6 +683,7 @@
   <script src="/shared/data.js"></script>
   <script src="/shared/tracks.js"></script>
   <script src="/shared/sim.js"></script>
+  <script src="/shared/aitune.js"></script>
   <script src="/shared/dailyref.js"></script>
   <script src="/shared/daily.js"></script>
   <script src="js/util.js"></script>
@@ -666,6 +691,7 @@
   <script src="js/account.js"></script>
   <script src="js/audio.js"></script>
   <script src="js/ghost.js"></script>
+  <script src="js/backup.js"></script>
   <script src="js/render.js"></script>
   <script src="js/hud.js"></script>
   <script src="js/touch.js"></script>

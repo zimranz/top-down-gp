@@ -127,6 +127,50 @@
       Ach.refresh();
     }
   };
+  // ------------------------------------------------------------- race starts (version 18): your reaction time
+  /* topdowngp.starts: { v, since (when the first was kept), n (race starts), jumps (jump starts), lastJump (when),
+       best: { t (seconds), at (when), track } | null,
+       list: the last 15, newest first: [{ at (when), track, kind ('gp', 'champ', 'online', 'daily'), round, t (seconds,
+       or null: a jump start) }] }
+     Reaction time = from lights out to pressing the throttle. Every race start counts. */
+  const Starts = {
+    KEEP: 15,
+    load: function () {
+      const d = { v: 1, since: 0, n: 0, jumps: 0, lastJump: 0, best: null, list: [] };
+      let o = null;
+      try { o = JSON.parse(window.localStorage.getItem('topdowngp.starts') || 'null'); } catch (e) { o = null; }
+      if (o && typeof o === 'object') {
+        if (o.since > 0) d.since = Number(o.since);
+        if (o.n > 0) d.n = Math.floor(o.n);
+        if (o.jumps > 0) d.jumps = Math.floor(o.jumps);
+        if (o.lastJump > 0) d.lastJump = Number(o.lastJump);
+        if (o.best && o.best.t > 0 && o.best.t < 100) d.best = { t: Number(o.best.t), at: Number(o.best.at) || 0, track: String(o.best.track || '') };
+        if (Array.isArray(o.list)) {
+          d.list = o.list.filter(function (x) { return x && x.at > 0 && (x.t === null || (x.t > 0 && x.t < 100)); }).slice(0, this.KEEP)
+            .map(function (x) { return { at: Number(x.at), track: String(x.track || ''), kind: String(x.kind || 'gp'), round: Math.floor(x.round) || 0, t: x.t === null ? null : Number(x.t) }; });
+        }
+      }
+      return d;
+    },
+    save: function (d) { try { window.localStorage.setItem('topdowngp.starts', JSON.stringify(d)); } catch (e) { /* ignore */ } },
+    /* A race start: { track, kind, round, t (seconds; null = a jump start) }. Gives back your best before this one. */
+    add: function (o) {
+      const d = this.load(), now = Date.now(), prev = d.best ? d.best.t : null;
+      const t = o.t === null ? null : Math.round(o.t * 1000) / 1000;
+      if (!d.since) d.since = now;
+      d.n++;
+      if (t === null) { d.jumps++; d.lastJump = now; }
+      else if (!d.best || t < d.best.t) d.best = { t: t, at: now, track: o.track };
+      d.list.unshift({ at: now, track: o.track, kind: o.kind || 'gp', round: o.round || 0, t: t });
+      d.list = d.list.slice(0, this.KEEP);
+      this.save(d);
+      return prev;
+    },
+    // the colours: a new best purple, under 0.250 s green, up to 0.350 s yellow, slower orange; a jump start red
+    band: function (t, best) { return t === null ? 'red' : best ? 'pur' : t < 0.25 ? 'grn' : t < 0.35 ? 'yel' : 'org'; },
+    word: function (t) { return t === null ? 'Jump start' : t < 0.2 ? 'Lightning' : t < 0.25 ? 'Great' : t < 0.35 ? 'Good' : 'Slow'; }
+  };
+
   /* "12 h 14 min", "43 min" (time played) */
   function fmtPlayed(s) {
     const m = Math.floor((s || 0) / 60);
@@ -324,6 +368,7 @@
 
   const Input = {
     keys: {},
+    thrAt: 0,          // performance.now() when the throttle was last pressed (a key, or the GO pedal)
     steer: 0,
     resetEdge: false,
     active: false,
@@ -337,6 +382,8 @@
         const code = normKey(e.code);
         if (self.active && (code === 'KeyR' || self.bound(code))) e.preventDefault();
         if (code === 'KeyR' && !e.repeat) self.resetEdge = true;
+        // (when the throttle went down: your reaction time at the start of a race, see HUD.StartWatch)
+        if (!e.repeat && !self.keys[code] && Settings.data.keys.accel.indexOf(code) >= 0) self.thrAt = e.timeStamp > 0 ? e.timeStamp : performance.now();
         self.keys[code] = true;
       });
       window.addEventListener('keyup', function (e) { self.keys[normKey(e.code)] = false; });
@@ -458,6 +505,7 @@
   window.Input = Input;
   window.KeyBind = KeyBind;
   window.Career = Career;
+  window.Starts = Starts;
   window.Ach = Ach;
   window.fmtPlayed = fmtPlayed;
   window.Messages = Messages;

@@ -64,6 +64,8 @@
     this.ghostView = null;
     // a daily challenge: where the clock starts and stops, and the result (daily.js)
     this.run = opts.daily && window.DailyRun ? new window.DailyRun(this, opts.daily) : null;
+    // your reaction time at the start of a race (opts.start: { kind, round }; see HUD.StartWatch)
+    this.startWatch = opts.start && this.type === 'race' && this.me && !opts.attract ? new window.HUD.StartWatch({ track: this.T.id, kind: opts.start.kind, round: opts.start.round || 0 }) : null;
   }
 
   /* The saved ghost lap to show in this session (practice only, if switched on in Settings). */
@@ -125,6 +127,7 @@
     const inputs = {};
     if (this.me) {
       inputs[this.myId] = window.Input.sample(F1.DT);
+      if (this.startWatch) this.startWatch.input(inputs[this.myId], this.msgs);
       if (this.goOut) { inputs[this.myId].garageOut = true; this.goOut = false; }    // the garage's "Go back out" button
     }
     this.S.step(inputs);
@@ -141,8 +144,9 @@
         }
         continue;
       }
+      if (this.startWatch) this.startWatch.event(e, this.myId);
       if (e.k === 'sec' && e.id === this.myId) this.sectors.onSector(e, this.msgs);
-      if (e.k === 'lap' && e.id === this.myId) {
+      if (e.k === 'lap' && e.id === this.myId && !e.del) {      // (a deleted lap: all four wheels off - not kept)
         e.record = window.PB.offer(this.T.id, e.t, this.me.driverId, e.pen ? null : e.sec);
         this.sectors.onLap(e);
         if (this.tt) e.ttRank = window.TTBoard.offer(this.T.id, e.t, this.me.driverId);
@@ -168,7 +172,7 @@
   /* The race behind the menus, joined somewhere mid-race: the cars at racing speed in a pack at a random point of the
      lap, in a random order, some side by side (a pass under way). */
   LocalGame.prototype.placeMidRace = function () {
-    const S = this.S, T = this.T, L = T.length, prof = F1.speedProfile(T, 'hard'), Q = { idx: 0, s: 0, d: 0, dist: 0 };
+    const S = this.S, T = this.T, L = T.length, prof = F1.speedProfile(T, 'ref'), Q = { idx: 0, s: 0, d: 0, dist: 0 };
     const cars = S.cars.slice();
     for (let i = cars.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); const t = cars[i]; cars[i] = cars[j]; cars[j] = t; }
     let s = Math.random() * L, dist = 0, prevD = null;
@@ -341,6 +345,7 @@
       started: this.started, wrongT: this.wrongT, stuckT: this.stuckT, sectors: this.sectors.view()
     });
     if (this.resumeT > 0) { hud.resume = Math.ceil(this.resumeT); hud.hint = null; }
+    if (this.run && this.run.boxBottom > 0) hud.msgTop = this.run.boxBottom;      // (the daily challenge box at the top)
     return hud;
   };
 

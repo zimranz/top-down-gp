@@ -1,0 +1,167 @@
+/* Version 18: Back up / Restore your progress (Settings, Account), and the one-time check of your saved laps.
+   Back up: everything the game keeps in this browser (except the sign-in token) saved to a file; Restore: from such a
+   file, on this device or another one. The check (once, the first time version 18 runs): your saved best laps follow
+   F1's rule now - a lap with all four wheels off the track doesn't count. Each saved ghost (the replay of your best
+   lap) is checked; a lap with all four wheels off is taken out. A best lap with no replay to prove it (from a race,
+   qualifying or online) and your other time trial laps are taken out too. Nothing is thrown away: what is taken out
+   is kept aside (topdowngp.aside), and goes into your backups. */
+(function () {
+  'use strict';
+  const F1 = window.F1;
+  const LS = window.localStorage;
+  const SKIP = { 'topdowngp.session': 1, 'topdowngp.me': 1 };   // (your sign-in stays on this device only)
+  function keysNow() {
+    const out = {};
+    for (let i = 0; i < LS.length; i++) {
+      const k = LS.key(i);
+      if (k && k.indexOf('topdowngp.') === 0 && !SKIP[k]) out[k] = LS.getItem(k);
+    }
+    return out;
+  }
+  function day(t) { const d = new Date(t); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); }
+
+  const Backup = {
+    hooks: { toast: function () {}, confirm: null },
+    /* A file with your progress (downloaded). */
+    save: function () {
+      let keys;
+      try { keys = keysNow(); } catch (e) { this.hooks.toast('Your progress could not be read in this browser'); return; }
+      const n = Object.keys(keys).length;
+      if (!n) { this.hooks.toast('There is no progress to back up yet'); return; }
+      const data = { app: 'top-down-gp', kind: 'backup', v: 1, version: F1.VERSION, at: new Date().toISOString(), keys: keys };
+      const blob = new Blob([JSON.stringify(data)], { type: 'application/json' });
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = 'top-down-gp-backup-' + day(Date.now()) + '.json';
+      document.body.appendChild(a);
+      a.click();
+      setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 4000);
+      this.hooks.toast('Backed up: your progress is saved in ' + a.download);
+    },
+    /* Choose a backup file, then restore it (after asking). */
+    pick: function () {
+      const self = this, inp = document.createElement('input');
+      inp.type = 'file'; inp.accept = '.json,application/json';
+      inp.addEventListener('change', function () {
+        const f = inp.files && inp.files[0];
+        if (!f) return;
+        if (f.size > 30e6) { self.hooks.toast('That file is too big to be a Top-Down GP backup'); return; }
+        const rd = new FileReader();
+        rd.onload = function () { self.restore(String(rd.result || '')); };
+        rd.onerror = function () { self.hooks.toast('That file could not be read'); };
+        rd.readAsText(f);
+      });
+      inp.click();
+    },
+    /* Check a backup (text) and, once you say yes, put it in place of the progress on this device. */
+    restore: function (text, sure) {
+      let d = null;
+      try { d = JSON.parse(text); } catch (e) { d = null; }
+      if (!d || d.app !== 'top-down-gp' || !d.keys || typeof d.keys !== 'object') { this.hooks.toast('That file is not a Top-Down GP backup'); return false; }
+      const keys = {};
+      let n = 0;
+      Object.keys(d.keys).forEach(function (k) {
+        const v = d.keys[k];
+        if (k.indexOf('topdowngp.') === 0 && k.length < 80 && !SKIP[k] && typeof v === 'string' && v.length < 8e6) { keys[k] = v; n++; }
+      });
+      if (!n) { this.hooks.toast('There is nothing to restore in that file'); return false; }
+      const when = d.at ? new Date(d.at).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }) : 'an earlier day';
+      const go = function () { Backup.apply(keys); };
+      if (sure || !this.hooks.confirm) go();
+      else this.hooks.confirm({ title: 'Restore your progress?', text: 'Your progress on this device is replaced by the backup from ' + when + ' (lap times, ghosts, career, achievements, daily results and settings). The game then starts again.', yes: 'Restore', go: go });
+      return true;
+    },
+    apply: function (keys) {
+      const old = keysNow();
+      try {
+        Object.keys(old).forEach(function (k) { LS.removeItem(k); });
+        Object.keys(keys).forEach(function (k) { LS.setItem(k, keys[k]); });
+      } catch (e) {
+        // (the browser's storage is full: put back what was there)
+        try { Object.keys(keysNow()).forEach(function (k) { LS.removeItem(k); }); Object.keys(old).forEach(function (k) { LS.setItem(k, old[k]); }); } catch (e2) { /* ignore */ }
+        this.hooks.toast('Not enough room in this browser to restore that backup');
+        return false;
+      }
+      try { window.sessionStorage.setItem('topdowngp.restored', '1'); } catch (e) { /* ignore */ }
+      if (!this.noReload) window.location.reload();
+      return true;
+    }
+  };
+
+  // ------------------------------------------------------------- the one-time check of your saved laps (version 18)
+  const FLAG = 'topdowngp.v18clean';
+  function load(k, dflt) { try { const v = JSON.parse(LS.getItem(k) || 'null'); return v === null ? dflt : v; } catch (e) { return dflt; } }
+  function store(k, v) { try { LS.setItem(k, JSON.stringify(v)); return true; } catch (e) { return false; } }
+  /* Was the ghost lap (positions 20 times a second) ever with all four wheels off the track? */
+  function ghostCut(T, g) {
+    const p = g.p, Q = { idx: 0, s: 0, d: 0, dist: 0 }, car = { dist: 0, seg: 0, d: 0, inPit: false };
+    let hint = -1;
+    for (let k = 0; k + 2 < p.length; k += 3) {
+      F1.queryTrack(T, p[k], p[k + 1], hint, Q, p[k + 2]);
+      hint = Q.idx;
+      car.dist = Q.dist; car.seg = Q.idx; car.d = Q.d;
+      if (F1.allFourOff(T, car)) return true;
+    }
+    return false;
+  }
+  const Cleanup = {
+    done: function () { try { return !!LS.getItem(FLAG); } catch (e) { return true; } },
+    /* Check every track with a saved lap, one at a time (a little later each, so the menus stay quick). onEnd(report) */
+    run: function (onEnd, gap) {
+      if (this.done()) { if (onEnd) onEnd(null); return; }
+      const pb = load('topdowngp.pb', {}), tt = load('topdowngp.tt', {}), aside = load('topdowngp.aside', {});
+      const ids = {};
+      Object.keys(pb).forEach(function (id) { ids[id] = 1; });
+      Object.keys(tt).forEach(function (id) { ids[id] = 1; });
+      for (let i = 0; i < LS.length; i++) { const k = LS.key(i); if (k && k.indexOf('topdowngp.ghost.') === 0) ids[k.slice(16)] = 1; }
+      const list = Object.keys(ids).filter(function (id) { return F1.TRACK_DEFS[id]; });
+      const report = { tracks: list.length, cut: 0, noReplay: 0, ttOut: 0, kept: 0 };
+      const keep18 = aside.v18 || (aside.v18 = {});
+      let i = 0;
+      const step = function () {
+        if (i >= list.length) {
+          store('topdowngp.pb', pb); store('topdowngp.tt', tt); store('topdowngp.aside', aside);
+          try { LS.setItem(FLAG, String(Date.now())); } catch (e) { /* ignore */ }
+          if (onEnd) onEnd(report);
+          return;
+        }
+        const id = list[i++];
+        try { Cleanup.track(id, pb, tt, keep18, report); } catch (e) { /* (a broken entry: left as it is) */ }
+        setTimeout(step, gap === undefined ? 120 : gap);
+      };
+      step();
+    },
+    track: function (id, pb, tt, keep18, report) {
+      const out = {};
+      let g = null;
+      try { g = JSON.parse(LS.getItem('topdowngp.ghost.' + id) || 'null'); } catch (e) { g = null; }
+      if (g && !(g.t > 0 && g.p && g.p.length >= 6)) g = null;
+      let clean = null;
+      if (g) {
+        const built = F1.trackBuilt(id), keep = Object.keys(F1.TRACK_DEFS).filter(function (k) { return F1.trackBuilt(k); });
+        const T = F1.getTrack(id);
+        const cut = ghostCut(T, g);
+        if (!built) F1.forgetTracks(keep);           // (only the track built for this check is let go)
+        if (cut) { out.ghost = g; LS.removeItem('topdowngp.ghost.' + id); report.cut++; }
+        else clean = g;
+      }
+      const e = pb[id];
+      if (e) {
+        if (clean && Math.abs(e.t - clean.t) < 0.0015) report.kept++;
+        else { out.pb = e; delete pb[id]; if (!(out.ghost && Math.abs(e.t - out.ghost.t) < 0.0015)) report.noReplay++; }   // (the cut lap itself: counted above)
+      }
+      if (clean && !pb[id]) pb[id] = { t: Math.round(clean.t * 1000) / 1000, d: clean.d || (e && e.d) || null, at: (e && e.at) || Date.now() };
+      const l = tt[id];
+      if (l && l.length) {
+        const keepT = clean ? l.filter(function (x) { return Math.abs(x.t - clean.t) < 0.0015; }).slice(0, 1) : [];
+        const gone = l.filter(function (x) { return keepT.indexOf(x) < 0; });
+        if (gone.length) { out.tt = gone; report.ttOut += gone.length; }
+        if (keepT.length) tt[id] = keepT; else delete tt[id];
+      }
+      if (out.ghost || out.pb || out.tt) { out.at = Date.now(); keep18[id] = out; }
+    }
+  };
+
+  window.Backup = Backup;
+  window.LapCheck18 = Cleanup;
+})();

@@ -100,7 +100,7 @@
     const race = ch.type === 'race' || ch.type === 'defend';
     return {
       type: race ? 'race' : 'practice', track: ch.track, driverId: driverId, grid: grid, aiLevel: ch.level || 'medium', laps: race ? ch.laps : 0,
-      title: 'DAILY CHALLENGE', daily: ch,
+      title: 'DAILY CHALLENGE', daily: ch, start: race ? { kind: 'daily' } : null,
       session: { tyres: false, weather: ch.wet, wplan: ch.wet ? [{ t0: -2000, t1: 1e7, peak: F1.DAILY_RAIN }] : null, runs: false, collisions: true,
         drafting: true, contactEvents: ch.type === 'climb', seed: ch.seed,
         startMode: ch.type === 'lap' || ch.type === 'wetlap' ? 'flying' : ch.type === 'pitexit' ? 'pit' : 'grid' }
@@ -111,7 +111,7 @@
   function DailyRun(game, ch) {
     this.g = game; this.ch = ch; this.S = game.S; this.T = game.T; this.me = game.me;
     this.state = 'ready';          // 'ready' (not timing yet), 'run' (the clock is running), 'done'
-    this.t0 = null; this.cuts = 0; this.hits = 0; this.hitAt = {}; this.result = null; this.live = null; this.n = 0;
+    this.t0 = null; this.hits = 0; this.hitAt = {}; this.result = null; this.live = null; this.n = 0;
     const T = this.T, L = T.length, me = this.me, S = this.S, type = ch.type, self = this;
     this.solo = type !== 'climb' && type !== 'race' && type !== 'defend';
     if (type === 'lap' || type === 'wetlap') {
@@ -145,10 +145,13 @@
   DailyRun.prototype.step = function (evs) {
     if (this.state === 'done') return;
     const S = this.S, me = this.me, ch = this.ch, myId = this.g.myId;
+    /* No corner cutting (version 18). The timed runs and the speed trap: all four wheels off the track ends the run.
+       The races and Climb the field: a cut that gains time ends the attempt (going wide, or being pushed off, doesn't). */
+    const vs = ch.type === 'race' || ch.type === 'defend' || ch.type === 'climb';
     for (let i = 0; i < evs.length; i++) {
       const e = evs[i];
       if (e.id !== myId) continue;
-      if (e.k === 'tl' && (this.state === 'run' || (ch.type === 'trap' || ch.type === 'climb'))) this.cuts++;
+      if (e.k === 'tl' && vs && (ch.type !== 'climb' || this.state === 'run')) { this.end(null, 'You cut a corner: the attempt is over'); return; }
       if (e.k === 'contact' && e.hit && ch.type === 'climb') {
         const last = this.hitAt[e.by];
         if (last === undefined || S.time - last > 1.5) { this.hits++; this.hitAt[e.by] = S.time; }
@@ -164,6 +167,10 @@
     }
     if (ch.type === 'race' || ch.type === 'defend') {
       if (me.out) this.end(null, 'You retired from the race');
+      return;
+    }
+    if (!vs && (this.state === 'run' || ch.type === 'trap') && F1.allFourOff(this.T, me)) {
+      this.end(null, 'All four wheels off the track: the run is over');
       return;
     }
     if (this.goOut) { this.goOut = false; this.g.goOut = true; }
@@ -182,12 +189,9 @@
       if (this.gates) for (let i = 0; i < this.gates.length; i++) this.gates[i].G.step(this.gates[i].c, S.time);
       if (this.state === 'ready' && (!this.A || this.A.t !== null)) { this.state = 'run'; this.t0 = this.A ? this.A.t : S.time; }
       if (this.state === 'run' && this.B.t !== null) {
-        if (ch.type === 'trap') {
-          if (this.cuts) this.end(null, 'Track limits: you cut a corner on the way');
-          else this.end(Math.floor(this.B.v * 3.6 * 10) / 10, null);
-        } else if (ch.type === 'climb') this.end(this.places(), null);
-        else if (ch.type === 'wetlap' && this.cuts) this.end(null, 'Not a clean lap: you cut a corner');
-        else this.end(Math.round((this.B.t - this.A.t + 5 * this.cuts) * 1000) / 1000, null);
+        if (ch.type === 'trap') this.end(Math.floor(this.B.v * 3.6 * 10) / 10, null);
+        else if (ch.type === 'climb') this.end(this.places(), null);
+        else this.end(Math.round((this.B.t - this.A.t) * 1000) / 1000, null);
         return;
       }
     }
@@ -197,14 +201,14 @@
   DailyRun.prototype.end = function (score, why) {
     if (this.state === 'done') return;
     this.state = 'done';
-    this.result = { score: score, why: why || null, medal: score === null ? 0 : F1.dailyMedal(this.ch, score), cuts: this.cuts, hits: this.hits };
+    this.result = { score: score, why: why || null, medal: score === null ? 0 : F1.dailyMedal(this.ch, score), hits: this.hits };
     this.paint();
     const g = this.g;
     if (g.S.type !== 'race' && g.S.phase !== 'done') {
       setTimeout(function () { if (g.S.phase !== 'done') g.S.finish(); }, 700);
     }
   };
-  DailyRun.prototype.stop = function () { clearInterval(this.timer); const h = $('dhud'); if (h) h.classList.add('hidden'); };
+  DailyRun.prototype.stop = function () { clearInterval(this.timer); this.boxBottom = 0; const h = $('dhud'); if (h) h.classList.add('hidden'); };
   /* What the panel at the top shows now. */
   DailyRun.prototype.view = function () {
     const ch = this.ch, S = this.S, me = this.me, st = this.state;
@@ -221,13 +225,13 @@
       small = (this.hits ? this.hits + (this.hits === 1 ? ' car hit (-1) \u00b7 ' : ' cars hit (-' + this.hits + ') \u00b7 ') : '') + this.toGo() + ' to the end of sector ' + (ch.sector + 1);
     } else if (ch.type === 'trap') {
       big = Math.round(Math.hypot(me.vx, me.vy) * 3.6 / (units() === 'mph' ? 1.609344 : 1)) + (units() === 'mph' ? ' mph' : ' km/h');
-      small = this.cuts ? 'Track limits!' : 'Speed trap in ' + this.toGo();
+      small = 'Speed trap in ' + this.toGo();
     } else if (st === 'ready') {
       big = ch.type === 'pitexit' ? 'Pit lane' : 'Get ready';
       small = ch.type === 'pitexit' ? 'The clock starts at the pit exit' : ch.type === 'lap' || ch.type === 'wetlap' ? 'The clock starts at the line' : 'The clock starts at the sector line, ' + this.toGo(this.A);
     } else {
       big = F1.dailyFmtTime(S.time - this.t0);
-      small = this.cuts ? (ch.type === 'wetlap' ? 'Not clean: corner cut' : '+' + 5 * this.cuts + ' s track limits') : ch.type === 'pitexit' ? 'To the finish line' : this.toGo() + ' to go';
+      small = ch.type === 'pitexit' ? 'To the finish line' : this.toGo() + ' to go';
     }
     return { name: ch.name, big: big, small: small };
   };
@@ -253,6 +257,8 @@
     if (!md.firstChild) for (let i = 0; i < 3; i++) md.appendChild(el('span', 'dh-m m' + (i + 1), F1.dailyTarget(ch, i, units())));
     const got = this.result ? this.result.medal : ch.type === 'climb' && this.gates ? F1.dailyMedal(ch, this.places()) : 0;
     for (let i = 0; i < 3; i++) md.children[i].classList.toggle('got', got >= i + 1);
+    // (the game's messages start just under this box, so it never covers them: see the renderer's msgTop)
+    this.boxBottom = h.getBoundingClientRect().bottom;
   };
 
   // ------------------------------------------------------------- the challenge screen
@@ -356,7 +362,6 @@
       $('dres-score').textContent = !r ? '' : r.score === null ? (r.why || '') : F1.dailyFormat(ch, r.score, units());
       const lines = [];
       if (r && r.score !== null && ch.type === 'climb' && r.hits) lines.push(r.hits + (r.hits === 1 ? ' car hit cost a place' : ' car hits cost ' + r.hits + ' places'));
-      if (r && r.score !== null && (ch.type === 'lap' || ch.type === 'sector' || ch.type === 'sectors2') && r.cuts) lines.push('Includes ' + 5 * r.cuts + ' s for track limits');
       if (r && r.score !== null && m < 3) {
         lines.push('Next: ' + F1.DAILY_MEDALS[m + 1] + ' for ' + (ch.what === 'pos' ? F1.dailyTarget(ch, m) : F1.dailyTarget(ch, m, units())));
       }

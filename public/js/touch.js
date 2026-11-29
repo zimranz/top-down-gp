@@ -142,6 +142,7 @@
       if (p.gas) { gas = 1; if (hit(api.L.drs, p.x, p.y, 6)) drs = true; } else brake = 1;
     }
     if (drs && !T.drs) T.drsTap = true;        // even the shortest tap opens DRS
+    if (gas && !T.throttle) Input.thrAt = performance.now();     // (your reaction time at the start of a race)
     T.throttle = gas; T.brake = brake; T.drs = drs;
     els.gas.classList.toggle('on', !!gas); els.brake.classList.toggle('on', !!brake); els.drs.classList.toggle('press', drs);
   }
