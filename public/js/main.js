@@ -106,6 +106,7 @@
   function show(id) {
     document.querySelectorAll('.screen').forEach(function (s) { s.classList.toggle('active', s.id === id); });
     $('overlay').classList.toggle('hidden', !id);
+    $('overlay').classList.toggle('at-home', id === 'home');   // (the home screen's own spacing: see the style sheet)
     Input.active = !id && $('pause').classList.contains('hidden');
     if (!id && document.activeElement && document.activeElement.blur) document.activeElement.blur();
     updatePauseBtn();
@@ -2858,15 +2859,24 @@
   graphicsChip();
   goHome();
   window.Account.start();
-  // version 18: the one-time check of your saved laps for the track limits rule (a few seconds after the game opens)
+  // version 18: the one-time check of your saved laps for the track limits rule (a few seconds after the game opens);
+  // version 19: then, once, the laps it put aside are checked again with the gentler rule, and those that pass come back
   setTimeout(function () {
     window.LapCheck18.run(function (r) {
-      if (!r) return;
-      window.PB.load();
-      if (window.TTBoard) window.TTBoard.data = null;
-      window.Account.pushStats(true);
-      const n = r.cut + r.noReplay + r.ttOut;
-      if (n) toast('Your saved laps were checked for the track limits rule: ' + n + (n === 1 ? ' lap was' : ' laps were') + ' taken out (kept in your backups)');
+      if (r) {
+        window.PB.load();
+        if (window.TTBoard) window.TTBoard.data = null;
+        const n = r.cut + r.noReplay + r.ttOut;
+        if (n) toast('Your saved laps were checked for the track limits rule: ' + n + (n === 1 ? ' lap was' : ' laps were') + ' taken out (kept in your backups)');
+      }
+      window.LapBack19.run(function (back) {
+        if (back) {
+          window.PB.load();
+          if (window.TTBoard) window.TTBoard.data = null;
+          toast('Track limits are gentler now: ' + back + (back === 1 ? ' of your laps is' : ' of your laps are') + ' back');
+        }
+        if (r || back) window.Account.pushStats(true);
+      });
     });
   }, 4000);
   try { if (window.sessionStorage.getItem('topdowngp.restored')) { window.sessionStorage.removeItem('topdowngp.restored'); setTimeout(function () { toast('Your progress is restored'); }, 600); } } catch (e) { /* ignore */ }

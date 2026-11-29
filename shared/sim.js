@@ -1191,12 +1191,14 @@
   };
 
   // ---------------------------------------------------------------- session
-  /* ---- Track limits.
-     A car is off the track when all four wheels are past the kerb (or past the edge where there is no kerb).
-     It has cut a corner when it comes back on further round having driven a shorter way than the track allows:
-     running wide, spinning or using the pit roads never counts. */
-  const TL_WHEELS = 0.8;                       // wheels sit 0.8 m either side of the car's centre
-  function tlEdge(T, i) { return T.hw + (T.kerb[i] ? T.kerbW : 0) + TL_WHEELS; }
+  /* ---- Track limits (version 19: lenient, but a clear cut that gains time counts).
+     A car is off the track once all four tyres are wholly past the white line, or past the kerb where there is one
+     (the kerbs are track): its centre more than TL_TYRE beyond. A trip off only counts when all of these are true:
+     at some point it was half a car further out (TL_MORE), it was off for more than a quick touch (TL_TOUCH), and it
+     came back on further round having driven a clearly shorter way than the track allows, or quicker than is
+     possible on the track. Running wide and losing time, spinning, a reset or the pit roads never count. */
+  const TL_TYRE = 0.95, TL_MORE = 0.95, TL_TOUCH = 0.5;    // (the tyres' outsides are 0.95 m from the car's centre)
+  function tlEdge(T, i) { return T.hw + (T.kerb[i] ? T.kerbW : 0) + TL_TYRE; }
   // length of the track-limit line on one side between two points along the track
   function tlLegal(T, s0, s1, side) {
     const L = T.length, ds = T.ds, span = F1.wrapS(s1 - s0, L);
@@ -1412,6 +1414,10 @@
     this.tyres = opts.tyres === true;
     this.mustStop = this.tyres && opts.type === 'race' && this.laps >= 3;
     this.weatherOn = opts.weather === true;                        // the weather switch (off = always dry)
+    // track limits (version 19): a cut deletes the lap, and places gained off the track are given back (races).
+    // The daily challenges have neither (their own rules: daily.js)
+    this.delLaps = opts.delLaps !== false;
+    this.giveBack = opts.giveBack !== false;
     const ref = F1.refLapTime(T);
     this.refLap = ref;
     // the weather: rain showers over the session (from the seed), how hard it rains, how wet the track is
@@ -2033,68 +2039,108 @@
     }
   };
 
-  /* All four wheels past the white line (or past the kerb where there is one), not on the pit roads. */
+  /* The pit entry and exit roads are not track limits. */
   function pitRoad(T, c, side) { return c.inPit || !!(T.pit && side === T.pit.side && T.pitOff[c.seg] === T.pitOff[c.seg]); }
-  F1.allFourOff = function (T, c) { return c.dist > tlEdge(T, c.seg) && !pitRoad(T, c, c.d > 0 ? 1 : -1); };
 
+  /* Each step: a trip off the track (see TL_TYRE), followed until the car is back on; then judged (tlJudge). */
   Session.prototype.trackLimits = function (c, dt) {
     const T = this.track;
-    if (this.phase === 'countdown' || this.phase === 'done' || c.finished || c.qualiDone) { c.tlOff = false; this.giveBackOff(c, false); return; }
-    const side = c.d > 0 ? 1 : -1;
-    const off = c.dist > tlEdge(T, c.seg) && !pitRoad(T, c, side);
-    // a lap with all four wheels off the track is deleted (F1's rule): it doesn't count as a best lap anywhere
-    if (off) { c.offAt = this.time; if (c.lapStart !== null) c.lapOff = true; }
-    if (this.type === 'race') this.giveBackOff(c, off);
-    if (c.dist > tlEdge(T, c.seg)) {
-      if (!c.tlOff) { c.tlOff = true; c.tlSide = side; c.tlS = c.s; c.tlDist = c.raceDist; c.tlT0 = this.time; c.tlPath = 0; c.tlBad = false; }
+    if (this.phase === 'countdown' || this.phase === 'done' || c.finished || c.qualiDone) { c.tlOff = false; c.gbOff = false; return; }
+    const side = c.d > 0 ? 1 : -1, beyond = c.dist - tlEdge(T, c.seg);
+    if (beyond > 0) {
+      if (!c.tlOff) {
+        c.tlOff = true; c.tlSide = side; c.tlS = c.s; c.tlDist = c.raceDist; c.tlT0 = this.time; c.tlPath = 0; c.tlBad = false; c.tlMax = 0;
+        c.tlLap = c.lapStart;                                          // (the lap it happened on)
+        if (this.type === 'race' && this.giveBack) this.giveBackStart(c);
+      }
+      c.offAt = this.time;                                             // (off: for the give-back rule of the others)
       c.tlPath += Math.hypot(c.vx, c.vy) * dt;
+      if (beyond > c.tlMax) c.tlMax = beyond;
       // the pit entry and exit roads, a spin or a reset are not corner cutting
-      if ((T.pit && side === T.pit.side && T.pitOff[c.seg] === T.pitOff[c.seg]) || c.inPit || side !== c.tlSide ||
-          Math.abs(F1.wrapAngle(c.a - T.hd[c.seg])) > 1.2 || this.time - c.tlT0 > 40) c.tlBad = true;
+      if (pitRoad(T, c, side) || side !== c.tlSide || Math.abs(F1.wrapAngle(c.a - T.hd[c.seg])) > 1.2 || this.time - c.tlT0 > 40) c.tlBad = true;
       return;
     }
     if (!c.tlOff) return;
     c.tlOff = false;
+    this.tlJudge(c);
+  };
+  // a trip off is over (or the car crossed the line still off): a clear one? places gained (races)? a cut?
+  Session.prototype.tlJudge = function (c) {
+    const T = this.track;
+    const clear = !c.tlBad && c.resetCd <= 2 && c.tlMax > TL_MORE && this.time - c.tlT0 > TL_TOUCH;
+    if (this.type === 'race' && this.giveBack && c.gbOff) this.giveBackEnd(c, clear);
+    if (!clear) return;
     const prog = c.raceDist - c.tlDist;
-    if (c.tlBad || c.resetCd > 2 || prog < 12) return;
+    if (prog < 12) return;
     // a cut: a clearly shorter way than the track allows, or quicker than is possible on the track
     const legal = tlLegal(T, c.tlS, c.s, c.tlSide);
     const shorter = c.tlPath < legal - (2 + 0.04 * legal);
     const quicker = prog >= 30 && this.time - c.tlT0 < tlRefTime(T, c.tlS, c.s);
     if (shorter || quicker) this.cutCorner(c);
   };
-
-  /* Gaining places with all four wheels off the track (F1's rule): give them back within 20 seconds, or a time
-     penalty: 10 s, and 5 s more for each extra place. Not counted: a car that pitted, went off or spun itself, a car
-     that is out, or when you were pushed off (contact just before). The AI gives places back too (see aiDrive). */
-  const GB_TIME = 20, GB_PEN = 10, GB_EXTRA = 5;
-  Session.prototype.giveBackOff = function (c, off) {
-    if (off && !c.gbOff) {
-      c.gbOff = true; c.gbT0 = this.time;
-      c.gbHit = c.hitT !== undefined && this.time - c.hitT < 1.5;
-      c.gbAhead = [];
-      for (const o of this.cars) {
-        if (o === c || o.out || o.finished) continue;
-        const ahead = o.raceDist - c.raceDist;
-        if (ahead > 0 && ahead < 250) c.gbAhead.push({ id: o.id, stops: o.stops || 0 });
+  /* A lap's replay (g.p: x, y, heading, 20 times a second): a cut in it that counts, as above? (The laps kept aside
+     by version 18's check are checked again with this, and those that pass come back: backup.js.) */
+  F1.replayCut = function (T, g) {
+    const p = g.p, n = Math.floor(p.length / 3), dt = 0.05, L = T.length, Q = {}, c = { inPit: false, seg: 0 };
+    let hint = -1, prevS = null, rd = 0, off = null;
+    const judge = function (s1, t1) {
+      if (off.bad || off.max <= TL_MORE || t1 - off.t0 <= TL_TOUCH) return false;
+      const prog = rd - off.rd0;
+      if (prog < 12) return false;
+      const legal = tlLegal(T, off.s0, s1, off.side);
+      return off.path < legal - (2 + 0.04 * legal) || (prog >= 30 && t1 - off.t0 < tlRefTime(T, off.s0, s1));
+    };
+    for (let k = 0; k < n; k++) {
+      const x = p[3 * k], y = p[3 * k + 1], a = p[3 * k + 2];
+      F1.queryTrack(T, x, y, hint, Q, a);
+      hint = Q.idx; c.seg = Q.idx;
+      if (prevS !== null) { let ds = Q.s - prevS; if (ds < -L / 2) ds += L; else if (ds > L / 2) ds -= L; rd += ds; }
+      prevS = Q.s;
+      const side = Q.d > 0 ? 1 : -1, beyond = Q.dist - tlEdge(T, Q.idx);
+      if (beyond > 0) {
+        if (!off) off = { side: side, s0: Q.s, rd0: rd, t0: k * dt, path: 0, max: 0, bad: false };
+        else off.path += Math.hypot(x - p[3 * k - 3], y - p[3 * k - 2]);
+        if (beyond > off.max) off.max = beyond;
+        if (pitRoad(T, c, side) || side !== off.side || Math.abs(F1.wrapAngle(a - T.hd[Q.idx])) > 1.2 || k * dt - off.t0 > 40) off.bad = true;
+      } else if (off) {
+        if (judge(Q.s, k * dt)) return true;
+        off = null;
       }
-    } else if (!off && c.gbOff) {
-      c.gbOff = false;
-      if (c.gbHit || c.out || this.phase !== 'running') return;
-      const gained = [];
-      for (const a of c.gbAhead) {
-        const o = this.byId[a.id];
-        if (!o || o.out || o.finished || o.raceDist > c.raceDist) continue;
-        if ((o.stops || 0) !== a.stops || o.inPit || (o.pitPlan && o.pitPlan.entered)) continue;    // it pitted
-        if (o.offAt !== undefined && o.offAt >= c.gbT0 - 1) continue;                               // it went off too
-        if (Math.abs(F1.wrapAngle(o.a - this.track.hd[o.seg])) > 1.2) continue;                     // it spun
-        gained.push(o.id);
-      }
-      if (!gained.length) return;
-      const ids = (c.gb ? c.gb.ids : []).concat(gained.filter(function (id) { return !c.gb || c.gb.ids.indexOf(id) < 0; }));
-      c.gb = { ids: ids, until: this.time + GB_TIME, told: this.time };
-      this.events.push({ k: 'gb', id: c.id, ids: ids.slice(), left: GB_TIME });
     }
+    return !!(off && prevS !== null && judge(prevS, n * dt));         // (still off at the line: judged there)
+  };
+
+  /* Gaining places on a clear trip off the track (F1's rule; version 19: see tlJudge): give them back within 20
+     seconds, or a time penalty: 10 s, and 5 s more for each extra place. Not counted: a car that pitted, went off or
+     spun itself, a car that is out, or when you were pushed off (contact just before). The AI gives places back too
+     (see aiDrive). Not in the daily challenges. */
+  const GB_TIME = 20, GB_PEN = 10, GB_EXTRA = 5;
+  Session.prototype.giveBackStart = function (c) {
+    c.gbOff = true; c.gbT0 = this.time;
+    c.gbHit = c.hitT !== undefined && this.time - c.hitT < 1.5;
+    c.gbAhead = [];
+    for (const o of this.cars) {
+      if (o === c || o.out || o.finished) continue;
+      const ahead = o.raceDist - c.raceDist;
+      if (ahead > 0 && ahead < 250) c.gbAhead.push({ id: o.id, stops: o.stops || 0 });
+    }
+  };
+  Session.prototype.giveBackEnd = function (c, clear) {
+    c.gbOff = false;
+    if (!clear || c.gbHit || c.out || this.phase !== 'running') return;
+    const gained = [];
+    for (const a of c.gbAhead) {
+      const o = this.byId[a.id];
+      if (!o || o.out || o.finished || o.raceDist > c.raceDist) continue;
+      if ((o.stops || 0) !== a.stops || o.inPit || (o.pitPlan && o.pitPlan.entered)) continue;    // it pitted
+      if (o.offAt !== undefined && o.offAt >= c.gbT0 - 1) continue;                               // it went off too
+      if (Math.abs(F1.wrapAngle(o.a - this.track.hd[o.seg])) > 1.2) continue;                     // it spun
+      gained.push(o.id);
+    }
+    if (!gained.length) return;
+    const ids = (c.gb ? c.gb.ids : []).concat(gained.filter(function (id) { return !c.gb || c.gb.ids.indexOf(id) < 0; }));
+    c.gb = { ids: ids, until: this.time + GB_TIME, told: this.time };
+    this.events.push({ k: 'gb', id: c.id, ids: ids.slice(), left: GB_TIME });
   };
   // each step (races): places given back, or the time is up
   Session.prototype.giveBackCheck = function (c) {
@@ -2113,11 +2159,14 @@
     this.events.push({ k: 'gbPen', id: c.id, pen: pen, n: n });
   };
 
-  /* Practice and time trial: a warning only. Race and qualifying: 3 warnings, then 5 seconds for every cut
-     (added to the race time, or in qualifying to the lap you are on). */
+  /* A cut (see tlJudge). The lap it happened on is deleted there and then (version 19; not in the daily challenges):
+     it isn't a best lap anywhere, nor the fastest lap. Practice, time trial and qualifying: that's all (just a
+     warning on an out lap). Races: also race control's warnings - 3, then 5 seconds added to the race time for
+     every cut. */
   Session.prototype.cutCorner = function (c) {
     const e = { k: 'tl', id: c.id, n: 0 };
-    if (this.type !== 'practice') {
+    if (this.delLaps && c.lapStart !== null && c.tlLap === c.lapStart) { c.lapOff = true; e.del = true; e.ls = c.lapStart; }
+    if (this.type === 'race' || (this.type !== 'practice' && !this.delLaps)) {
       e.n = ++c.tlWarn;
       if (c.tlWarn > 3) {
         if (this.type === 'race') { c.penalty += 5; e.pen = 5; }
@@ -2128,6 +2177,8 @@
   };
 
   Session.prototype.onLine = function (c, t) {
+    // still off the track at the line: the trip off is judged now, for the lap that is ending (see tlJudge)
+    if (c.tlOff) { c.tlOff = false; this.tlJudge(c); }
     c.tyre.laps++;
     if (c.run && !c.inPit) {
       c.run.n++;

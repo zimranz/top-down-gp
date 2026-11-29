@@ -1,4 +1,5 @@
-/* Version 18: Back up / Restore your progress (Settings, Account), and the one-time check of your saved laps.
+/* Version 18: Back up / Restore your progress (Settings, Account), and the one-time check of your saved laps
+   (version 19: with version 19's gentler rule, and the laps it put aside checked again: Back19 below).
    Back up: everything the game keeps in this browser (except the sign-in token) saved to a file; Restore: from such a
    file, on this device or another one. The check (once, the first time version 18 runs): your saved best laps follow
    F1's rule now - a lap with all four wheels off the track doesn't count. Each saved ghost (the replay of your best
@@ -92,18 +93,9 @@
   const FLAG = 'topdowngp.v18clean';
   function load(k, dflt) { try { const v = JSON.parse(LS.getItem(k) || 'null'); return v === null ? dflt : v; } catch (e) { return dflt; } }
   function store(k, v) { try { LS.setItem(k, JSON.stringify(v)); return true; } catch (e) { return false; } }
-  /* Was the ghost lap (positions 20 times a second) ever with all four wheels off the track? */
-  function ghostCut(T, g) {
-    const p = g.p, Q = { idx: 0, s: 0, d: 0, dist: 0 }, car = { dist: 0, seg: 0, d: 0, inPit: false };
-    let hint = -1;
-    for (let k = 0; k + 2 < p.length; k += 3) {
-      F1.queryTrack(T, p[k], p[k + 1], hint, Q, p[k + 2]);
-      hint = Q.idx;
-      car.dist = Q.dist; car.seg = Q.idx; car.d = Q.d;
-      if (F1.allFourOff(T, car)) return true;
-    }
-    return false;
-  }
+  /* Does the ghost lap (positions 20 times a second) have a cut that counts? (Version 19's rule: a clear trip off
+     the track that gained time - see trackLimits in sim.js.) */
+  function ghostCut(T, g) { return F1.replayCut(T, g); }
   const Cleanup = {
     done: function () { try { return !!LS.getItem(FLAG); } catch (e) { return true; } },
     /* Check every track with a saved lap, one at a time (a little later each, so the menus stay quick). onEnd(report) */
@@ -162,6 +154,60 @@
     }
   };
 
+  /* Version 19: the track limits rule is gentler (only a clear trip off the track that gains time counts). Once: the
+     laps that version 18's check put aside WITH a replay are checked again, and each one that passes comes back - its
+     ghost, your best lap and its time trial time - if it is quicker than what you have now. Laps without a replay stay
+     aside (there is nothing to check them with). onEnd(number of laps back, or null if done before) */
+  const FLAG19 = 'topdowngp.v19back';
+  const Back19 = {
+    done: function () { try { return !!LS.getItem(FLAG19); } catch (e) { return true; } },
+    run: function (onEnd, gap) {
+      if (this.done()) { if (onEnd) onEnd(null); return; }
+      const aside = load('topdowngp.aside', {}), keep = aside.v18 || {};
+      const ids = Object.keys(keep).filter(function (id) { return F1.TRACK_DEFS[id] && keep[id] && keep[id].ghost; });
+      let i = 0, back = 0;
+      const step = function () {
+        if (i >= ids.length) {
+          store('topdowngp.aside', aside);
+          try { LS.setItem(FLAG19, String(Date.now())); } catch (e) { /* ignore */ }
+          if (onEnd) onEnd(back);
+          return;
+        }
+        const id = ids[i++];
+        try { if (Back19.track(id, keep[id])) back++; } catch (e) { /* (a broken entry: left as it is) */ }
+        setTimeout(step, gap === undefined ? 120 : gap);
+      };
+      step();
+    },
+    // one track's put-aside lap: true if it came back
+    track: function (id, out) {
+      const g = out.ghost;
+      if (!(g && g.t > 0 && g.p && g.p.length >= 6)) return false;
+      const built = F1.trackBuilt(id), keepB = Object.keys(F1.TRACK_DEFS).filter(function (k) { return F1.trackBuilt(k); });
+      const cut = F1.replayCut(F1.getTrack(id), g);
+      if (!built) F1.forgetTracks(keepB);
+      if (cut) return false;
+      const pb = load('topdowngp.pb', {}), now = pb[id];
+      if (now && now.t <= g.t + 0.0005) return false;                  // (you have a quicker clean lap now)
+      if (!store('topdowngp.ghost.' + id, g)) return false;
+      const same = function (x) { return x && Math.abs(x.t - g.t) < 0.0015; };
+      pb[id] = same(out.pb) ? out.pb : { t: Math.round(g.t * 1000) / 1000, d: g.d || null, at: out.at || Date.now() };
+      store('topdowngp.pb', pb);
+      if (same(out.pb)) delete out.pb;
+      const tt = load('topdowngp.tt', {});
+      const mine = (out.tt || []).filter(same)[0];
+      if (mine) {
+        const l = tt[id] || (tt[id] = []);
+        if (!l.some(same)) { l.push(mine); l.sort(function (a, b) { return a.t - b.t; }); if (l.length > 10) l.length = 10; }
+        store('topdowngp.tt', tt);
+        out.tt = out.tt.filter(function (x) { return x !== mine; });
+      }
+      delete out.ghost;
+      return true;
+    }
+  };
+
   window.Backup = Backup;
   window.LapCheck18 = Cleanup;
+  window.LapBack19 = Back19;
 })();

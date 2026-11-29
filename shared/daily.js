@@ -197,15 +197,15 @@
   F1.dailyText = function (ch) {
     const s1 = SEC[ch.sector], s2 = SEC[(ch.sector + 1) % 3];
     switch (ch.type) {
-      case 'lap': return 'One flying lap. All four wheels off the track and the run is over.';
-      case 'wetlap': return 'One flying lap in the rain. All four wheels off the track and the run is over.';
-      case 'sector': return 'A flying run through ' + s1 + ' only. The clock starts and stops at the sector lines. All four wheels off the track and the run is over.';
-      case 'sectors2': return 'A flying run through ' + s1 + ' and ' + s2 + '. The clock starts and stops at the sector lines. All four wheels off the track and the run is over.';
-      case 'climb': return 'You start last, at the beginning of ' + s1 + ', with the field just ahead of you. Gain as many places as you can before the end of the sector. Running into a car costs a place, and cutting a corner ends the attempt.';
-      case 'pitexit': return 'You start in your garage and the car drives itself down the pit lane. The clock starts at the pit exit and stops at the finish line. All four wheels off the track and the run is over.';
-      case 'race': return 'A ' + ch.laps + '-lap race against ' + (ch.cars - 1) + ' cars. You start ' + ord(ch.grid) + '. Cutting a corner ends the attempt.';
-      case 'defend': return 'You start on pole with ' + (ch.cars - 1) + ' cars behind you. Hold on to the lead for ' + ch.laps + ' laps. Cutting a corner ends the attempt.';
-      case 'trap': return 'Come out of the corner onto the fastest straight as fast as you can: the speed trap is 250 m down the straight. You start just before the corner. All four wheels off the track and the run is over.';
+      case 'lap': return 'One flying lap. Each track-limits offence adds 5 seconds.';
+      case 'wetlap': return 'One flying lap in the rain. The lap only counts if it is clean: no track-limits offences.';
+      case 'sector': return 'A flying run through ' + s1 + ' only. The clock starts and stops at the sector lines.';
+      case 'sectors2': return 'A flying run through ' + s1 + ' and ' + s2 + '. The clock starts and stops at the sector lines.';
+      case 'climb': return 'You start last, at the beginning of ' + s1 + ', with the field just ahead of you. Gain as many places as you can before the end of the sector. Running into a car costs a place.';
+      case 'pitexit': return 'You start in your garage and the car drives itself down the pit lane. The clock starts at the pit exit and stops at the finish line.';
+      case 'race': return 'A ' + ch.laps + '-lap race against ' + (ch.cars - 1) + ' cars. You start ' + ord(ch.grid) + '.';
+      case 'defend': return 'You start on pole with ' + (ch.cars - 1) + ' cars behind you. Hold on to the lead for ' + ch.laps + ' laps.';
+      case 'trap': return 'Come out of the corner onto the fastest straight as fast as you can: the speed trap is 250 m down the straight. You start just before the corner.';
     }
     return '';
   };

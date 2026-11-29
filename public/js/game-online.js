@@ -326,6 +326,7 @@
     for (let i = 0; i < evs.length; i++) {
       const e = evs[i];
       if (this.startWatch) this.startWatch.event(e, this.myId);
+      if (e.k === 'tl' && e.del && e.id === this.myId) this.lapDel = e.ls;        // (this lap deleted: track limits)
       if (e.k === 'sec' && e.id === this.myId) this.sectors.onSector(e, this.msgs);
       if (e.k === 'lap' && e.id === this.myId && !e.del) {      // (a deleted lap: all four wheels off - not kept)
         e.record = window.PB.offer(this.T.id, e.t, this.code(this.myId), e.pen ? null : e.sec);
@@ -526,7 +527,7 @@
       fastestId: tm && tm.f ? tm.f[0] : null,
       own: this.own, msgs: this.msgs, tyres: this.tyresOn, tyresShow: this.tyresShown(),
       weather: this.weatherOn ? this.wxV : null,
-      started: this.started, wrongT: this.wrongT, stuckT: this.stuckT, sectors: this.sectors.view()
+      started: this.started, wrongT: this.wrongT, stuckT: this.stuckT, sectors: this.sectors.view(), lapDel: this.lapDel
     });
     hud.conn = this.connStatus(now, window.innerWidth < 820 || !!(window.TouchUI.L && window.TouchUI.L.phone));
     if (this.resumeT > 0) { hud.resume = Math.ceil(this.resumeT); hud.hint = null; }

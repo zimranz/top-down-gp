@@ -145,6 +145,7 @@
         continue;
       }
       if (this.startWatch) this.startWatch.event(e, this.myId);
+      if (e.k === 'tl' && e.del && e.id === this.myId) this.lapDel = e.ls;        // (this lap deleted: track limits)
       if (e.k === 'sec' && e.id === this.myId) this.sectors.onSector(e, this.msgs);
       if (e.k === 'lap' && e.id === this.myId && !e.del) {      // (a deleted lap: all four wheels off - not kept)
         e.record = window.PB.offer(this.T.id, e.t, this.me.driverId, e.pen ? null : e.sec);
@@ -342,7 +343,7 @@
       timeLeft: isFinite(S.timeLimit) ? Math.max(0, S.timeLimit - S.time) : -1,
       fastestId: S.fastest ? S.fastest.id : null, own: this.me, msgs: this.msgs, tyres: S.tyres, tyresShow: this.tyresShown(),
       weather: S.weatherOn ? { rain: S.rain, wet: S.wet, ld: S.lineDry } : null,
-      started: this.started, wrongT: this.wrongT, stuckT: this.stuckT, sectors: this.sectors.view()
+      started: this.started, wrongT: this.wrongT, stuckT: this.stuckT, sectors: this.sectors.view(), lapDel: this.lapDel
     });
     if (this.resumeT > 0) { hud.resume = Math.ceil(this.resumeT); hud.hint = null; }
     if (this.run && this.run.boxBottom > 0) hud.msgTop = this.run.boxBottom;      // (the daily challenge box at the top)

@@ -20,6 +20,8 @@
       // corner cutting: a warning sign for you, penalties for everyone in the race
       if (e.id === myId) {
         if (e.pen) msgs.add('5 SECOND PENALTY', { sub: e.lap ? 'Track limits: 5 seconds added to this lap' : 'Track limits: added to your race time', sign: 'pen', from: 'rc', key: 'tl', dur: 5500 });
+        // (version 19: off the track and time gained - the lap is deleted there and then; in a race, the warnings)
+        else if (e.n === 0 && e.del) msgs.add('LAP DELETED', { sub: 'Track limits: you went off the track and gained time', sign: 'warn', from: 'rc', key: 'tl', dur: 4500 });
         else if (e.n === 0) msgs.add('TRACK LIMITS', { sub: "Don't cut corners", sign: 'warn', from: 'rc', key: 'tl', dur: 3500 });
         else msgs.add('TRACK LIMITS — WARNING ' + e.n + ' OF 3', { sub: e.n < 3 ? 'Stop cutting corners: after 3 warnings each cut is a 5-second penalty' : 'Last warning: the next cut is a 5-second penalty', sign: 'warn', from: 'rc', key: 'tl', dur: 5000 });
       } else if (e.pen && !e.lap) msgs.add('PENALTY  ' + codeOf(e.id), { sub: '5 seconds for track limits', color: '#ffd600', key: 'pen', dur: 3000 });
@@ -78,7 +80,7 @@
     }
     else if (e.k === 'lap' && e.del && e.id === myId) {
       // all four wheels off on this lap (F1's rule): the time doesn't count as a best lap
-      msgs.add('LAP ' + e.n + '   ' + F1.fmtLap(e.t), { sub: 'LAP TIME DELETED \u00b7 ALL FOUR WHEELS OFF THE TRACK', color: '#9aa0a8', subColor: '#ff9a3c', key: 'mylap', dur: 4500 });
+      msgs.add('LAP ' + e.n + '   ' + F1.fmtLap(e.t), { sub: 'LAP TIME DELETED \u00b7 TRACK LIMITS', color: '#9aa0a8', subColor: '#ff9a3c', key: 'mylap', dur: 4500 });
     }
     else if (e.k === 'lap') {
       if (e.id === myId) {
@@ -259,6 +261,8 @@
       else hud.lapText = 'LAPS COMPLETED  ' + (r.laps || 0);
       if (has(r.lapStart) && o.phase >= 1 && !r.fin) hud.cur = F1.fmtLap(Math.max(0, o.time - r.lapStart));
       else hud.cur = isRace ? null : 'OUT LAP';
+      // this lap deleted (track limits): o.lapDel = when it began (from the event), so a new lap is clean again
+      hud.curDel = has(o.lapDel) && has(r.lapStart) && Math.abs(o.lapDel - r.lapStart) < 0.002 && !r.fin;
       hud.last = has(r.last) ? F1.fmtLap(r.last) : null;
       hud.best = has(r.best) ? F1.fmtLap(r.best) : null;
       hud.bestPurple = o.fastestId === o.myId;

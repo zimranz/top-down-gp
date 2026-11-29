@@ -2603,6 +2603,23 @@
       ctx.fillRect(bx + 372, by + 12, 1, bh - 24);
     }
   }
+  /* The current lap time at x, y (size px, align 'left' or 'right'). A deleted lap (track limits, version 19): the time
+     in grey, struck through, and DELETED in orange beside it (on the side away from align). Gives back the width. */
+  function curTime(ctx, hud, x, y, size, align) {
+    const t = hud.cur || '--:--.---';
+    ctx.font = '700 ' + size + 'px ' + FONT; ctx.textAlign = align;
+    const w = textW(ctx, t);
+    if (!hud.curDel) { ctx.fillStyle = '#fff'; ctx.fillText(t, x, y); return w; }
+    const x0 = align === 'right' ? x - w : x;
+    ctx.fillStyle = '#8b9098'; ctx.fillText(t, x, y);
+    ctx.fillRect(x0 - 1, y - Math.max(1, size / 12), w + 2, Math.max(1.5, size / 9));
+    ctx.font = '800 ' + Math.round(size * 0.72) + 'px ' + FONT; ctx.fillStyle = '#ff9a3c';
+    const tag = 'DELETED', tw = textW(ctx, tag);
+    ctx.textAlign = 'left';
+    ctx.fillText(tag, align === 'right' ? x0 - 7 - tw : x0 + w + 7, y + 0.5);
+    ctx.textAlign = align;
+    return w + 7 + tw;
+  }
   /* ... and what changes all the time: gear, speed, the live gaps, the current lap time. */
   function dashLive(ctx, hud, bx, by, bw, bh, dc) {
     ctx.font = '800 30px ' + FONT; ctx.fillStyle = '#ffd600'; ctx.textAlign = 'center';
@@ -2625,12 +2642,10 @@
       }
     }
     if (dc) {
+      const w = curTime(ctx, hud, cx2, by + 74, 13, 'left');
       ctx.font = '700 13px ' + FONT; ctx.fillStyle = '#fff'; ctx.textAlign = 'left';
-      ctx.fillText((hud.cur || '--:--.---') + (hud.best ? '   BEST ' + hud.best : hud.pb ? '   PB ' + hud.pb : ''), cx2, by + 74);
-    } else {
-      ctx.font = '700 15px ' + FONT; ctx.textAlign = 'right'; ctx.fillStyle = '#fff';
-      ctx.fillText(hud.cur || '--:--.---', bx + bw - 16, by + 17);
-    }
+      ctx.fillText((hud.best ? '   BEST ' + hud.best : hud.pb ? '   PB ' + hud.pb : ''), cx2 + w, by + 74);
+    } else curTime(ctx, hud, bx + bw - 16, by + 17, 15, 'right');
     ctx.textAlign = 'left';
   }
   /* A part of the dashboard kept as a picture (with the stored tiles): painted again only when key changes. paint(g)
@@ -2841,10 +2856,11 @@
       }
     }
 
-    // ---- start lights (top-centre)
+    // ---- start lights (top-centre; version 19: under the daily challenge box when there is one, like the 3, 2, 1)
+    const top0 = hud.msgTop > 0 ? hud.msgTop + (phone ? 5 : 8) : 16;
     if (hud.lights !== undefined && hud.lights !== null) {
       const n = 5, pw = 34, gap = 10, tw2 = n * pw + (n - 1) * gap + 24;
-      const lx = W / 2 - tw2 / 2, ly = 16;
+      const lx = W / 2 - tw2 / 2, ly = top0;
       ctx.fillStyle = 'rgba(8,8,10,0.9)';
       roundRect(ctx, lx, ly, tw2, 84, 10); ctx.fill();
       for (let i = 0; i < n; i++) {
@@ -2869,8 +2885,8 @@
     //      by the minimap; the title shrinks and the second line wraps when they would not fit; smaller on a phone)
     const mcx = W / 2, mfit = !!TL;
     const mroom = mfit ? 2 * Math.min(W / 2 - (12 + (compact ? 150 : 214) + 8), TL.pause.x - 8 - W / 2) : 0;
-    let my2 = hud.resume ? 152 : hud.lights !== undefined && hud.lights !== null ? 128 : phone ? 12 : 26;
-    if (hud.msgTop > 0) my2 = Math.max(my2, hud.msgTop + (phone ? 5 : 8));      // (under the daily challenge box)
+    let my2 = hud.resume ? top0 + 136 : hud.lights !== undefined && hud.lights !== null ? top0 + 112 : phone ? 12 : 26;
+    if (hud.msgTop > 0) my2 = Math.max(my2, top0);                             // (under the daily challenge box)
     if (hud.msgs) {
       // a phone shows the two newest, so the road ahead stays in view
       const list = phone && hud.msgs.length > 2 ? hud.msgs.slice(-2) : hud.msgs;
@@ -2950,7 +2966,7 @@
     }
     // resuming after a pause: 3, 2, 1 with the game still frozen (at the top, so the road ahead stays in view)
     if (hud.resume) {
-      const bw2 = 150, bh2 = 126, bx2 = W / 2 - bw2 / 2, by2 = 16;
+      const bw2 = 150, bh2 = 126, bx2 = W / 2 - bw2 / 2, by2 = top0;
       ctx.fillStyle = 'rgba(10,10,14,0.86)';
       roundRect(ctx, bx2, by2, bw2, bh2, 14); ctx.fill();
       ctx.fillStyle = '#e10600'; ctx.fillRect(bx2 + 16, by2 + bh2 - 28, bw2 - 32, 3);
@@ -3123,12 +3139,11 @@
     ctx.fillText(String(hud.speed), bx + 96, by + 28);
     ctx.font = '700 11px ' + FONT;
     const lapW = textW(ctx, hud.lapText || '');
-    ctx.textAlign = 'right'; ctx.font = '700 12px ' + FONT; ctx.fillStyle = '#fff';
-    const cur = hud.cur || '--:--.---';
-    ctx.fillText(cur, bx + bw - 12, by + 46);
+    const curW = curTime(ctx, hud, bx + bw - 12, by + 46, 12, 'right');
+    ctx.font = '700 12px ' + FONT;
     if (hud.gaps && (hud.gaps.a || hud.gaps.b)) {
       // races: the live gaps in the middle of the bottom line (ahead · behind)
-      const l = bx + 12 + lapW + 10, r = bx + bw - 12 - textW(ctx, cur) - 10;
+      const l = bx + 12 + lapW + 10, r = bx + bw - 12 - curW - 10;
       const parts = [hud.gaps.a, hud.gaps.b].filter(function (g) { return !!g; });
       let f = 11;
       const width = function () { ctx.font = '800 ' + f + 'px ' + FONT; let w = 0; for (let i = 0; i < parts.length; i++) w += textW(ctx, parts[i].text); return w + (parts.length > 1 ? textW(ctx, '  ·  ') : 0); };
@@ -3213,7 +3228,19 @@
     ctx.closePath();
     ctx.strokeStyle = 'rgba(0,0,0,0.5)'; ctx.lineWidth = 6; ctx.stroke();
     ctx.strokeStyle = '#fff'; ctx.lineWidth = 2.5; ctx.stroke();
-    ctx.fillStyle = '#e10600'; ctx.beginPath(); ctx.arc(T.x[0] * sc + ox, T.y[0] * sc + oy, 3.5, 0, TAU); ctx.fill();   // the start line
+    // the start / finish line: a small chequered stripe across the track line, as on the map in a session.
+    // Its squares are a little smaller on a small picture (a phone's track list) and a little bigger on a big one.
+    const n = T.n, h0 = T.hd ? T.hd[0] : Math.atan2(T.y[2] - T.y[n - 2], T.x[2] - T.x[n - 2]);
+    const m = Math.min(w, h), q = m < 60 ? 1.5 : m < 130 ? 2 : 2.5;
+    ctx.save();
+    ctx.translate(T.x[0] * sc + ox, T.y[0] * sc + oy);
+    ctx.rotate(h0);
+    ctx.fillStyle = 'rgba(0,0,0,0.85)'; ctx.fillRect(-q - 1, -3 * q - 1, 2 * q + 2, 6 * q + 2);
+    for (let a = 0; a < 2; a++) for (let c = 0; c < 6; c++) {
+      ctx.fillStyle = (a + c) % 2 ? '#111' : '#fff';
+      ctx.fillRect(-q + a * q, -3 * q + c * q, q, q);
+    }
+    ctx.restore();
   };
 
   Renderer.lerpAngle = lerpAngle;
