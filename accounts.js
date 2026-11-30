@@ -113,8 +113,20 @@ const SCHEMA = [
      PRIMARY KEY (day, user_id))`,
   `CREATE INDEX IF NOT EXISTS tdgp_daily_day ON tdgp_daily (day, score)`,
   `ALTER TABLE tdgp_users ADD COLUMN IF NOT EXISTS owner BOOLEAN NOT NULL DEFAULT false`,
-  `ALTER TABLE tdgp_users ADD COLUMN IF NOT EXISTS renamed TEXT`
+  `ALTER TABLE tdgp_users ADD COLUMN IF NOT EXISTS renamed TEXT`,
+  // version 20: cloud save - your progress, one row for each part of it (best laps, ghosts, time trial, achievements,
+  // and each device's career and race starts); deleted with the account
+  `CREATE TABLE IF NOT EXISTS tdgp_saves (
+     user_id BIGINT NOT NULL REFERENCES tdgp_users(id) ON DELETE CASCADE,
+     k TEXT NOT NULL,
+     v TEXT NOT NULL,
+     t DOUBLE PRECISION,
+     updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+     PRIMARY KEY (user_id, k))`
 ];
+/* Cloud save (version 20): the parts of a player's progress that are kept, and how big each may be. */
+const SAVE_KEY = /^(pb|tt|ach|ghost\.[a-z0-9_]{2,32}|career@[a-z0-9]{12}|starts@[a-z0-9]{12})$/;
+const SAVE_ONE = 400 * 1024, SAVE_ALL = 8 * 1024 * 1024, SAVE_KEYS = 240;
 const NAME_INDEX = 'CREATE UNIQUE INDEX IF NOT EXISTS tdgp_users_name ON tdgp_users (lower(name))';
 
 /* app: the Express app; F1: the shared game code; roomOf(socket) -> { code, open, full, racing } or null. */
@@ -429,6 +441,73 @@ module.exports = function setupAccounts(app, express, F1, roomOf) {
     console.error('Accounts: ' + (err && err.message));
     res.status(500).json({ error: 'Something went wrong on the server' });
   });
+
+  /* ---- Cloud save (version 20): your progress kept with your account, so it comes back on any device you sign in on.
+     The game in your browser does the merging (the better of the two copies); here each part is only kept. Its own
+     route: a first save with all your ghosts can be a megabyte or two. */
+  const save = express.Router();
+  save.use(function (req, res, next) {
+    res.set('Cache-Control', 'no-store');
+    if (limited(req, 'save', 40)) return res.status(429).json({ error: 'Too many saves: try again in a minute' });
+    next();
+  });
+  save.use(function (req, res, next) {
+    if (why) return res.status(503).json({ error: 'Sign-in is not switched on for this game' });
+    waitReady(25000).then(function (ok) {
+      if (ok) next();
+      else res.status(503).json({ error: 'The game server is just waking up: try again in a moment', waking: true });
+    });
+  });
+  save.use(express.json({ limit: '4mb' }));
+  /* Everything but the ghosts (for those: the lap time only, ghosts: { track: seconds }); ?ghost=a,b: those ghosts. */
+  save.get('/', auth, function (req, res, next) {
+    const want = String(req.query.ghost || '').split(',').filter(function (id) { return /^[a-z0-9_]{2,32}$/.test(id); }).slice(0, 60);
+    const sql = want.length ? 'SELECT k, v, t FROM tdgp_saves WHERE user_id = $1 AND k = ANY($2)'
+      : "SELECT k, CASE WHEN k LIKE 'ghost.%' THEN NULL ELSE v END AS v, t FROM tdgp_saves WHERE user_id = $1";
+    q(sql, want.length ? [req.user.id, want.map(function (id) { return 'ghost.' + id; })] : [req.user.id]).then(function (r) {
+      const keys = {}, ghosts = {};
+      r.rows.forEach(function (x) {
+        if (x.v !== null) keys[x.k] = x.v;
+        if (x.k.indexOf('ghost.') === 0 && x.t !== null) ghosts[x.k.slice(6)] = Number(x.t);
+      });
+      res.json({ keys: keys, ghosts: ghosts });
+    }).catch(next);
+  });
+  save.post('/', auth, function (req, res, next) {
+    const b = req.body && req.body.keys;
+    if (!b || typeof b !== 'object' || Array.isArray(b)) return res.status(400).json({ error: 'Nothing to save' });
+    const rows = [];
+    for (const k of Object.keys(b)) {
+      const v = b[k];
+      if (!SAVE_KEY.test(k) || typeof v !== 'string' || v.length > SAVE_ONE) return res.status(400).json({ error: 'That cannot be saved: ' + k.slice(0, 40) });
+      let o = null;
+      try { o = JSON.parse(v); } catch (e) { return res.status(400).json({ error: 'That cannot be saved: ' + k }); }
+      // (a ghost: its lap time is kept beside it, so other devices can tell whether it is quicker without fetching it)
+      const t = k.indexOf('ghost.') === 0 && o && isFinite(o.t) && o.t > 0 ? Number(o.t) : null;
+      if (k.indexOf('ghost.') === 0 && t === null) return res.status(400).json({ error: 'That cannot be saved: ' + k });
+      rows.push([k, v, t]);
+    }
+    if (!rows.length) return res.json({ ok: true });
+    // (what this player keeps altogether stays under a limit)
+    q('SELECT k, length(v) AS n FROM tdgp_saves WHERE user_id = $1', [req.user.id]).then(function (r) {
+      const had = {};
+      let total = 0;
+      r.rows.forEach(function (x) { had[x.k] = Number(x.n); total += Number(x.n); });
+      let keys = r.rows.length;
+      rows.forEach(function (x) { total += x[1].length - (had[x[0]] || 0); if (had[x[0]] === undefined) keys++; });
+      if (total > SAVE_ALL || keys > SAVE_KEYS) return res.status(413).json({ error: 'Your save is too big to keep online' });
+      const args = [req.user.id], vals = [];
+      rows.forEach(function (x, i) { args.push(x[0], x[1], x[2]); vals.push('($1, $' + (3 * i + 2) + ', $' + (3 * i + 3) + ', $' + (3 * i + 4) + ', now())'); });
+      return q('INSERT INTO tdgp_saves (user_id, k, v, t, updated_at) VALUES ' + vals.join(', ') +
+        ' ON CONFLICT (user_id, k) DO UPDATE SET v = EXCLUDED.v, t = EXCLUDED.t, updated_at = now()', args).then(function () { res.json({ ok: true }); });
+    }).catch(next);
+  });
+  save.use(function (err, req, res, next) {    // eslint-disable-line no-unused-vars
+    if (err && err.type === 'entity.too.large') return res.status(413).json({ error: 'Your save is too big to keep online' });
+    console.error('Accounts (save): ' + (err && err.message));
+    res.status(500).json({ error: 'Something went wrong on the server' });
+  });
+  app.use('/api/save', save);
   app.use('/api', api);
 
   /* A socket says who it is (signed in): friends see you online, and in which room. */

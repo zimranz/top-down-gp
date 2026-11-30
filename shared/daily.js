@@ -57,6 +57,7 @@
      these Climb the field targets. (From the AI driving your car at Expert pace, 72 runs on 12 tracks: against Hard it gains
      at least 1 place 76% of the time, 2 49%, 4 14%; against Expert, 1 44%, 2 22%, 3 8%.) */
   F1.DAILY_V18 = 334;                                     // (F1.dailyNum('2026-12-01'))
+  F1.DAILY_V20 = 334;                                     // (version 20: Defend the lead starts with a restart from this day)
   F1.DAILY_CLIMB18 = { hard: [1, 2, 4], expert: [1, 2, 3] };
 
   function shuffle(a, seed) {
@@ -122,7 +123,7 @@
         const coin = r();                  // (drawn on every day, so the days before keep what they had)
         ch.grid = 6; ch.level = v18 ? 'hard' : coin < 0.5 ? 'medium' : 'hard'; ch.medals = [4, 3, 1];
       }
-      else { ch.grid = 1; ch.level = 'expert'; ch.medals = [3, 2, 1]; }
+      else { ch.grid = 1; ch.level = 'expert'; ch.medals = [3, 2, 1]; ch.rolling = n >= F1.DAILY_V20; }
     }
     return ch;
   };
@@ -201,10 +202,11 @@
       case 'wetlap': return 'One flying lap in the rain. The lap only counts if it is clean: no track-limits offences.';
       case 'sector': return 'A flying run through ' + s1 + ' only. The clock starts and stops at the sector lines.';
       case 'sectors2': return 'A flying run through ' + s1 + ' and ' + s2 + '. The clock starts and stops at the sector lines.';
-      case 'climb': return 'You start last, at the beginning of ' + s1 + ', with the field just ahead of you. Gain as many places as you can before the end of the sector. Running into a car costs a place.';
-      case 'pitexit': return 'You start in your garage and the car drives itself down the pit lane. The clock starts at the pit exit and stops at the finish line.';
+      case 'climb': return 'You start last, at the beginning of ' + s1 + ', with the field just ahead of you. Gain as many places as you can before the end of the sector. Running into a car or cutting a corner costs a place.';
+      case 'pitexit': return 'You start in your garage and the car drives itself down the pit lane. The clock starts at the pit exit and stops at the finish line. Each track-limits offence adds 5 seconds.';
       case 'race': return 'A ' + ch.laps + '-lap race against ' + (ch.cars - 1) + ' cars. You start ' + ord(ch.grid) + '.';
-      case 'defend': return 'You start on pole with ' + (ch.cars - 1) + ' cars behind you. Hold on to the lead for ' + ch.laps + ' laps.';
+      case 'defend': return ch.rolling ? 'A restart, as after a safety car: the ' + (ch.cars - 1) + ' cars in one line right behind you, all rolling. Speed up when you want, and hold on to the lead for ' + ch.laps + ' laps.'
+        : 'You start on pole with ' + (ch.cars - 1) + ' cars behind you. Hold on to the lead for ' + ch.laps + ' laps.';
       case 'trap': return 'Come out of the corner onto the fastest straight as fast as you can: the speed trap is 250 m down the straight. You start just before the corner.';
     }
     return '';

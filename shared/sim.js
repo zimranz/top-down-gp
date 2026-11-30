@@ -392,6 +392,65 @@
       tow: 1, towFit: 1, late: 1, fight: 1, fake: 0.8, undercut: 1, reach: 1 }
   });
   F1.AI_LEVEL_IDS = ['easy', 'medium', 'hard', 'extrahard', 'expert'];
+
+  /* Version 20: team pace (a switch in the race setup, off unless you turn it on). Some teams are quicker than others,
+     as in real F1: the top five (Mercedes, McLaren, Red Bull, Ferrari, Racing Bulls) 0 to 0.3 s a lap behind the
+     fastest car, the midfield (Williams, Aston Martin, Haas) 0.5 to 0.8 s, the back (Audi, Alpine, Cadillac) 1.0 to
+     1.3 s: on an 83-second lap, the same share of any lap on every level (the level sets the top five's pace). Picked
+     once for a weekend and never shown. Most weekends also have an underdog or two: a car from outside the top five (now
+     and then both cars of a team) much quicker that weekend - usually the best of the rest, sometimes on the top five's
+     pace, very rarely quick enough to win. About one race in three, one to three top-five drivers have a bad weekend
+     (0.6 to 1.2 s slower). Never the same underdog, or the same bad weekend, two weekends running (prev). Nothing is
+     forced during a race: after the start it plays out. Only the AI: your own car goes as fast as you drive it.
+     seed: the weekend's; prev: { u: [driver ids], b: [driver ids] } of the weekend before.
+     -> { pace: { driverId: multiplier for the AI's pace }, sec: { driverId: seconds a lap }, u: underdogs, b: bad } */
+  const PACE_TEAMS = { mercedes: 0, mclaren: 0, redbull: 0, ferrari: 0, rb: 0, williams: 1, aston: 1, haas: 1, audi: 2, alpine: 2, cadillac: 2 };
+  const PACE_RANGE = [[0, 0.3], [0.5, 0.8], [1.0, 1.3]];
+  const PACE_TUNE = {
+    lapRef: 83,           // the plan's seconds are on an 83-second lap
+    k: 0.36,              // a lap gets this share slower for each 1 % less pace (measured: tests/teampace-cal.js)
+    nU: [0.15, 0.55, 0.85],   // underdogs a weekend: none below 0.15, one below 0.55, two below 0.85, else three (3/8/6/3 in 20)
+    both: 0.2,            // an underdog is both cars of its team
+    win: 0.03, top: 0.55, // how quick: win pace, top-five pace, else best of the rest (tests/teampace-season.js)
+    bad: 0.33             // a weekend with bad weekends for one to three top-five drivers
+  };
+  F1.PACE_TUNE = PACE_TUNE;
+  F1.teamPace = function (seed, prev) {
+    const rng = mulberry32(((seed >>> 0) ^ 0x7e3a91c5) >>> 0), P = PACE_TUNE;
+    prev = prev || {};
+    const wasU = prev.u || [], wasB = prev.b || [];
+    const team = {}, sec = {};
+    F1.TEAMS.forEach(function (t) { const r = PACE_RANGE[PACE_TEAMS[t.id] === undefined ? 1 : PACE_TEAMS[t.id]]; team[t.id] = r[0] + rng() * (r[1] - r[0]); });
+    F1.DRIVERS.forEach(function (d) { sec[d.id] = team[d.team]; });
+    const top5 = function (d) { return PACE_TEAMS[d.team] === 0; };
+    // the underdogs: 0 to 3 cars (now and then two of them a team's two cars)
+    const r = rng(), nU = r < P.nU[0] ? 0 : r < P.nU[1] ? 1 : r < P.nU[2] ? 2 : 3;
+    const u = [];
+    let pool = F1.DRIVERS.filter(function (d) { return !top5(d) && wasU.indexOf(d.id) < 0; });
+    while (u.length < nU && pool.length) {
+      const d = pool[Math.floor(rng() * pool.length)];
+      const q = rng(), s = q < P.win ? -0.05 + rng() * 0.08 : q < P.win + P.top ? 0.08 + rng() * 0.2 : 0.28 + rng() * 0.2;
+      const mate = F1.DRIVERS.find(function (x) { return x.team === d.team && x !== d && pool.indexOf(x) >= 0; });
+      const cars = mate && nU - u.length >= 2 && rng() < P.both ? [d, mate] : [d];
+      cars.forEach(function (x) { sec[x.id] = s; u.push(x.id); });
+      pool = pool.filter(function (x) { return u.indexOf(x.id) < 0; });
+    }
+    // bad weekends
+    const b = [];
+    if (rng() < P.bad) {
+      const n = rng() < 0.6 ? 1 : rng() < 0.7 ? 2 : 3;
+      let pool2 = F1.DRIVERS.filter(function (d) { return top5(d) && wasB.indexOf(d.id) < 0; });
+      for (let i = 0; i < n && pool2.length; i++) {
+        const d = pool2[Math.floor(rng() * pool2.length)];
+        sec[d.id] += 0.6 + rng() * 0.6;
+        b.push(d.id);
+        pool2 = pool2.filter(function (x) { return x !== d; });
+      }
+    }
+    const pace = {};
+    for (const id in sec) pace[id] = 1 - (sec[id] / P.lapRef) / P.k;
+    return { pace: pace, sec: sec, u: u, b: b };
+  };
   F1.isAILevel = function (v) { return typeof v === 'string' && F1.AI_LEVEL_IDS.indexOf(v) >= 0; };
   /* For each track (made by tests/aitune-gen.js, in shared/aitune.js): how hard Extra hard and Expert corner and brake
      (x: cornering grip used, x 1 = Expert up to version 17; braking 1 + 1.7 (x - 1)), and 'limit': the most the car
@@ -1489,6 +1548,8 @@
       c.tg = 1; c.load = 0;                            // grip from the tyres now; how hard they are working
       c.stops = 0; c.tyreHist = ['S']; c.pitStop = null; c.pitDone = false; c.usedWet = false; c.strat = null; c.tyreMsg = 0;
       if (c.isAI) c.ai = F1.newAI(c, lvl, self.rng);
+      // (version 20: team pace on - the AI's pace for this weekend; your own car is never touched)
+      if (c.isAI && opts.teamPace && opts.teamPace[e.driverId] > 0) c.ai.pace *= opts.teamPace[e.driverId];
       self.cars.push(c);
       self.byId[c.id] = c;
     });
@@ -1519,9 +1580,45 @@
     this.cars.forEach(function (c) { c.tg = F1.tyreGrip(c.tyre.c, 0, self.wetAt(c)); });
     if (opts.startMode === 'pit' && T.pit) this.placeForPitStart();
     else if (opts.startMode === 'flying') this.placeFlying();
+    else if (opts.startMode === 'rolling' && this.type === 'race') this.placeRolling(opts.rollSpeed || 80 / 3.6);
     else if (this.type === 'quali') this.placeForQuali();
     this.updateOrder();
   }
+
+  /* Version 20 (Defend the lead): a restart, as after a safety car - the field in one line right behind the pole car,
+     everyone rolling at the same speed, the race already on. Nobody may pass, or close up, until the leader speeds up
+     (rollHold: see rollStep and rollCap), or after 12 seconds at the most. */
+  Session.prototype.placeRolling = function (v) {
+    const T = this.track, L = T.length;
+    const order = this.cars.slice().sort(function (a, b) { return a.slot - b.slot; });
+    for (let k = 0; k < order.length; k++) {
+      const c = order[k], s = F1.wrapS(L - 7 - 8.5 * k, L), i = F1.idxAt(T, s);
+      const p = F1.trackPoint(T, s, T.rlOff[i]), a = T.hd[i];
+      c.x = c.px = p.x; c.y = c.py = p.y; c.a = c.pa = a; c.vx = Math.cos(a) * v; c.vy = Math.sin(a) * v;
+      F1.queryTrack(T, c.x, c.y, -1, Q);
+      c.seg = Q.idx; c.s = Q.s; c.d = Q.d; c.dist = Q.dist; c.prevS = c.s; c.raceDist = c.s - L;
+    }
+    this.phase = 'running'; this.lights = 0; this.startTime = 0; this.lightsOutAt = 0;
+    for (let i = 0; i < this.cars.length; i++) { this.cars[i].lapStart = 0; this.aiPitCall(this.cars[i]); }
+    this.rollHold = { lead: order[0].id, until: 12, v: v };
+    this.events.push({ k: 'restart' });
+  };
+  // each step of a restart: green as soon as the leader speeds up (4 m/s over the rolling speed), or after 12 s
+  Session.prototype.rollStep = function () {
+    const h = this.rollHold, c = this.byId[h.lead], v = c ? Math.hypot(c.vx, c.vy) : 99;
+    if (!c || c.out || v > h.v + 4 || this.time > h.until) { this.rollHold = null; this.events.push({ k: 'green' }); }
+  };
+  // an AI car during the restart: no faster than the car ahead, keeping about 2 m behind it (right on its gearbox)
+  Session.prototype.rollCap = function (c) {
+    let ahead = null, gap = Infinity;
+    for (let i = 0; i < this.cars.length; i++) { const o = this.cars[i]; if (o === c || o.out) continue; const g = o.raceDist - c.raceDist; if (g > 0 && g < gap) { gap = g; ahead = o; } }
+    if (!ahead) return;
+    const va = Math.hypot(ahead.vx, ahead.vy), sp = Math.hypot(c.vx, c.vy), target = Math.max(0, va + (gap - 5.4 - 2) * 0.7);
+    if (sp <= target) return;
+    const q = c.rollInp || (c.rollInp = {});
+    Object.assign(q, c.input); q.throttle = 0; q.brake = Math.min(1, (sp - target) * 0.3); q.drs = false;
+    c.input = q;
+  };
 
   /* Practice: players start in front of their team's garage; AI cars are already out on track. */
   Session.prototype.placeForPitStart = function () {
@@ -1654,6 +1751,7 @@
     this.tick++;
     this.time += dt;
     this.updatePhase();
+    if (this.rollHold) this.rollStep();
     if (this.weatherOn) { this.weatherStep(dt); if (this.tick % 30 === 0) this.weatherNews(); }
     const cars = this.cars, L = T.length;
     for (let i = 0; i < cars.length; i++) {
@@ -1672,6 +1770,7 @@
       if (c.isAI) c.input = c.pitPlan && c.pitPlan.entered ? aiPitDrive(c, this) : F1.aiDrive(c, this);
       else if (c.pitPlan && c.pitPlan.entered) c.input = aiPitDrive(c, this);   // a player's pit stop: the car drives itself
       else if (inputs && inputs[c.id]) c.input = inputs[c.id];
+      if (this.rollHold && c.isAI && c.id !== this.rollHold.lead) this.rollCap(c);       // (a restart: stay in line)
       if (c.locked && this.type === 'race' && !c.isAI) this.checkJumpStart(c);
       const z = T.drsZone[F1.idxAt(T, c.s)];
       c.drsAllowed = z >= 0 && c.drsElig[z] && this.phase !== 'countdown';

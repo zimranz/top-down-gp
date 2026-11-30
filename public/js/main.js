@@ -24,6 +24,7 @@
   const R = new Renderer($('game'), { cpu: /[?&]cpu=1(&|$)/.test(location.search), tiles: 'auto' });
 
   let game = null;
+  let replay = null;              // version 20: a replay being watched: { player, back: the race's game }
   let mode = 'menu';          // 'menu' | 'practice' | 'tt' | 'gp' | 'online' | 'daily'
   let net = null;
   let room = null;
@@ -31,13 +32,13 @@
   let lastResults = null;
   const COND = { drafting: true, tyres: true, weather: true };     // race conditions: drafting, tyre wear, weather
   const practiceOpts = Object.assign({ track: 'monza', driverId: 'NOR', aiCount: 10, aiLevel: 'medium', collisions: true }, COND, Settings.data.practice || {});
-  const gpOpts = Object.assign({ track: 'monza', driverId: 'NOR', aiCount: 15, aiLevel: 'medium', p1: 0, p2: 0, p3: 0, qualiLaps: 2, raceLaps: 5 }, COND, Settings.data.gp || {});
+  const gpOpts = Object.assign({ track: 'monza', driverId: 'NOR', aiCount: 15, aiLevel: 'medium', p1: 0, p2: 0, p3: 0, qualiLaps: 2, raceLaps: 5, teamPace: false }, COND, Settings.data.gp || {});
   // a track id, or 'random' ("Surprise me": a random track, revealed when the session starts)
   const trackOk = function (id) { return id === 'random' || !!F1.TRACK_DEFS[id]; };
   if (!trackOk(practiceOpts.track)) practiceOpts.track = 'monza';
   if (!trackOk(gpOpts.track)) gpOpts.track = 'monza';
   let gp = null;               // current Grand Prix weekend { opts, aiDrivers, grid, stages, idx, champ }
-  const champOpts = Object.assign({ driverId: 'NOR', aiCount: 15, aiLevel: 'medium', p1: 0, p2: 0, p3: 0, qualiLaps: 2, raceLaps: 5,
+  const champOpts = Object.assign({ driverId: 'NOR', aiCount: 15, aiLevel: 'medium', p1: 0, p2: 0, p3: 0, qualiLaps: 2, raceLaps: 5, teamPace: false,
     calendar: ['silverstone', 'spa', 'monza', 'interlagos', 'abudhabi'] }, COND, Settings.data.champ || {});
   /* The three condition switches on a setup screen (prefix-draft / -tyres / -weather) for an options object. */
   function condInit(prefix, o) {
@@ -46,6 +47,12 @@
       box.checked = o[k[1]] !== false;
       box.onchange = function () { o[k[1]] = this.checked; };
     });
+  }
+  /* Version 20: the Team pace switch (Grand Prix, Championship): off unless turned on. */
+  function paceInit(prefix, o) {
+    const box = document.getElementById(prefix + '-teampace');
+    box.checked = o.teamPace === true;
+    box.onchange = function () { o.teamPace = this.checked; };
   }
   champOpts.calendar = (champOpts.calendar || []).filter(function (id) { return F1.TRACK_DEFS[id]; });
   const STAGE_NAME = { p1: 'Practice 1', p2: 'Practice 2', p3: 'Practice 3', quali: 'Qualifying', race: 'Race' };
@@ -104,6 +111,9 @@
     });
   }
   function show(id) {
+    // (version 20: the replay closes for any page; it is let go for any page but the race's podium and results)
+    if (id && replay) endReplay(false);
+    if (id && id !== 'results' && id !== 'podium') window.Replay.drop();
     document.querySelectorAll('.screen').forEach(function (s) { s.classList.toggle('active', s.id === id); });
     $('overlay').classList.toggle('hidden', !id);
     $('overlay').classList.toggle('at-home', id === 'home');   // (the home screen's own spacing: see the style sheet)
@@ -112,7 +122,7 @@
     updatePauseBtn();
   }
   function updatePauseBtn() {
-    const inGame = mode !== 'menu' && $('overlay').classList.contains('hidden') && $('pause').classList.contains('hidden') && $('dres').classList.contains('hidden') && game && game.kind !== 'attract';
+    const inGame = mode !== 'menu' && $('overlay').classList.contains('hidden') && $('pause').classList.contains('hidden') && $('dres').classList.contains('hidden') && game && game.kind !== 'attract' && game.kind !== 'replay';
     $('pausebtn').classList.toggle('hidden', !inGame);
     // the sound button: on the home screen and while driving (next to the pause button)
     const home = $('home').classList.contains('active') && !$('overlay').classList.contains('hidden');
@@ -207,6 +217,8 @@
     clearTimeout(toastT);
     toastT = setTimeout(function () { t.classList.remove('show'); }, ms || 2600);
   }
+  // (text put into HTML next to a flag: country names, round codes)
+  function esc(t) { return String(t).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
   function el(tag, cls, text) {
     const e = document.createElement(tag);
     if (cls) e.className = cls;
@@ -248,7 +260,7 @@
     if (!F1.TRACK_DEFS[id] || (F1.trackBuilt(id) && R.hasTrack(id))) { if (LC.on) hideLoadCard(true); go(); return; }
     const T0 = F1.trackOutline(id);
     $('lc-name').textContent = T0.name;
-    $('lc-sub').textContent = T0.country + ' · ' + (T0.length / 1000).toFixed(3) + ' km';
+    $('lc-sub').innerHTML = window.Flags.svg(T0.country) + esc(T0.country) + ' · ' + (T0.length / 1000).toFixed(3) + ' km';
     $('lc-fill').style.width = '12%';
     clearTimeout(LC.t);
     $('loadcard').classList.remove('hidden', 'gone');
@@ -301,6 +313,7 @@
   }
   function goHome() {
     PlayTime.flush();
+    if (window.Account.cloudSync) window.Account.cloudSync('home');
     cancelLoading();
     lobbyNoticeShown = false;
     $('fsnotice').classList.add('hidden');
@@ -395,7 +408,8 @@
     } else { line = pb ? 'PB ' + F1.fmtLap(pb.t) : 'No personal best yet'; none = !pb; }
     const tp = el('div', 'tpb' + (none ? ' none' : ''), line);
     if (title) tp.title = title;
-    b.append(cv, el('div', 'tname', T.name), el('div', 'tlen', (T.length / 1000).toFixed(3) + ' km · ' + T.country), tp);
+    const tl = el('div', 'tlen'); tl.innerHTML = (T.length / 1000).toFixed(3) + ' km · ' + window.Flags.svg(T.country) + esc(T.country);
+    b.append(cv, el('div', 'tname', T.name), tl, tp);
     if (T.night) b.appendChild(el('span', 'night-badge', 'Night'));
     b.dataset.id = id;
     requestAnimationFrame(function () { Renderer.trackPreview(cv, T); });
@@ -502,7 +516,8 @@
     } else {
       const T = F1.trackOutline(id), pb = window.PB.get(id);
       art = el('canvas', 'pmap');
-      info.append(el('b', null, T.name), el('span', null, (T.length / 1000).toFixed(3) + ' km · ' + T.country + (T.night ? ' · night' : '')));
+      const sp = el('span'); sp.innerHTML = (T.length / 1000).toFixed(3) + ' km · ' + window.Flags.svg(T.country) + esc(T.country) + (T.night ? ' · night' : '');
+      info.append(el('b', null, T.name), sp);
       if (pre === 'tt') {
         const l = window.TTBoard.list(id);
         if (l.length) info.appendChild(el('span', 'pbl', 'Best ' + F1.fmtLap(l[0].t)));
@@ -527,8 +542,8 @@
     });
   });
   /* A championship's calendar on its setup page: how many races and the tracks in order. */
-  function showCalendarPick(cal, o) {
-    const box = $('champ-trackpick');
+  function showCalendarPick(cal, o, boxId) {
+    const box = $(boxId || 'champ-trackpick');
     box.innerHTML = '';
     box.classList.toggle('empty', !cal.length);
     const info = el('div', 'pinfo');
@@ -820,6 +835,7 @@
     lapOptions($('gp-race'), 1, MAX_RACE_LAPS, gpOpts.raceLaps);
     reverseInit('gp', gpOpts);
     condInit('gp', gpOpts);
+    paceInit('gp', gpOpts);
     $('gp-race').onchange = function () { gpOpts.raceLaps = Number(this.value); };
     show('gp');
   }
@@ -838,11 +854,26 @@
     newWeekend(opts, shuffled(pool).slice(0, gpOpts.aiCount), null);
   }
   function newWeekend(opts, aiDrivers, champ) {
-    gp = { opts: opts, aiDrivers: aiDrivers, grid: null, stages: [], idx: 0, champ: champ, recorded: false };
+    gp = { opts: opts, aiDrivers: aiDrivers, grid: null, stages: [], idx: 0, champ: champ, recorded: false, pace: weekendPace(opts, champ) };
     ['p1', 'p2', 'p3'].forEach(function (k) { if (opts[k] > 0) gp.stages.push(k); });
     if (opts.qualiLaps > 0) gp.stages.push('quali');
     gp.stages.push('race');
     startGpStage(0);
+  }
+  /* Version 20, team pace (switched on): this weekend's pace for each team, its underdogs and bad weekends (F1.teamPace),
+     picked once when the weekend starts and never shown. Not the same underdog or bad weekend two weekends running:
+     a season keeps last weekend's with it, a single Grand Prix in this browser. */
+  function weekendPace(opts, champ) {
+    if (opts.teamPace !== true) return null;
+    const KEY = 'topdowngp.paceLast';
+    let prev = null;
+    if (champ) prev = champ.paceLast || null;
+    else { try { prev = JSON.parse(window.localStorage.getItem(KEY) || 'null'); } catch (e) { prev = null; } }
+    const tp = F1.teamPace(Math.floor(Math.random() * 1e9), prev && typeof prev === 'object' ? prev : null);
+    const last = { u: tp.u, b: tp.b };
+    if (champ) { champ.paceLast = last; Champ.save(champ); }
+    else { try { window.localStorage.setItem(KEY, JSON.stringify(last)); } catch (e) { /* ignore */ } }
+    return tp;
   }
   function startGpStage(i) { withTrack(gp.opts.track, function () { gpStage(i); }); }
   function gpStage(i) {
@@ -864,6 +895,8 @@
       laps: type === 'race' ? o.raceLaps : type === 'quali' ? o.qualiLaps : o[stage],
       title: round ? 'R' + round + ' ' + STAGE_NAME[stage].toUpperCase() : type === 'practice' ? STAGE_NAME[stage].toUpperCase() : null,
       start: type === 'race' ? { kind: gp.champ ? 'champ' : 'gp', round: round } : null,
+      replay: type === 'race',                  // (version 20: the replay of the race, in memory only)
+      teamPace: gp.pace ? gp.pace.pace : null,  // (version 20: team pace, when switched on)
       onEnd: function (results, g) {
         if (mode !== 'gp' || game.S.results !== results) return;
         const rev = type === 'quali' && !!o.reverseGrid;
@@ -933,6 +966,7 @@
     lapOptions($('champ-race'), 1, MAX_RACE_LAPS, champOpts.raceLaps);
     reverseInit('champ', champOpts);
     condInit('champ', champOpts);
+    paceInit('champ', champOpts);
     $('champ-race').onchange = function () { champOpts.raceLaps = Number(this.value); };
     // a season already under way?
     const c = Champ.load();
@@ -960,7 +994,8 @@
     const pool = F1.DRIVERS.map(function (d) { return d.id; }).filter(function (id) { return id !== champOpts.driverId; });
     const o = champOpts;
     const c = { v: 1, opts: { driverId: o.driverId, aiCount: o.aiCount, aiLevel: o.aiLevel, p1: o.p1, p2: o.p2, p3: o.p3, qualiLaps: o.qualiLaps, raceLaps: o.raceLaps,
-      reverseGrid: !!o.reverseGrid && o.qualiLaps > 0, drafting: o.drafting !== false, tyres: o.tyres !== false, weather: o.weather !== false },
+      reverseGrid: !!o.reverseGrid && o.qualiLaps > 0, drafting: o.drafting !== false, tyres: o.tyres !== false, weather: o.weather !== false,
+      teamPace: o.teamPace === true },
       calendar: o.calendar.slice(), aiDrivers: shuffled(pool).slice(0, o.aiCount), rounds: [], done: false };
     Champ.save(c);
     startRound(c);
@@ -1027,7 +1062,7 @@
     head.innerHTML = '';
     const hr = el('tr');
     hr.append(el('th', null, 'Pos'), el('th', null, 'Driver'));
-    o.calendar.forEach(function (id) { const th = el('th', 'rd', CODES[id] || id.slice(0, 3).toUpperCase()); th.title = F1.TRACK_DEFS[id].name; hr.appendChild(th); });
+    o.calendar.forEach(function (id) { const th = el('th', 'rd'); th.innerHTML = window.Flags.svg(F1.TRACK_DEFS[id].country, 'col') + esc(CODES[id] || id.slice(0, 3).toUpperCase()); th.title = F1.TRACK_DEFS[id].name; hr.appendChild(th); });
     hr.appendChild(el('th', 'r', 'Pts'));
     head.appendChild(hr);
     const body = $('st-drivers');
@@ -1265,7 +1300,7 @@
   });
   function openCareer(tab) {
     PlayTime.flush();
-    const d = window.Career.load(), box = $('career-stats'), Ach = window.Ach;
+    const d = window.Career.total(), box = $('career-stats'), Ach = window.Ach;      // (version 20: every device you play on)
     const got = Ach.got(), nGot = Ach.LIST.filter(function (a) { return got[a.id]; }).length;
     box.innerHTML = '';
     const tile = function (label, num, sub, gold, cls) {
@@ -1357,7 +1392,7 @@
   }
   const ST_SLOTS = 15;
   function renderStarts() {
-    const d = window.Starts.load(), list = d.list, cards = $('st-cards');
+    const d = window.Starts.total(), list = d.list, cards = $('st-cards');          // (version 20: every device you play on)
     const ok = list.filter(function (x) { return x.t !== null; }).map(function (x) { return x.t; });
     const avg = ok.length ? ok.reduce(function (a, b) { return a + b; }, 0) / ok.length : null, bestT = d.best ? d.best.t : null;
     cards.innerHTML = '';
@@ -1620,8 +1655,10 @@
   function renderKeyHints() {
     const box = $('home-keys');
     box.innerHTML = '';
-    [[KeyBind.label('accel'), 'throttle'], [KeyBind.label('brake'), 'brake'], [KeyBind.steerLabel(), 'steer'], [KeyBind.label('drs'), 'DRS'],
-      ['R', 'reset car'], ['C', 'camera'], ['F', 'full screen'], ['Esc', 'pause']].forEach(function (k) {
+    // (a controller in use: its buttons instead, see pad.js)
+    const list = window.Pad && window.Pad.inUse ? window.Pad.hints() : [[KeyBind.label('accel'), 'throttle'], [KeyBind.label('brake'), 'brake'], [KeyBind.steerLabel(), 'steer'], [KeyBind.label('drs'), 'DRS'],
+      ['R', 'reset car'], ['C', 'camera'], ['F', 'full screen'], ['Esc', 'pause']];
+    list.forEach(function (k) {
       const sp = el('span');
       sp.append(el('b', null, k[0]), document.createTextNode(' ' + k[1]));
       box.appendChild(sp);
@@ -1661,6 +1698,7 @@
   // ------------------------------------------------------------- pause
   function pauseOpen() { return !$('pause').classList.contains('hidden'); }
   function openPause() {
+    if (replay) { if (!replay.player.paused) window.ReplayUI.act('play'); return; }
     if (mode === 'menu' || !$('overlay').classList.contains('hidden') || !$('dres').classList.contains('hidden')) return;
     $('pause').classList.remove('hidden');
     if (game && game.kind === 'local') { game.paused = true; game.cancelResume(); }
@@ -1792,6 +1830,15 @@
   $('soundbtn').querySelector('button').addEventListener('click', function (e) { e.currentTarget.blur(); toggleSound(); });
   $('fsbtn').querySelector('button').addEventListener('click', function (e) { e.currentTarget.blur(); toggleFullscreen(); });
   // the game open in another tab, or brought back from the browser's cache: use the saved sound settings
+  /* The camera distance (close / normal / far) while driving: C, or a controller's square / X button. */
+  function cycleCamera() {
+    if (mode === 'menu' || !game || game.kind === 'attract') return false;
+    const order = ['close', 'normal', 'far'], d = Settings.data;
+    d.zoom = order[(order.indexOf(d.zoom || 'normal') + 1) % order.length];
+    Settings.save();
+    toast('Camera: ' + d.zoom.charAt(0).toUpperCase() + d.zoom.slice(1));
+    return true;
+  }
   window.addEventListener('storage', function (e) { if (e.key === 'topdowngp.settings') { GameAudio.reload(); syncSoundUI(); } });
   window.addEventListener('pageshow', function () { GameAudio.reload(); syncSoundUI(); });
   window.addEventListener('keydown', function (e) {
@@ -1808,12 +1855,8 @@
       return;
     }
     // C: camera distance (close / normal / far) while driving
-    if (e.code === 'KeyC' && !e.repeat && tg !== 'INPUT' && tg !== 'SELECT' && mode !== 'menu' && game && game.kind !== 'attract') {
-      const order = ['close', 'normal', 'far'], d = Settings.data;
-      d.zoom = order[(order.indexOf(d.zoom || 'normal') + 1) % order.length];
-      Settings.save();
-      toast('Camera: ' + d.zoom.charAt(0).toUpperCase() + d.zoom.slice(1));
-      return;
+    if (e.code === 'KeyC' && !e.repeat && tg !== 'INPUT' && tg !== 'SELECT') {
+      if (cycleCamera()) return;
     }
     if (e.code !== 'Escape' && e.code !== 'KeyP') return;
     const tag = e.target && e.target.tagName;
@@ -2151,6 +2194,29 @@
   /* "Ana", "Ana and Ben", "Ana, Ben and Cal" */
   function listNames(a) { return a.length < 2 ? a.join('') : a.slice(0, -1).join(', ') + ' and ' + a[a.length - 1]; }
   let lastDriverKey = '';
+  /* Online room (version 20): the track, or a championship's calendar, chosen from the track pictures as on the setup
+     pages (the host); everyone else sees the same box, without the button. */
+  function showLobbyTrack(id, isHost) {
+    const box = $('lobby-trackpick'), key = id + '|' + isHost;
+    if (box.dataset.key === key) return;
+    box.dataset.key = key;
+    showTrackPick('lobby', id, { selected: id, surprise: true, onPick: function (nid) { if (net) net.socket.emit('settings', { track: nid }); } });
+    lockPick(box, isHost);
+  }
+  function showLobbyCal(cal, isHost) {
+    const box = $('lobby-calpick'), key = JSON.stringify([cal, isHost]);
+    if (box.dataset.key === key) return;
+    box.dataset.key = key;
+    const o = { calendar: cal.slice(), onChange: function () { if (net) net.socket.emit('settings', { calendar: o.calendar.slice() }); } };
+    showCalendarPick(cal, o, 'lobby-calpick');
+    lockPick(box, isHost);
+  }
+  function lockPick(box, isHost) {
+    box.classList.toggle('ro', !isHost);
+    if (isHost) { box.setAttribute('tabindex', '0'); box.setAttribute('role', 'button'); return; }
+    box.onclick = null; box.onkeydown = null; box.removeAttribute('tabindex'); box.setAttribute('role', 'group');
+    const b = box.querySelector('.btn'); if (b) b.remove();
+  }
   function renderLobby(r) {
     const me = net.id();
     const isHost = r.hostId === me;
@@ -2183,27 +2249,11 @@
     $('set-mode').value = champ ? 'champ' : 'single';
     $('lobby-cal').classList.toggle('hidden', !champ);
     $('set-track-wrap').classList.toggle('hidden', champ);
-    const chips = $('lobby-cal-chips'), ckey = JSON.stringify([cal, isHost]);
-    if (chips.dataset.key !== ckey) {
-      chips.dataset.key = ckey;
-      chips.innerHTML = '';
-      Object.keys(F1.TRACK_DEFS).forEach(function (id) {
-        const k = cal.indexOf(id), b = el('button', 'cal-chip' + (k >= 0 ? ' on' : ''));
-        b.type = 'button';
-        b.disabled = !isHost;
-        if (k >= 0) b.appendChild(el('b', null, String(k + 1)));
-        b.appendChild(document.createTextNode(F1.TRACK_DEFS[id].short || F1.TRACK_DEFS[id].name));
-        b.addEventListener('click', function () {
-          const next = cal.slice(), at = next.indexOf(id);
-          if (at >= 0) next.splice(at, 1); else next.push(id);
-          if (net) net.socket.emit('settings', { calendar: next });
-        });
-        chips.appendChild(b);
-      });
-    }
-    $('lobby-cal-n').textContent = cal.length ? '(' + cal.length + (cal.length === 1 ? ' race' : ' races') + ')' : (isHost ? '(click tracks in race order)' : '');
+    if (champ) showLobbyCal(cal, isHost);
+    $('lobby-cal-n').textContent = cal.length ? '(' + cal.length + (cal.length === 1 ? ' race' : ' races') + ')' : (isHost ? '(choose 2 or more tracks)' : '');
     $('lobby-cal-btns').classList.toggle('hidden', !isHost);
     fillSelect($('set-track'), [['random', 'Surprise me']].concat(Object.keys(F1.TRACK_DEFS).map(function (id) { return [id, F1.TRACK_DEFS[id].name]; })), s.track);
+    if (!champ) showLobbyTrack(s.track, isHost);
     ['p1', 'p2', 'p3'].forEach(function (k) { fillSelect($('set-' + k), [[0, 'Skip'], [1, '1 lap'], [2, '2 laps'], [3, '3 laps']], s[k] || 0); });
     fillSelect($('set-quali'), [[0, 'None (random grid)'], [1, '1 lap'], [2, '2 laps'], [3, '3 laps'], [4, '4 laps'], [5, '5 laps']], s.qualiLaps);
     const raceOpts = []; for (let i = 1; i <= MAX_RACE_LAPS; i++) raceOpts.push([i, i + (i === 1 ? ' lap' : ' laps')]);
@@ -2216,7 +2266,8 @@
     $('set-draft').value = s.drafting === false ? '0' : '1';
     $('set-tyres').value = s.tyreWear === false ? '0' : '1';
     $('set-weather').value = s.weather === false ? '0' : '1';
-    ['set-mode', 'set-track', 'set-p1', 'set-p2', 'set-p3', 'set-quali', 'set-race', 'set-ai', 'set-level', 'set-draft', 'set-tyres', 'set-weather'].forEach(function (id) { $(id).disabled = !isHost; });
+    $('set-teampace').value = s.teamPace === true ? '1' : '0';
+    ['set-mode', 'set-track', 'set-p1', 'set-p2', 'set-p3', 'set-quali', 'set-race', 'set-ai', 'set-level', 'set-draft', 'set-tyres', 'set-weather', 'set-teampace'].forEach(function (id) { $(id).disabled = !isHost; });
     $('set-reverse').disabled = !isHost || !(s.qualiLaps > 0);       // a reverse grid needs qualifying
     $('lobby-hostnote').textContent = isHost ? '' : '(host decides)';
     $('lobby-start').style.display = isHost ? '' : 'none';
@@ -2245,11 +2296,11 @@
   $('lobby-cal-all').addEventListener('click', function () { if (net) net.socket.emit('settings', { calendar: F1.calendarTracks() }); });
   $('lobby-cal-2027').addEventListener('click', function () { if (net) net.socket.emit('settings', { calendar: F1.calendar2027() }); });
   $('lobby-cal-none').addEventListener('click', function () { if (net) net.socket.emit('settings', { calendar: [] }); });
-  ['set-mode', 'set-track', 'set-p1', 'set-p2', 'set-p3', 'set-quali', 'set-reverse', 'set-race', 'set-ai', 'set-level', 'set-draft', 'set-tyres', 'set-weather'].forEach(function (id) {
+  ['set-mode', 'set-track', 'set-p1', 'set-p2', 'set-p3', 'set-quali', 'set-reverse', 'set-race', 'set-ai', 'set-level', 'set-draft', 'set-tyres', 'set-weather', 'set-teampace'].forEach(function (id) {
     $(id).addEventListener('change', function () {
       const map = { 'set-mode': 'mode', 'set-track': 'track', 'set-p1': 'p1', 'set-p2': 'p2', 'set-p3': 'p3', 'set-quali': 'qualiLaps', 'set-reverse': 'reverseGrid',
-        'set-race': 'raceLaps', 'set-ai': 'aiCount', 'set-level': 'aiLevel', 'set-draft': 'drafting', 'set-tyres': 'tyreWear', 'set-weather': 'weather' };
-      const v = this.value, msg = {}, onOff = id === 'set-reverse' || id === 'set-draft' || id === 'set-tyres' || id === 'set-weather';
+        'set-race': 'raceLaps', 'set-ai': 'aiCount', 'set-level': 'aiLevel', 'set-draft': 'drafting', 'set-tyres': 'tyreWear', 'set-weather': 'weather', 'set-teampace': 'teamPace' };
+      const v = this.value, msg = {}, onOff = id === 'set-reverse' || id === 'set-draft' || id === 'set-tyres' || id === 'set-weather' || id === 'set-teampace';
       msg[map[id]] = onOff ? v === '1' : (id === 'set-mode' || id === 'set-track' || id === 'set-level') ? v : Number(v);
       if (net) net.socket.emit('settings', msg);
     });
@@ -2376,6 +2427,7 @@
   }
   function showResults(m, ctx) {
     PlayTime.flush();
+    window.Account.cloudSync('session');          // (version 20: cloud save after each session)
     $('busy').classList.add('hidden');
     $('confirm').classList.add('hidden');
     lastResults = m;
@@ -2544,6 +2596,7 @@
     $('results-restart').style.display = isGp && !isChamp && raceDone && gp && gp.stages.length > 1 ? '' : 'none';
     $('results-standings').style.display = (isChamp || onlineSeason) && raceDone ? '' : 'none';
     $('results-menu').style.display = isGp ? '' : 'none';
+    $('results-replay').style.display = raceDone && window.Replay.last() && window.Replay.owner() === game ? '' : 'none';
     $('results-msg').classList.toggle('hidden', isGp || !room);
     if (onlineSeason) {
       const done = season && season.done;
@@ -2551,6 +2604,31 @@
         : (done ? 'The season is over!' : 'Waiting for the host to start the next round…');
     } else if (!isGp && raceDone && !isHost) $('results-note').textContent = 'Waiting for the host to return to the lobby…';
   }
+
+  // ------------------------------------------------------------- the replay of the last race (version 20)
+  /* "Watch replay" on a race's results: the replay takes the screen (the race's game waits behind it); Close (or Esc)
+     comes back to the results. */
+  function openReplay() {
+    const rec = window.Replay.last();
+    if (!rec || replay || rec.owner !== game) return;
+    replay = { player: new window.ReplayPlayer(rec), back: game };
+    game = replay.player;
+    R.resetEffects();
+    show(null);
+    Input.active = false;
+    updatePauseBtn();
+    window.ReplayUI.open(replay.player, { close: function () { endReplay(true); } });
+  }
+  function endReplay(toResults) {
+    if (!replay) return;
+    const r = replay;
+    replay = null;
+    window.ReplayUI.close();
+    if (game === r.player) game = r.back;
+    R.resetEffects();
+    if (toResults) show('results');
+  }
+  $('results-replay').addEventListener('click', function (e) { e.currentTarget.blur(); openReplay(); });
 
   // ------------------------------------------------------------- main loop
   const params = new URLSearchParams(location.search);
@@ -2732,7 +2810,8 @@
     const st = game && game.garageState ? game.garageState() : null;
     const show = !!st && mode !== 'menu' && $('overlay').classList.contains('hidden') && $('pause').classList.contains('hidden');
     if (!show) { if (garShown !== null) { $('garage').classList.add('hidden'); garShown = null; } return; }
-    const key = [st.best, st.pos, st.laps, Input.touch.active, st.first, st.tyres ? st.tyres.cur : ''].join('|');
+    const pad = !!(window.Pad && window.Pad.inUse);
+    const key = [st.best, st.pos, st.laps, Input.touch.active, st.first, st.tyres ? st.tyres.cur : '', pad].join('|');
     if (key === garShown) return;
     garShown = key;
     $('gar-stats').innerHTML = '';
@@ -2742,7 +2821,7 @@
     $('gar-go').textContent = st.first ? 'Go out' : 'Go back out';
     $('gar-tyres').classList.toggle('hidden', !st.tyres);
     if (st.tyres) tyreChips($('gar-chips'), st.tyres.opts, st.tyres.cur, !Input.touch.active, function (k) { if (game && game.pickTyre) game.pickTyre(k); });
-    $('gar-hint').textContent = Input.touch.active ? 'or hold GO' : 'or hold ' + KeyBind.label('accel') + '  ·  Enter';
+    $('gar-hint').textContent = Input.touch.active ? 'or hold GO' : pad ? 'or hold ' + window.Pad.name('throttle') + '  ·  ' + window.Pad.name('ok') : 'or hold ' + KeyBind.label('accel') + '  ·  Enter';
     $('garage').classList.remove('hidden');
   }
   $('gar-go').addEventListener('click', function (e) { e.currentTarget.blur(); if (game) game.goOut = true; });
@@ -2799,6 +2878,25 @@
   window.addEventListener('keydown', function (e) {
     if (e.code === 'Enter' && garShown !== null && !e.repeat && game) { game.goOut = true; e.preventDefault(); }
   });
+  /* Version 20: what a controller (pad.js) asks of the game. */
+  window.GameUI = {
+    toast: function (m) { toast(m); },
+    camera: cycleCamera,
+    hints: function () { renderKeyHints(); garShown = null; },
+    inGarage: function () { return garShown !== null; },
+    goOut: function () { if (game && garShown !== null) game.goOut = true; },
+    /* The d-pad's up and down: the next tyre in the choice on screen (in the garage, on the grid, for a pit stop). */
+    tyreStep: function (d) {
+      if (!game || !game.pickTyre) return false;
+      let opts = null, cur = null;
+      if (tpShown !== null) { const st = game.tyreState(); if (st && st.opts && st.mode !== 'stop') { opts = st.opts; cur = st.cur; } }
+      else if (garShown !== null) { const g = game.garageState(); if (g && g.tyres) { opts = g.tyres.opts; cur = g.tyres.cur; } }
+      if (!opts || !opts.length) return false;
+      const n = opts.length, i = opts.indexOf(cur);
+      game.pickTyre(opts[i < 0 ? 0 : (i + d + n) % n]);
+      return true;
+    }
+  };
   let menuOdd = false;
   /* Time played: counted while a session is on screen and running (not in the menus or results, not in the pause menu
      or its 3-2-1, not behind the loading card, not while this tab is hidden), for each track. Added to your career
@@ -2837,7 +2935,11 @@
     }
     if (draw) { try { game.render(R, acc / F1.DT, dt); } catch (err) { console.error(err); } }
     // sound: only while a session is on screen (not in menus, pause or results)
-    const audioOn = mode !== 'menu' && game.kind !== 'attract' && $('overlay').classList.contains('hidden') && $('pause').classList.contains('hidden') && !(game.resumeT > 0) && !game.frozen;
+    const audioOn = mode !== 'menu' && game.kind !== 'attract' && game.kind !== 'replay' && $('overlay').classList.contains('hidden') && $('pause').classList.contains('hidden') && !(game.resumeT > 0) && !game.frozen;
+    // (version 20: a replay is over when another session takes the screen; the last race's replay is let go once its
+    // game is no longer the one on screen: a new session, the menus)
+    if (replay && game !== replay.player) endReplay(false);
+    if (!replay && window.Replay.has() && window.Replay.owner() !== game) window.Replay.drop();
     GameAudio.setActive(audioOn);
     if (audioOn && game.T) {
       if (!document.hidden && !LC.on && raw > 0 && raw < 1) PlayTime.add(game.T.id, raw);
@@ -2859,6 +2961,37 @@
   graphicsChip();
   goHome();
   window.Account.start();
+  setTimeout(whatsNew, 1500);
+  /* What's new (version 20): once after each update, on the home screen, for players who had played before (a new
+     player just starts). The lines are this version's main changes. */
+  const WHATS_NEW = [
+    '<b>Watch replay</b> after a race: slow-mo, \u00d72, drag the bar, and follow any car.',
+    '<b>PlayStation and Xbox controllers</b> work, in the menus and on the track.',
+    '<b>Cloud save</b>: signed in, your progress comes back on every device.',
+    '<b>Team pace</b>, a new switch under AI difficulty: some teams are quicker, and now and then an underdog surprises.',
+    '<b>LAP TIME DELETED</b> in every mode, <b>country flags</b>, and a <b>waving chequered flag</b> with the winner\'s full name.',
+    'Daily challenges: <b>Defend the lead</b> starts with a safety-car restart, and laps there never change your lap times.'
+  ];
+  function whatsNew() {
+    const KEY = 'topdowngp.seenVersion';
+    let seen = null, played = false;
+    try {
+      seen = window.localStorage.getItem(KEY);
+      for (let i = 0; i < window.localStorage.length; i++) { const k = window.localStorage.key(i); if (k && /^topdowngp\.((pb|career|tt|daily|ach|starts)$|ghost\.)/.test(k)) { played = true; break; } }
+    } catch (e) { return; }
+    if (seen === F1.VERSION) return;
+    if (params.get('debug') === '1' && params.get('whatsnew') !== '1') return;      // (the tests: only when asked for)
+    const done = function () { try { window.localStorage.setItem(KEY, F1.VERSION); } catch (e) { /* ignore */ } };
+    if (!played) { done(); return; }
+    // (only on the home screen: if a game or another menu is up, ask again a little later)
+    if (mode !== 'menu' || !$('home').classList.contains('active') || $('overlay').classList.contains('hidden')) { setTimeout(whatsNew, 3000); return; }
+    $('wn-title').textContent = 'Version ' + F1.VERSION.replace(/\.0$/, '');
+    $('wn-list').innerHTML = WHATS_NEW.map(function (t) { return '<li>' + t + '</li>'; }).join('');
+    $('whatsnew').classList.remove('hidden');
+    done();
+  }
+  $('wn-ok').addEventListener('click', function () { $('whatsnew').classList.add('hidden'); });
+
   // version 18: the one-time check of your saved laps for the track limits rule (a few seconds after the game opens);
   // version 19: then, once, the laps it put aside are checked again with the gentler rule, and those that pass come back
   setTimeout(function () {

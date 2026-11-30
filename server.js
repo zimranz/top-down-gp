@@ -105,7 +105,8 @@ function newRoom(code, hostId) {
     players: new Map(),
     settings: { mode: 'single', track: 'monza', calendar: ['suzuka', 'montreal', 'silverstone', 'monza', 'baku'],
       p1: 0, p2: 0, p3: 0, qualiLaps: 2, reverseGrid: false, raceLaps: 5, aiCount: 21, aiLevel: 'medium',
-      drafting: true, tyreWear: true, weather: true },      // race conditions (the host's switches)
+      drafting: true, tyreWear: true, weather: true,        // race conditions (the host's switches)
+      teamPace: false },                                    // version 20: team pace (off unless the host turns it on)
     state: 'lobby',
     open: false,                     // open: listed with its code under Find a room, anyone can join; else the code only
     session: null,
@@ -114,7 +115,9 @@ function newRoom(code, hostId) {
     // this weekend's track (settings.track can be 'random': "Surprise me", picked when the weekend starts)
     weekendTrack: null, surprise: false, lastSurprise: null,
     // championship: the season, and the pause while the host is away
-    season: null, hostAway: false, awayName: null, awayCar: null, resumeAt: 0
+    season: null, hostAway: false, awayName: null, awayCar: null, resumeAt: 0,
+    // version 20: this weekend's team pace (switched on), and last weekend's underdogs and bad weekends
+    pace: null, paceLast: null
   };
   rooms.set(code, room);
   return room;
@@ -217,7 +220,8 @@ function startSeason(room) {
   const se = {
     v: 1, key: newKey(), calendar: st.calendar.slice(0, MAX_ROUNDS),
     opts: { p1: st.p1, p2: st.p2, p3: st.p3, qualiLaps: st.qualiLaps, reverseGrid: !!st.reverseGrid && st.qualiLaps > 0, raceLaps: st.raceLaps,
-      aiLevel: st.aiLevel, aiCount: ai.length, drafting: st.drafting !== false, tyreWear: st.tyreWear !== false, weather: st.weather !== false },
+      aiLevel: st.aiLevel, aiCount: ai.length, drafting: st.drafting !== false, tyreWear: st.tyreWear !== false, weather: st.weather !== false,
+      teamPace: st.teamPace === true },
     aiDrivers: ai, entrants: [], rounds: [], done: false
   };
   humans.forEach(function (p) {
@@ -243,12 +247,21 @@ function startRound(room) {
   room.weekendAI = se.aiDrivers.slice();
   room.lastResults = null;
   room.stages = seasonStages(o);
+  weekendPace(room, o.teamPace === true);
   // a round that was interrupted (the season was opened again from the host's copy): carry on with the
   // next session, and the grid from qualifying if it had been run
   const cur = se.cur && se.cur.stage > 0 && se.cur.stage < room.stages.length ? se.cur : null;
   if (cur && cur.grid) room.qualiOrder = cur.grid.slice();
   room.stageIdx = cur ? cur.stage : 0;
   startSession(room, room.stages[room.stageIdx]);
+}
+/* Version 20: team pace for a weekend (switched on): picked once when the weekend starts, hidden, the same for every
+   session of it and for every player; not the same underdog or bad weekend two weekends running (room.paceLast). */
+function weekendPace(room, on) {
+  if (!on) { room.pace = null; return; }
+  const tp = F1.teamPace(Math.floor(Math.random() * 1e9), room.paceLast || null);
+  room.pace = tp;
+  room.paceLast = { u: tp.u, b: tp.b };
 }
 function seasonStages(o) {
   const st = ['p1', 'p2', 'p3'].filter(function (k) { return o[k] > 0; });
@@ -329,6 +342,7 @@ function cleanSeason(s, key) {
   opts.reverseGrid = !!o.reverseGrid && opts.qualiLaps > 0;
   // race conditions (a season saved before version 10 has none of them: it carries on as it was)
   opts.drafting = o.drafting === true; opts.tyreWear = o.tyreWear === true; opts.weather = o.weather === true;
+  opts.teamPace = o.teamPace === true;                   // (version 20; a season from before has it off)
   const used = new Set(), entrants = [];
   (Array.isArray(s.entrants) ? s.entrants : []).slice(0, GRID_SIZE + 8).forEach(function (e) {
     if (!e || !F1.driver(e.driverId) || used.has(e.driverId)) return;
@@ -469,6 +483,7 @@ function startSession(room, stage) {
     drafting: o.drafting !== false,
     tyres: o.tyreWear !== false,                         // tyre wear (and in a race of 3+ laps a compulsory pit stop)
     weather: o.weather !== false,                        // the weather (off = always dry)
+    teamPace: room.pace ? room.pace.pace : null,         // version 20: this weekend's team pace (switched on), all weekend
     runs: type === 'practice',                           // practice: the AI cars do runs and go back to their garages
     seed: Math.floor(Math.random() * 1e9),
     startMode: type === 'practice' ? 'pit' : 'grid'      // practice: you start in your team's garage
@@ -865,6 +880,7 @@ io.on('connection', function (socket) {
     if (s.drafting !== undefined) st.drafting = s.drafting !== false;
     if (s.tyreWear !== undefined) st.tyreWear = s.tyreWear !== false;
     if (s.weather !== undefined) st.weather = s.weather !== false;
+    if (s.teamPace !== undefined) st.teamPace = s.teamPace === true;
     broadcastRoom(room);
   });
 
@@ -893,6 +909,7 @@ io.on('connection', function (socket) {
     if (st.qualiLaps > 0) room.stages.push('quali');
     room.stages.push('race');
     room.stageIdx = 0;
+    weekendPace(room, st.teamPace === true);
     startSession(room, room.stages[0]);
   });
 

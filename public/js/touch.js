@@ -290,6 +290,8 @@
      (the screen stays awake, so the phone does not drop out of the room between sessions) */
   api.show = function (on, busy, keep) { wanted = !!on; keepHeld = !on && !!keep; refresh(); keepAwake((wanted || !!busy) && T.active); };
   api.refresh = refresh;
+  /* A controller in use (pad.js): the on-screen controls go, as for a driving key; the next touch brings them back. */
+  api.useKeys = function () { setMode(false); };
   /* Called with every HUD frame: the DRS button shows whether DRS can be used, the reset button pulses when stuck. */
   api.hud = function (h) {
     const st = h.speed === undefined || h.pit ? '' : h.drs;

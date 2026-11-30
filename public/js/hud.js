@@ -5,12 +5,23 @@
 
   let towAt = -1e9;      // when your car was last in a slipstream
 
-  /* Turn a session event into an on-screen message. codeOf(id) -> 'NOR' etc. */
-  function eventMessage(msgs, e, myId, codeOf) {
+  /* The winner in full (version 20): "MAX VERSTAPPEN – RED BULL RACING WINS" - name, team; the second line can break at
+     the dash on a small screen (subLines). who: "Max Verstappen – Red Bull Racing" (or a code, when that is all there is). */
+  function winnerMsg(who) {
+    const parts = String(who).toUpperCase().split(' \u2013 ');
+    const lines = parts.map(function (x, i) { return i < parts.length - 1 ? x + ' \u2013' : x + ' WINS'; });
+    return { sub: lines.join(' '), subLines: lines };
+  }
+  /* Turn a session event into an on-screen message. codeOf(id) -> 'NOR' etc.; fullOf(id) -> "Lando Norris – McLaren"
+     (the winner's message) */
+  function eventMessage(msgs, e, myId, codeOf, fullOf) {
     if (e.k === 'lightsOut') msgs.add('LIGHTS OUT AND AWAY WE GO!', { big: true, color: '#e10600', key: 'start', dur: 2600 });
     else if (e.k === 'go') msgs.add('QUALIFYING — GO!', { big: true, color: '#19c94a', key: 'start', dur: 2200 });
+    // (version 20: Defend the lead starts with a restart - everyone rolling in one line behind the leader)
+    else if (e.k === 'restart') msgs.add('RESTART: GO WHEN YOU WANT', { sub: 'The field stays in line behind you until you speed up', big: true, color: '#19c94a', key: 'start', dur: 12000 });
+    else if (e.k === 'green') msgs.add('GREEN FLAG', { sub: 'Racing!', big: true, color: '#19c94a', key: 'start', dur: 2500 });
     else if (e.k === 'finalLap') msgs.add('FINAL LAP', { color: '#ffffff', key: 'final', dur: 3500 });
-    else if (e.k === 'chequered') msgs.add('CHEQUERED FLAG', { sub: codeOf(e.id) + ' WINS', big: true, color: '#ffffff', key: 'cheq', dur: 4500 });
+    else if (e.k === 'chequered') { const wm = winnerMsg(fullOf ? fullOf(e.id) : codeOf(e.id)); msgs.add('CHEQUERED FLAG', { sub: wm.sub, subLines: wm.subLines, big: true, color: '#ffffff', key: 'cheq', dur: 4500 }); }
     else if (e.k === 'finish' && e.id === myId) msgs.add('FINISHED  P' + e.pos, { big: true, color: '#ffd600', key: 'fin', dur: 6000 });
     else if (e.k === 'qualiDone' && e.id === myId) {
       if (e.p) msgs.add('SESSION COMPLETE', { sub: 'Results coming up', color: '#19c94a', from: 'eng', key: 'qd', dur: 6000 });
@@ -19,10 +30,13 @@
     else if (e.k === 'tl') {
       // corner cutting: a warning sign for you, penalties for everyone in the race
       if (e.id === myId) {
-        if (e.pen) msgs.add('5 SECOND PENALTY', { sub: e.lap ? 'Track limits: 5 seconds added to this lap' : 'Track limits: added to your race time', sign: 'pen', from: 'rc', key: 'tl', dur: 5500 });
-        // (version 19: off the track and time gained - the lap is deleted there and then; in a race, the warnings)
-        else if (e.n === 0 && e.del) msgs.add('LAP DELETED', { sub: 'Track limits: you went off the track and gained time', sign: 'warn', from: 'rc', key: 'tl', dur: 4500 });
+        // (off the track and time gained: the lap time is deleted there and then - version 20: it says LAP TIME DELETED,
+        // so nobody thinks the session has to be done again; in a race, with race control's warning or penalty too)
+        if (e.pen && e.del) msgs.add('LAP TIME DELETED \u00b7 5 SECOND PENALTY', { sub: 'Track limits: you went off and gained time. 5 seconds added to your race time', sign: 'pen', from: 'rc', key: 'tl', dur: 5500 });
+        else if (e.pen) msgs.add('5 SECOND PENALTY', { sub: e.lap ? 'Track limits: 5 seconds added to this lap' : 'Track limits: added to your race time', sign: 'pen', from: 'rc', key: 'tl', dur: 5500 });
+        else if (e.n === 0 && e.del) msgs.add('LAP TIME DELETED', { sub: 'Track limits: you went off the track and gained time', sign: 'warn', from: 'rc', key: 'tl', dur: 4500 });
         else if (e.n === 0) msgs.add('TRACK LIMITS', { sub: "Don't cut corners", sign: 'warn', from: 'rc', key: 'tl', dur: 3500 });
+        else if (e.del) msgs.add('LAP TIME DELETED \u00b7 WARNING ' + e.n + ' OF 3', { sub: e.n < 3 ? 'Track limits: you went off and gained time. After 3 warnings each cut is a 5-second penalty' : 'Track limits: last warning, the next cut is a 5-second penalty', sign: 'warn', from: 'rc', key: 'tl', dur: 5000 });
         else msgs.add('TRACK LIMITS — WARNING ' + e.n + ' OF 3', { sub: e.n < 3 ? 'Stop cutting corners: after 3 warnings each cut is a 5-second penalty' : 'Last warning: the next cut is a 5-second penalty', sign: 'warn', from: 'rc', key: 'tl', dur: 5000 });
       } else if (e.pen && !e.lap) msgs.add('PENALTY  ' + codeOf(e.id), { sub: '5 seconds for track limits', color: '#ffd600', key: 'pen', dur: 3000 });
     }

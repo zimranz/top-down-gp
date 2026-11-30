@@ -1088,6 +1088,7 @@
     const drawOne = function (c) {
       if (Math.abs(c.x - vc[0]) > vr + 6 || Math.abs(c.y - vc[1]) > vr + 6) return;
       if (c.me) self.drawMeGlow(ctx, c);
+      else if (c.follow) self.drawFollowGlow(ctx, c);              // (a replay following this car)
       ctx.globalAlpha = c.replay ? 0.38 : c.ghost ? 0.42 : 1;
       self.drawCar(ctx, c, c.team, c.delta || 0, c.drsOpen);
       ctx.globalAlpha = 1;
@@ -1794,6 +1795,7 @@
       for (let i = 0; i < inG.length; i++) {
         const c = inG[i];
         if (c.me) this.drawMeGlow(ctx, c);
+        else if (c.follow) this.drawFollowGlow(ctx, c);
         this.drawCar(ctx, c, c.team, c.delta || 0, false);
       }
       ctx.globalAlpha = 0.6; ctx.fillStyle = '#2a2d33'; ctx.fill(pit.roof); ctx.globalAlpha = 1;
@@ -1833,6 +1835,7 @@
     for (let i = 0; i < list.length; i++) {
       const c = list[i];
       if (c.me) this.drawMeGlow(ctx, c);
+      else if (c.follow) this.drawFollowGlow(ctx, c);
       this.drawCar(ctx, c, c.team, c.delta || 0, false);
     }
     ctx.save();
@@ -1948,6 +1951,16 @@
     ctx.closePath();
   }
 
+  /* Version 20: the car a replay follows (not yours): a white ring. */
+  Renderer.prototype.drawFollowGlow = function (ctx, c) {
+    ctx.save();
+    ctx.translate(c.x, c.y);
+    ctx.fillStyle = 'rgba(255,255,255,0.13)';
+    ctx.beginPath(); ctx.arc(0, 0, 4.4, 0, TAU); ctx.fill();
+    ctx.strokeStyle = 'rgba(255,255,255,0.95)'; ctx.lineWidth = 0.24;
+    ctx.beginPath(); ctx.arc(0, 0, 4.4, 0, TAU); ctx.stroke();
+    ctx.restore();
+  };
   Renderer.prototype.drawMeGlow = function (ctx, c) {
     ctx.save();
     ctx.translate(c.x, c.y);
@@ -2201,6 +2214,36 @@
     ctx.strokeStyle = 'rgba(255,255,255,0.18)'; ctx.lineWidth = 0.03;
     ctx.beginPath(); ctx.ellipse(0.47, 0, 0.36, 0.27, 0, -1.0, -0.2); ctx.stroke();
     ctx.lineCap = 'butt';
+  }
+  /* A chequered flag on a pole, the cloth waving (version 20: with the CHEQUERED FLAG message): x, y = the top of the
+     pole; w < 0 flies to the left; t = seconds (the wave). */
+  function waveFlag(ctx, x, y, w, h, t, phone) {
+    const cols = 8, rows = 5, dir = w < 0 ? -1 : 1, aw = Math.abs(w);
+    ctx.save();
+    ctx.strokeStyle = '#2b2d31'; ctx.lineWidth = phone ? 3 : 4; ctx.lineCap = 'round';
+    ctx.beginPath(); ctx.moveTo(x, y - 4); ctx.lineTo(x, y + h + (phone ? 16 : 26)); ctx.stroke();
+    ctx.strokeStyle = '#9aa1a8'; ctx.lineWidth = phone ? 1.2 : 1.6;
+    ctx.beginPath(); ctx.moveTo(x - dir * 0.8, y - 3); ctx.lineTo(x - dir * 0.8, y + h + (phone ? 15 : 25)); ctx.stroke();
+    // the cloth: each column bends with a wave that grows away from the pole
+    const P = [];
+    for (let i = 0; i <= cols; i++) {
+      const u = i / cols, ph = t * 7 - u * 4.2;
+      P.push({ x: x + dir * aw * u * (1 - 0.05 * (1 + Math.cos(ph)) * u), y: y + Math.sin(ph) * h * 0.13 * u, sl: Math.cos(ph) * u });
+    }
+    for (let i = 0; i < cols; i++) for (let j = 0; j < rows; j++) {
+      const a = P[i], b = P[i + 1], y0 = j * h / rows, y1 = (j + 1) * h / rows, dark = (i + j) % 2 === 1;
+      const lit = 0.5 + 0.5 * Math.max(-1, Math.min(1, -b.sl * 1.4));
+      const v = dark ? Math.round(18 + 34 * lit) : Math.round(200 + 55 * lit);
+      ctx.fillStyle = 'rgb(' + v + ',' + v + ',' + (v + (dark ? 2 : 0)) + ')';
+      ctx.beginPath(); ctx.moveTo(a.x, a.y + y0); ctx.lineTo(b.x, b.y + y0); ctx.lineTo(b.x, b.y + y1); ctx.lineTo(a.x, a.y + y1); ctx.closePath(); ctx.fill();
+      ctx.strokeStyle = ctx.fillStyle; ctx.lineWidth = 0.6; ctx.stroke();
+    }
+    ctx.strokeStyle = 'rgba(0,0,0,0.55)'; ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.moveTo(P[0].x, P[0].y);
+    for (let i = 1; i <= cols; i++) ctx.lineTo(P[i].x, P[i].y);
+    for (let i = cols; i >= 0; i--) ctx.lineTo(P[i].x, P[i].y + h);
+    ctx.closePath(); ctx.stroke();
+    ctx.restore();
   }
   Renderer.drawCarLocal = drawCarLocal;
 
@@ -2488,6 +2531,8 @@
     const room = x0 + tw - 8 - r.infoX, iw = textW(ctx, r.info || '');
     if (iw > room && room > 10) { ctx.save(); ctx.translate(x0 + tw - 8, y + rh / 2); ctx.scale(room / iw, 1); ctx.fillText(r.info || '', 0, 0); ctx.restore(); }
     else ctx.fillText(r.info || '', x0 + tw - 8, y + rh / 2);
+    // (version 20: the car a replay follows: a white frame round its row)
+    if (r.follow) { ctx.save(); ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 2; ctx.strokeRect(x0 + 1, y + 1, tw - 2, rh - 3); ctx.restore(); }
   }
   // some cars are left out between the leader and the ones around you
   function towerCut(ctx, x0, y, tw) {
@@ -2498,7 +2543,7 @@
   /* The stored timing tower (with the stored tiles): the tower is kept as a picture, and only a row whose words or
      colours have changed (a new gap, an overtake) is painted again; each frame lays down the one picture instead of
      well over a hundred boxes, words and tyre rings. Returns where the tower ends. */
-  const ROW_KEYS = ['pos', 'code', 'color', 'info', 'tag', 'pen', 'tyre', 'me', 'out', 'done', 'purple'];
+  const ROW_KEYS = ['pos', 'code', 'color', 'info', 'tag', 'pen', 'tyre', 'me', 'out', 'done', 'purple', 'follow'];
   Renderer.prototype.drawTowerStored = function (ctx, hud, rows, cut, rh, tw, compact, x0, y0) {
     const dpr = this.dpr, n = rows.length, hh = rh * 1.6;
     const full = hh + 3 + n * rh + (cut ? 7 : 0);
@@ -2689,8 +2734,9 @@
       if (phone) {
         const max = F1.clamp(Math.floor((H * 0.5 - 45) / 17), 4, 20);
         if (rows.length > max) {
-          let me = 0;
-          for (let i = 0; i < rows.length; i++) if (rows[i].me) me = i;
+          let me = 0, fol = -1;
+          for (let i = 0; i < rows.length; i++) { if (rows[i].me) me = i; if (rows[i].follow) fol = i; }
+          if (fol >= 0) me = fol;              // (a replay: the cars around the one it follows)
           const n = max - 1, start = F1.clamp(me - Math.floor(n / 2), 1, rows.length - n);
           cut = start > 1;
           rows = [rows[0]].concat(rows.slice(start, start + n));
@@ -2710,7 +2756,17 @@
         }
       }
       this.towerBox = [x0, y0, tw, y - y0];          // where the tower ended up (for the layout checks)
-    } else this.towerBox = null;
+      // where each row is on the screen (a replay: tap a name to follow that car)
+      const hits = this.towerHits || (this.towerHits = []);
+      let hy = y0 + rh * 1.6 + 3;
+      for (let i = 0; i < rows.length; i++) {
+        const h = hits[i] || (hits[i] = {});
+        h.code = rows[i].code; h.x = x0; h.y = hy; h.w = tw; h.h = rh;
+        hy += rh;
+        if (cut && i === 0) hy += 7;
+      }
+      hits.length = rows.length;
+    } else { this.towerBox = null; if (this.towerHits) this.towerHits.length = 0; }
 
     // ---- minimap (top-right)
     if (frame && frame.track) {
@@ -2898,21 +2954,36 @@
         my2 += tagH ? tagH - 4 : 0;
         let fT = m.big ? 30 : sign ? 21 : 20, fS = 14, subs = m.sub ? [m.sub] : [];
         const wT = sign ? '900 ' : '800 ', wS = sign ? '700 ' : '600 ';
+        // the chequered flag (version 20): room is kept beside the box for a waving flag on each side (the words wrap
+        // or get a little smaller instead); a tablet held upright has no room beside it: the flags go under the box
+        const cheq = m.key === 'cheq', flagUnder = cheq && mfit && !phone && mroom < 420;
+        const flagRes = cheq && !flagUnder ? 2 * ((phone ? 30 : 40) + (phone ? 10 : 16) + 6) : 0;
+        let titles = [m.text];
         if (mfit) {
           if (phone) { fT = m.big ? 22 : 16; fS = 12; }
-          const room = mroom - (sign ? (phone ? 80 : 100) : (phone ? 30 : 40));
+          const room = mroom - (sign ? (phone ? 80 : 100) : (phone ? 30 : 40)) - flagRes, fT0 = fT;
           ctx.font = wT + fT + 'px ' + FONT;
           while (fT > 11 && textW(ctx, m.text) > room) { fT--; ctx.font = wT + fT + 'px ' + FONT; }
-          if (m.sub) { ctx.font = wS + fS + 'px ' + FONT; subs = wrapText(ctx, m.sub, room); }
+          // a title that would get too small goes on two lines at the dot: "LAP TIME DELETED" / "WARNING 1 OF 3"
+          if (fT < fT0 * 0.8 && m.text.indexOf(' \u00b7 ') > 0) {
+            titles = m.text.split(' \u00b7 '); fT = fT0; ctx.font = wT + fT + 'px ' + FONT;
+            while (fT > 11 && Math.max.apply(null, titles.map(function (x) { return textW(ctx, x); })) > room) { fT--; ctx.font = wT + fT + 'px ' + FONT; }
+          }
+          if (m.sub) {
+            ctx.font = wS + fS + 'px ' + FONT; subs = wrapText(ctx, m.sub, room);
+            // (on two lines: broken at the dash, "MAX VERSTAPPEN –" / "RED BULL RACING WINS")
+            if (subs.length > 1 && m.subLines) subs = [].concat.apply([], m.subLines.map(function (l) { return wrapText(ctx, l, room); }));
+          }
         }
         ctx.font = '600 ' + fS + 'px ' + FONT;
         let subW = 0;
         for (let k = 0; k < subs.length; k++) subW = Math.max(subW, textW(ctx, subs[k]));
         ctx.font = '800 ' + (mfit ? fT : m.big ? 30 : 20) + 'px ' + FONT;
-        const w = Math.max(textW(ctx, m.text), subW) + (phone ? 30 : 40);
-        const hT = phone ? fT + 14 : m.big ? 46 : 34, hS = phone ? 15 : 20;
-        const h = hT + subs.length * hS;
-        const ty = my2 + hT / 2 + 1, sy = my2 + hT + hS / 2 - 4;
+        const w = Math.max(Math.max.apply(null, titles.map(function (x) { return textW(ctx, x); })), subW) + (phone ? 30 : 40);
+        const hT = phone ? fT + 14 : m.big ? 46 : 34, hS = phone ? 15 : 20, hT2 = fT + 6, xT = (titles.length - 1) * hT2;
+        const h = hT + xT + subs.length * hS;
+        const ty = my2 + hT / 2 + 1, sy = my2 + hT + xT + hS / 2 - 4;
+        let below = 0;
         ctx.globalAlpha = m.alpha === undefined ? 1 : m.alpha;
         if (sign) {
           // a warning sign: yellow (warning) or red (penalty) with a hazard triangle
@@ -2928,7 +2999,7 @@
           ctx.fillText('!', tx, tcy + ts * 0.25);
           ctx.fillStyle = pen ? '#ffffff' : '#111111';
           ctx.font = wT + fT + 'px ' + FONT;
-          ctx.fillText(m.text, mcx + off, ty);
+          for (let k = 0; k < titles.length; k++) ctx.fillText(titles[k], mcx + off, ty + k * hT2);
           ctx.font = wS + fS + 'px ' + FONT;
           for (let k = 0; k < subs.length; k++) ctx.fillText(subs[k], mcx + off, sy + k * hS);
           if (tagH) {
@@ -2945,12 +3016,29 @@
           ctx.fillStyle = m.color || '#e10600'; ctx.fillRect(mcx - w / 2, my2, 4, h);
           ctx.textAlign = 'center';
           ctx.fillStyle = '#fff';
-          ctx.fillText(m.text, mcx, ty);
+          for (let k = 0; k < titles.length; k++) ctx.fillText(titles[k], mcx, ty + k * hT2);
           ctx.font = wS + fS + 'px ' + FONT; ctx.fillStyle = m.subColor || '#cfd3d8';
           for (let k = 0; k < subs.length; k++) ctx.fillText(subs[k], mcx, sy + k * hS);
+          if (cheq) {
+            // the flags: as big as the room beside the box allows (the timing tower on the left; the map, or the
+            // buttons by it, on the right); none if there is too little room
+            const half = mfit ? mroom / 2 : Math.min(W / 2 - (12 + (compact ? 150 : 214) + 8), W / 2 - (12 + (compact ? 130 : 200) + 8));
+            const gapF = phone ? 10 : 16, fw = Math.min(phone ? 46 : 74, half - w / 2 - gapF - 6), t = (m.age || 0) / 1000;
+            if (flagUnder) {
+              // under the box, at its two ends, flying in towards the middle
+              waveFlag(ctx, mcx - w / 2 + 8, my2 + h + 8, 46, 31, t, false);
+              waveFlag(ctx, mcx + w / 2 - 8, my2 + h + 8, -46, 31, t + 0.35, false);
+              below = 31 + 16;
+            } else if (fw >= 26) {
+              const fh = Math.round(fw * 0.68);
+              waveFlag(ctx, mcx - w / 2 - gapF, my2 + (h - fh) / 2 - 6, -fw, fh, t, phone);
+              waveFlag(ctx, mcx + w / 2 + gapF, my2 + (h - fh) / 2 - 6, fw, fh, t + 0.35, phone);
+            }
+            this.lastFlag = { box: [mcx - w / 2, my2, w, h], fw: flagUnder ? 46 : fw, under: flagUnder };     // (for the tests)
+          }
         }
         ctx.globalAlpha = 1;
-        my2 += h + (phone ? 6 : 8);
+        my2 += h + (phone ? 6 : 8) + below;
       }
     }
     if (hud.wrongWay) {

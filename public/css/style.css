@@ -629,6 +629,14 @@ body.touch #msgpop { bottom: 78px; }
   .keys { gap: 4px 16px; font-size: 13px; }
 }
 
+/* version 20: the keys sit in the middle of the space under the menu (the space is shared out evenly above the logo,
+   between the menu and the keys, and under the keys). Not on touch screens (no keys there) or an upright phone. */
+@media (min-width: 561px) and (min-height: 521px) {
+  body:not(.touch) #home { height: 100%; }
+  body:not(.touch) #home .brand { margin-top: auto; }
+  body:not(.touch) #home .keys { margin-top: auto; margin-bottom: auto; }
+}
+
 /* phones and tablets, home screen: sound and full screen sit in the top-right corner, clear of the menu */
 body.touch #soundbtn:not(.ingame), body.touch #fsbtn:not(.ingame) { top: 10px; bottom: auto; }
 body.touch #soundbtn:not(.ingame) { right: 10px; }
@@ -1137,3 +1145,95 @@ body.touch #home-acct { top: max(12px, env(safe-area-inset-top)); left: max(12px
 .acct-progress { margin-top: 22px; padding-top: 16px; border-top: 1px solid rgba(255,255,255,0.1); }
 .acct-h { margin: 0 0 4px; font-size: 13px; font-weight: 800; letter-spacing: 1.5px; text-transform: uppercase; color: var(--muted); }
 .acct-progress .note a { color: #ffd600; }
+
+/* version 20: the countries' flags (drawn by the game: js/flags.js) */
+.flag { display: inline-block; width: 21px; height: 14px; border-radius: 2px; vertical-align: -2px; margin-right: 6px; box-shadow: 0 0 0 1px rgba(255,255,255,0.22); overflow: hidden; }
+.track-card .tlen .flag { width: 18px; height: 12px; margin-right: 5px; vertical-align: -1px; }
+th.rd .flag.col { display: block; margin: 0 auto 4px; width: 22px; height: 15px; }
+
+/* version 20: an online room's track / calendar box (the same as the setup pages'; read-only for everyone but the host) */
+.lobby-track { display: flex; flex-direction: column; gap: 6px; }
+.lobby-track .lt-head { font-size: 13px; font-weight: 700; color: var(--muted); }
+.pick.lobby-pick { margin: 4px 0 2px; padding: 8px; background: rgba(255,255,255,0.04); border: 1px solid rgba(255,255,255,0.07); border-radius: 12px; }
+.pick.ro { cursor: default; }
+.pick.ro:hover { background: inherit; }
+#set-track-wrap .dd, #set-track-wrap select { display: none !important; }
+
+/* version 20: what's new (once after each update) */
+.wn-box { max-width: 480px; gap: 10px; }
+.wn-tag { align-self: flex-start; background: var(--red); color: #fff; font-weight: 900; font-style: italic; text-transform: uppercase; letter-spacing: 1px; font-size: 13px; padding: 3px 10px; border-radius: 6px; }
+.wn-box h2 { margin: 0; font-size: 26px; font-weight: 900; font-style: italic; text-transform: uppercase; }
+#wn-list { list-style: none; margin: 4px 0 8px; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+#wn-list li { position: relative; padding-left: 22px; color: #dfe3e8; line-height: 1.4; font-size: 15px; }
+#wn-list li::before { content: ''; position: absolute; left: 3px; top: 0.5em; width: 9px; height: 9px; background: var(--red); transform: skewX(-14deg); }
+#wn-list li b { color: #fff; }
+
+/* version 20: a controller moving through the menus (pad.js): a white ring round the button it is on */
+body.pad-nav :focus { outline: 3px solid #fff !important; outline-offset: 2px; }
+body.pad-nav .dd-btn:focus, body.pad-nav .x-btn:focus { outline-offset: 1px; }
+
+/* version 20: the replay of the last race (replay.js): REPLAY at the top; at the bottom the FOLLOWING panel, the bar
+   and the buttons, and Close */
+#rp { position: fixed; inset: 0; pointer-events: none; z-index: 6; font-family: var(--font); color: #fff; }
+#rp.hidden { display: none; }
+#rp button { background: none; border: 0; padding: 0; margin: 0; color: inherit; font: inherit; cursor: pointer; -webkit-tap-highlight-color: transparent; }
+#rp .rp-top { position: absolute; left: 50%; top: 14px; transform: translateX(-50%); display: flex; align-items: center; gap: 10px;
+  background: rgba(10,10,14,0.86); border: 1px solid rgba(255,255,255,0.14); border-radius: 10px; padding: 7px 14px 7px 8px; white-space: nowrap; }
+#rp .rp-tag { background: #e10600; font-weight: 900; font-style: italic; letter-spacing: 1px; font-size: 15px; padding: 3px 10px; border-radius: 6px; }
+#rp .rp-tag i { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: #fff; margin-right: 7px; vertical-align: 1px; }
+#rp .rp-where { font-weight: 800; font-size: 15px; }
+#rp .rp-spd { font-weight: 900; font-size: 13px; color: #111; background: #ffd600; border-radius: 5px; padding: 2px 7px; }
+#rp .rp-spd.hidden { display: none; }
+#rp .rp-bottom { position: absolute; left: 12px; right: 16px; bottom: 14px; display: flex; align-items: flex-end; gap: 14px; }
+#rp .rp-bar { flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: center; gap: 9px; }
+#rp .rp-prog { width: min(460px, 100%); box-sizing: border-box; display: flex; align-items: center; gap: 10px; background: rgba(10,10,14,0.86);
+  border-radius: 8px; padding: 6px 12px; border: 1px solid rgba(255,255,255,0.12); pointer-events: auto; cursor: pointer; touch-action: none; }
+#rp .rp-line { position: relative; flex: 1; height: 6px; border-radius: 3px; background: rgba(255,255,255,0.18); }
+#rp .rp-line b { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 3px; background: #e10600; }
+#rp .rp-line u { position: absolute; top: -3px; width: 2px; height: 12px; background: rgba(255,255,255,0.55); }
+#rp .rp-line s { position: absolute; top: -5px; width: 16px; height: 16px; margin-left: -8px; border-radius: 50%; background: #fff; box-shadow: 0 0 0 3px rgba(225,6,0,0.6); }
+#rp.drag .rp-line s { width: 22px; height: 22px; margin-left: -11px; top: -8px; box-shadow: 0 0 0 5px rgba(225,6,0,0.55); }
+#rp .rp-bubble { position: absolute; top: -34px; transform: translateX(-50%); background: #fff; color: #111; font-weight: 900; font-size: 12px;
+  border-radius: 5px; padding: 2px 7px; white-space: nowrap; }
+#rp .rp-bubble.hidden { display: none; }
+#rp .rp-t { font-weight: 800; font-size: 13px; color: #cfd3d8; min-width: 88px; text-align: right; }
+#rp .rp-btns { display: flex; gap: 14px; }
+#rp .rp-b { display: flex; flex-direction: column; align-items: center; gap: 4px; pointer-events: auto; }
+#rp .rp-ic { width: 52px; height: 52px; box-sizing: border-box; border-radius: 12px; border: 1px solid rgba(255,255,255,0.25); background: rgba(10,10,14,0.85);
+  display: flex; align-items: center; justify-content: center; }
+#rp .rp-b.on .rp-ic { background: rgba(225,6,0,0.9); border-color: #ff5a52; }
+#rp .rp-b:hover .rp-ic { border-color: rgba(255,255,255,0.5); }
+#rp .rp-lbl { font-size: 12px; font-weight: 800; text-shadow: 0 1px 3px rgba(0,0,0,0.9); letter-spacing: 0.5px; white-space: nowrap; }
+#rp .rp-play .i-play, #rp .rp-play.paused .i-pause { display: none; }
+#rp .rp-play.paused .i-play { display: block; }
+#rp .rp-close { flex: none; }
+#rp .rp-fol { flex: none; width: 262px; box-sizing: border-box; background: rgba(10,10,14,0.88); border: 1px solid rgba(255,255,255,0.16); border-radius: 12px;
+  padding: 9px 10px 10px; pointer-events: auto; }
+#rp .rp-h { display: flex; justify-content: space-between; font-size: 11px; font-weight: 800; letter-spacing: 1.4px; color: #9aa1a8; text-transform: uppercase; }
+#rp .rp-h b { color: #fff; letter-spacing: 0.5px; }
+#rp .rp-row { display: flex; align-items: center; gap: 8px; margin-top: 7px; }
+#rp .rp-arr { flex: none; width: 40px; height: 40px; box-sizing: border-box; border-radius: 10px; border: 1px solid rgba(255,255,255,0.25); background: rgba(255,255,255,0.07);
+  display: flex; align-items: center; justify-content: center; }
+#rp .rp-who { flex: 1; min-width: 0; border-left: 4px solid var(--tc, #fff); padding-left: 8px; line-height: 1.15; }
+#rp .rp-who b { display: block; font-size: 16px; font-weight: 900; font-style: italic; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#rp .rp-who span { font-size: 12px; color: #cfd3d8; font-weight: 600; }
+#rp .rp-foot { display: flex; justify-content: space-between; align-items: center; margin-top: 8px; min-height: 22px; font-size: 11px; color: #9aa1a8; font-weight: 600; }
+#rp .rp-foot span { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-right: 4px; }
+#rp .rp-me { font-size: 12px; font-weight: 800; color: #111; background: #ffd600; border-radius: 6px; padding: 3px 9px; white-space: nowrap; }
+#rp .rp-me.hidden { display: none; }
+#rp.phone .rp-top { top: 8px; padding: 5px 10px 5px 6px; }
+#rp.phone .rp-tag, #rp.phone .rp-where { font-size: 13px; }
+#rp.phone .rp-bottom { left: 10px; right: 12px; bottom: 10px; gap: 10px; }
+#rp.phone .rp-prog { width: min(330px, 100%); padding: 5px 10px; }
+#rp.phone .rp-t { font-size: 12px; min-width: 70px; }
+#rp.phone .rp-ic { width: 58px; height: 58px; }
+#rp.phone .rp-btns { gap: 18px; }
+#rp.phone .rp-fol { width: 236px; padding: 7px 9px 8px; }
+#rp.phone .rp-arr { width: 44px; height: 44px; }
+#rp.phone .rp-who b { font-size: 15px; }
+#rp.phone .rp-foot span:first-child { font-size: 10px; }
+.rp-tri { display: inline-block; width: 0; height: 0; border-left: 11px solid #fff; border-top: 7px solid transparent; border-bottom: 7px solid transparent;
+  margin-right: 8px; vertical-align: -1px; }
+
+/* version 20: the Team pace switch under AI difficulty (Grand Prix, Championship) */
+.pace-check { margin-top: 10px; }

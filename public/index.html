@@ -193,7 +193,8 @@
               <p class="note">Picked at random from the 2026 grid.</p></div>
             <div><h3>AI difficulty</h3><div class="seg levels" id="gp-level">
                 <button data-v="easy">Easy</button><button data-v="medium" class="on">Medium</button><button data-v="hard">Hard</button><button data-v="extrahard">Extra hard</button><button data-v="expert">Expert</button>
-              </div></div>
+              </div>
+              <label class="check pace-check" title="Some teams are quicker than others, as in real F1, and now and then an underdog surprises. Your own car is never changed"><input type="checkbox" id="gp-teampace"> Team pace <span class="muted-inline">(off = all teams equal)</span></label></div>
           </div>
           <div class="set-box"><h3>Conditions</h3><div class="cond-box">
                 <label class="check" title="Right behind another car on a straight there is less air to push through: you go faster"><input type="checkbox" id="gp-draft"> Drafting <span class="muted-inline">(slipstream on the straights)</span></label>
@@ -240,7 +241,8 @@
               <p class="note">The same rivals race you all season.</p></div>
             <div><h3>AI difficulty</h3><div class="seg levels" id="champ-level">
                 <button data-v="easy">Easy</button><button data-v="medium" class="on">Medium</button><button data-v="hard">Hard</button><button data-v="extrahard">Extra hard</button><button data-v="expert">Expert</button>
-              </div></div>
+              </div>
+              <label class="check pace-check" title="Some teams are quicker than others, as in real F1, and now and then an underdog surprises. Your own car is never changed"><input type="checkbox" id="champ-teampace"> Team pace <span class="muted-inline">(off = all teams equal)</span></label></div>
           </div>
           <div class="set-box"><h3>Conditions</h3><div class="cond-box">
                 <label class="check" title="Right behind another car on a straight there is less air to push through: you go faster"><input type="checkbox" id="champ-draft"> Drafting <span class="muted-inline">(slipstream on the straights)</span></label>
@@ -337,9 +339,9 @@
             <label class="span2">Mode<select id="set-mode"><option value="single">Single race weekend</option><option value="champ">Championship (a season of races)</option></select></label>
             <div class="lobby-cal span2" id="lobby-cal">
               <div class="cal-head">Calendar <span id="lobby-cal-n"></span><span class="cal-btns mini" id="lobby-cal-btns"><button type="button" class="btn small" id="lobby-cal-all" title="Every track of the 2026 calendar, in order">2026 calendar</button><button type="button" class="btn small" id="lobby-cal-2027" title="The 24 races of the 2027 calendar, in order">2027 calendar</button><button type="button" class="btn small ghost" id="lobby-cal-none">Clear all</button></span></div>
-              <div class="cal-chips" id="lobby-cal-chips"></div>
+              <div class="pick lobby-pick" id="lobby-calpick" role="button" tabindex="0"></div>
             </div>
-            <label id="set-track-wrap">Track<select id="set-track"></select></label>
+            <div class="span2 lobby-track" id="set-track-wrap"><span class="lt-head">Track</span><div class="pick lobby-pick" id="lobby-trackpick" role="button" tabindex="0"></div><select id="set-track" class="hidden" aria-hidden="true" tabindex="-1"></select></div>
             <label>Practice 1<select id="set-p1"></select></label>
             <label>Practice 2<select id="set-p2"></select></label>
             <label>Practice 3<select id="set-p3"></select></label>
@@ -351,6 +353,7 @@
             <label title="Slipstream: right behind another car on a straight you go faster">Drafting<select id="set-draft"><option value="1">On</option><option value="0">Off</option></select></label>
             <label title="Tyres wear out; in a race at least one pit stop is compulsory">Tyre wear<select id="set-tyres"><option value="1">On</option><option value="0">Off</option></select></label>
             <label class="span2" title="Rain can come and go during a session">Weather<select id="set-weather"><option value="1">On (changing weather)</option><option value="0">Off (always dry)</option></select></label>
+            <label class="span2" title="Some teams are quicker than others, as in real F1, and now and then an underdog surprises. Players' cars are never changed">Team pace<select id="set-teampace"><option value="0">Off (all teams equal)</option><option value="1">On (some teams quicker)</option></select></label>
           </div>
           <button class="btn red big" id="lobby-start">Start qualifying</button>
           <div class="waiting" id="lobby-waiting">Waiting for the host to start…</div>
@@ -381,6 +384,7 @@
         <div class="foot-btns">
           <button type="button" class="btn ghost msg-open hidden" id="results-msg">Messages</button>
           <button class="btn ghost" id="results-menu">Back to menu</button>
+          <button class="btn" id="results-replay" type="button"><span class="rp-tri" aria-hidden="true"></span>Watch replay</button>
           <button class="btn" id="results-restart">Restart weekend</button>
           <button class="btn red" id="results-standings">Championship standings</button>
           <button class="btn" id="results-again">Race again</button>
@@ -413,6 +417,15 @@
   </div>
 
   <!-- warning before ending qualifying early -->
+  <!-- WHAT'S NEW (version 20: once after each update) -->
+  <div id="whatsnew" class="modal hidden">
+    <div class="modal-box wn-box" role="dialog" aria-labelledby="wn-title">
+      <div class="wn-tag">What's new</div>
+      <h2 id="wn-title">Version 20</h2>
+      <ul id="wn-list"></ul>
+      <button class="btn red big" id="wn-ok">Got it</button>
+    </div>
+  </div>
   <div id="confirm" class="modal hidden">
     <div class="modal-box confirm-box">
       <div class="warn-sign" aria-hidden="true"><span>!</span></div>
@@ -596,6 +609,31 @@
     <div class="tp-note" id="tp-note"></div>
   </div>
 
+  <!-- version 20: the replay of the last race (kept in memory only): its buttons, the bar and the FOLLOWING panel -->
+  <div id="rp" class="hidden">
+    <div class="rp-top"><span class="rp-tag"><i></i>REPLAY</span><span class="rp-where" id="rp-where"></span><span class="rp-spd hidden" id="rp-spd"></span></div>
+    <div class="rp-bottom">
+      <div class="rp-fol" id="rp-fol">
+        <div class="rp-h"><span>Following</span><b id="rp-fpos"></b></div>
+        <div class="rp-row">
+          <button type="button" class="rp-arr" id="rp-prev" aria-label="Follow the car ahead" title="The car ahead"><svg width="14" height="18" viewBox="0 0 14 18" aria-hidden="true"><path d="M11 2 L3 9 L11 16" stroke="#fff" stroke-width="3" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+          <div class="rp-who"><b id="rp-name"></b><span id="rp-team"></span></div>
+          <button type="button" class="rp-arr" id="rp-next" aria-label="Follow the car behind" title="The car behind"><svg width="14" height="18" viewBox="0 0 14 18" aria-hidden="true"><path d="M3 2 L11 9 L3 16" stroke="#fff" stroke-width="3" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+        </div>
+        <div class="rp-foot"><span id="rp-hint"></span><button type="button" class="rp-me hidden" id="rp-me">Back to you</button></div>
+      </div>
+      <div class="rp-bar">
+        <div class="rp-prog" id="rp-prog"><div class="rp-line" id="rp-line"><b id="rp-fill"></b><s id="rp-knob"></s><span class="rp-bubble hidden" id="rp-bubble"></span></div><span class="rp-t" id="rp-time"></span></div>
+        <div class="rp-btns">
+          <button type="button" class="rp-b" id="rp-slow"><span class="rp-ic"><svg width="28" height="22" viewBox="0 0 28 22" aria-hidden="true"><path d="M13 3 L3 11 L13 19 Z M25 3 L15 11 L25 19 Z" fill="#fff"/></svg></span><span class="rp-lbl" id="rp-slow-l">Slow-mo</span></button>
+          <button type="button" class="rp-b rp-play" id="rp-play"><span class="rp-ic"><svg class="i-pause" width="22" height="24" viewBox="0 0 22 24" aria-hidden="true"><rect x="3" y="2" width="6" height="20" rx="2" fill="#fff"/><rect x="13" y="2" width="6" height="20" rx="2" fill="#fff"/></svg><svg class="i-play" width="22" height="24" viewBox="0 0 22 24" aria-hidden="true"><path d="M5 2 L20 12 L5 22 Z" fill="#fff"/></svg></span><span class="rp-lbl" id="rp-play-l">Pause</span></button>
+          <button type="button" class="rp-b" id="rp-fast"><span class="rp-ic"><svg width="28" height="22" viewBox="0 0 28 22" aria-hidden="true"><path d="M3 3 L13 11 L3 19 Z M15 3 L25 11 L15 19 Z" fill="#fff"/></svg></span><span class="rp-lbl" id="rp-fast-l">×2</span></button>
+        </div>
+      </div>
+      <button type="button" class="rp-b rp-close" id="rp-close"><span class="rp-ic"><svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true"><path d="M3 3 L17 17 M17 3 L3 17" stroke="#fff" stroke-width="3" stroke-linecap="round"/></svg></span><span class="rp-lbl" id="rp-close-l">Close</span></button>
+    </div>
+  </div>
+
   <div id="toast"></div>
 
   <!-- a daily challenge attempt: the challenge, the clock (or places, or speed) and the medal targets -->
@@ -686,9 +724,11 @@
   <script src="/shared/aitune.js"></script>
   <script src="/shared/dailyref.js"></script>
   <script src="/shared/daily.js"></script>
+  <script src="js/flags.js"></script>
   <script src="js/util.js"></script>
   <script src="js/daily.js"></script>
   <script src="js/account.js"></script>
+  <script src="js/cloud.js"></script>
   <script src="js/audio.js"></script>
   <script src="js/ghost.js"></script>
   <script src="js/backup.js"></script>
@@ -696,6 +736,8 @@
   <script src="js/hud.js"></script>
   <script src="js/touch.js"></script>
   <script src="js/dropdown.js"></script>
+  <script src="js/pad.js"></script>
+  <script src="js/replay.js"></script>
   <script src="js/game-local.js"></script>
   <script src="js/game-online.js"></script>
   <script src="js/main.js"></script>

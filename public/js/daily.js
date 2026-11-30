@@ -100,12 +100,12 @@
     const race = ch.type === 'race' || ch.type === 'defend';
     return {
       type: race ? 'race' : 'practice', track: ch.track, driverId: driverId, grid: grid, aiLevel: ch.level || 'medium', laps: race ? ch.laps : 0,
-      title: 'DAILY CHALLENGE', daily: ch, start: race ? { kind: 'daily' } : null,
+      title: 'DAILY CHALLENGE', daily: ch, start: race && !ch.rolling ? { kind: 'daily' } : null,     // (a restart: no start to time)
       // (version 19: no deleted laps and no giving places back here - a cut that gains time costs 5 seconds, see step)
       session: { tyres: false, weather: ch.wet, wplan: ch.wet ? [{ t0: -2000, t1: 1e7, peak: F1.DAILY_RAIN }] : null, runs: false, collisions: true,
         delLaps: false, giveBack: false,
         drafting: true, contactEvents: ch.type === 'climb', seed: ch.seed,
-        startMode: ch.type === 'lap' || ch.type === 'wetlap' ? 'flying' : ch.type === 'pitexit' ? 'pit' : 'grid' }
+        startMode: ch.type === 'lap' || ch.type === 'wetlap' ? 'flying' : ch.type === 'pitexit' ? 'pit' : ch.rolling ? 'rolling' : 'grid' }
     };
   }
 
@@ -130,7 +130,7 @@
     } else if (type === 'climb') {
       this.placePack();
     }
-    if (type !== 'race' && type !== 'defend') game.startResume();      // (a 3-2-1 with everything still, so you can see where you are)
+    if ((type !== 'race' && type !== 'defend') || ch.rolling) game.startResume();      // (a 3-2-1 with everything still, so you can see where you are; a restart too)
     if (type === 'pitexit') this.goOut = true;
     this.limit = ch.what === 'time' ? ch.medals[0] * 2.2 + 30 : 240;
     const h = $('dhud'); if (h) h.innerHTML = '';
@@ -143,7 +143,8 @@
     this.G = P.G; this.B = P.B; this.gates = P.others;
   };
   /* Places gained so far: how many of the others are behind you now, less one for every car you ran into. */
-  DailyRun.prototype.places = function () { return F1.dailyPlaces(this, this.hits); };
+  // (version 20: a corner cut costs a place too, like running into a car)
+  DailyRun.prototype.places = function () { return F1.dailyPlaces(this, this.hits + this.cuts); };
   DailyRun.prototype.step = function (evs) {
     if (this.state === 'done') return;
     const S = this.S, me = this.me, ch = this.ch, myId = this.g.myId;
@@ -176,7 +177,7 @@
       } else if (this.state === 'ready' && this.pitStage === 1 && !me.pitPlan) {
         this.state = 'run'; this.t0 = S.time; this.line0 = me.maxLine;
       } else if (this.state === 'run' && me.maxLine > this.line0) {
-        this.end(Math.round((me.lapStart - this.t0) * 1000) / 1000, null);
+        this.end(Math.round((me.lapStart - this.t0 + 5 * this.cuts) * 1000) / 1000, null);     // (version 20: + 5 s per cut, as the box says)
         return;
       }
     } else {
@@ -220,7 +221,8 @@
     } else if (ch.type === 'climb') {
       const p = this.gates ? this.places() : 0;
       big = (p > 0 ? '+' : '') + p + (Math.abs(p) === 1 ? ' place' : ' places');
-      small = (this.hits ? this.hits + (this.hits === 1 ? ' car hit (-1) \u00b7 ' : ' cars hit (-' + this.hits + ') \u00b7 ') : '') + this.toGo() + ' to the end of sector ' + (ch.sector + 1);
+      small = (this.hits ? this.hits + (this.hits === 1 ? ' car hit (-1) \u00b7 ' : ' cars hit (-' + this.hits + ') \u00b7 ') : '') +
+        (this.cuts ? this.cuts + (this.cuts === 1 ? ' corner cut (-1) \u00b7 ' : ' corners cut (-' + this.cuts + ') \u00b7 ') : '') + this.toGo() + ' to the end of sector ' + (ch.sector + 1);
     } else if (ch.type === 'trap') {
       big = Math.round(Math.hypot(me.vx, me.vy) * 3.6 / (units() === 'mph' ? 1.609344 : 1)) + (units() === 'mph' ? ' mph' : ' km/h');
       small = this.cuts ? 'Track limits!' : 'Speed trap in ' + this.toGo();
@@ -260,7 +262,8 @@
   };
 
   // ------------------------------------------------------------- the challenge screen
-  /* The map: the whole lap in grey, the part that counts in yellow, a red dot where you start. */
+  /* The map: the whole lap in grey, the part that counts in yellow, a green arrow where you start, a chequered stripe
+     where the run ends (version 20; it was a red dot). */
   function drawMap(cv, ch) {
     const O = F1.trackOutline(ch.track), N = O.n;
     const dpr = Math.min(2, window.devicePixelRatio || 1), w = cv.clientWidth || 260, h = cv.clientHeight || 170;
@@ -277,16 +280,35 @@
     };
     g.lineCap = g.lineJoin = 'round';
     path(0, 1); g.strokeStyle = 'rgba(255,255,255,0.82)'; g.lineWidth = 5; g.stroke();
-    let f0 = 0, f1 = 1, dot = 0;
-    if (ch.type === 'sector' || ch.type === 'climb') { f0 = ch.sector / 3; f1 = f0 + 1 / 3; dot = f0; }
-    else if (ch.type === 'sectors2') { f0 = ch.sector / 3; f1 = f0 + 2 / 3; dot = f0; }
+    let f0 = 0, f1 = 1;
+    if (ch.type === 'sector' || ch.type === 'climb') { f0 = ch.sector / 3; f1 = f0 + 1 / 3; }
+    else if (ch.type === 'sectors2') { f0 = ch.sector / 3; f1 = f0 + 2 / 3; }
     else if (ch.type === 'trap') {
       const T = F1.getTrack(ch.track), tr = F1.dailyTrap(T);          // (the track is built now: it is needed to start anyway)
-      f0 = tr.start / T.length; f1 = f0 + F1.wrapS(tr.s - tr.start, T.length) / T.length; dot = f0;
+      f0 = tr.start / T.length; f1 = f0 + F1.wrapS(tr.s - tr.start, T.length) / T.length;
     }
     path(f0, f1); g.strokeStyle = '#ffd600'; g.lineWidth = 7; g.stroke();
     if (ch.type === 'trap' && f1 !== 1) { const q = P(f1); g.fillStyle = '#ffd600'; g.fillRect(q[0] - 5, q[1] - 5, 10, 10); }
-    const p = P(dot); g.fillStyle = '#e10600'; g.beginPath(); g.arc(p[0], p[1], 7, 0, Math.PI * 2); g.fill();
+    // where you start: a green arrow pointing the way you drive; where the run ends: a chequered stripe across the
+    // track (a whole lap: just the chequered stripe, on the start / finish line). The speed trap keeps its yellow mark.
+    const head = function (f) { const a = P(f - 2 / N), b2 = P(f + 2 / N); return Math.atan2(b2[1] - a[1], b2[0] - a[0]); };
+    const cheq = function (f) {
+      const q = 2.5, p0 = P(f);
+      g.save(); g.translate(p0[0], p0[1]); g.rotate(head(f));
+      g.fillStyle = 'rgba(0,0,0,0.85)'; g.fillRect(-q - 1, -3 * q - 1, 2 * q + 2, 6 * q + 2);
+      for (let a = 0; a < 2; a++) for (let c = 0; c < 6; c++) { g.fillStyle = (a + c) % 2 ? '#111' : '#fff'; g.fillRect(-q + a * q, -3 * q + c * q, q, q); }
+      g.restore();
+    };
+    if (f0 === 0 && f1 === 1) cheq(0);
+    else {
+      if (ch.type !== 'trap') cheq(f1);
+      const p0 = P(f0);
+      g.save(); g.translate(p0[0], p0[1]); g.rotate(head(f0));
+      g.fillStyle = '#19c94a'; g.strokeStyle = 'rgba(0,0,0,0.6)'; g.lineWidth = 1.5;
+      g.beginPath(); g.arc(0, 0, 8.5, 0, Math.PI * 2); g.fill(); g.stroke();
+      g.fillStyle = '#fff'; g.beginPath(); g.moveTo(5, 0); g.lineTo(-3, -4.5); g.lineTo(-1, 0); g.lineTo(-3, 4.5); g.closePath(); g.fill();
+      g.restore();
+    }
   }
   const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
   const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
@@ -304,7 +326,7 @@
       left.appendChild(el('h3', null, dayTitle(ch.key)));
       const cv = el('canvas', 'daily-map'); left.appendChild(cv);
       const where = el('p', 'daily-where');
-      where.appendChild(el('b', null, T.name)); where.appendChild(document.createTextNode(' · ' + T.country));
+      where.appendChild(el('b', null, T.name)); where.appendChild(document.createTextNode(' · ')); where.insertAdjacentHTML('beforeend', window.Flags.svg(T.country)); where.appendChild(document.createTextNode(T.country));
       left.appendChild(where);
       const p1 = el('p', 'mu');
       p1.appendChild(document.createTextNode('Same challenge for everyone today.')); p1.appendChild(el('br'));
@@ -360,7 +382,8 @@
       $('dres-score').textContent = !r ? '' : r.score === null ? (r.why || '') : F1.dailyFormat(ch, r.score, units());
       const lines = [];
       if (r && r.score !== null && ch.type === 'climb' && r.hits) lines.push(r.hits + (r.hits === 1 ? ' car hit cost a place' : ' car hits cost ' + r.hits + ' places'));
-      if (r && r.score !== null && (ch.type === 'lap' || ch.type === 'sector' || ch.type === 'sectors2') && r.cuts) lines.push('Includes ' + 5 * r.cuts + ' s for track limits');
+      if (r && r.score !== null && ch.type === 'climb' && r.cuts) lines.push(r.cuts + (r.cuts === 1 ? ' corner cut cost a place' : ' corner cuts cost ' + r.cuts + ' places'));
+      if (r && r.score !== null && (ch.type === 'lap' || ch.type === 'sector' || ch.type === 'sectors2' || ch.type === 'pitexit') && r.cuts) lines.push('Includes ' + 5 * r.cuts + ' s for track limits');
       if (r && r.score !== null && m < 3) {
         lines.push('Next: ' + F1.DAILY_MEDALS[m + 1] + ' for ' + (ch.what === 'pos' ? F1.dailyTarget(ch, m) : F1.dailyTarget(ch, m, units())));
       }

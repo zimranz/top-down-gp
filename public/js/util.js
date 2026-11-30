@@ -71,9 +71,34 @@
         online: { races: 0, wins: 0, podiums: 0 }, tracks: {} };
     },
     load: function () {
+      let o = null;
+      try { o = JSON.parse(window.localStorage.getItem('topdowngp.career') || 'null'); } catch (e) { o = null; }
+      this.data = this.clean(o);
+      return this.data;
+    },
+    /* Version 20 (cloud save): your career on every device you play on, added together - this device's own, and the
+       others' as the server last had them (cloud.js). Only for showing: what is counted here goes into load(). */
+    total: function () {
+      const d = JSON.parse(JSON.stringify(this.load())), others = window.Cloud ? window.Cloud.others('career') : [];
+      const self = this;
+      others.forEach(function (raw) {
+        const o = self.clean(raw);
+        ['races', 'wins', 'podiums', 'poles', 'fl', 'points', 'laps', 'seasons', 'titles'].forEach(function (k) { d[k] += o[k]; });
+        d.time = Math.round((d.time + o.time) * 10) / 10;
+        if (o.since > 0 && o.since < d.since) d.since = o.since;
+        ['races', 'wins', 'podiums'].forEach(function (k) { d.online[k] += o.online[k]; });
+        Object.keys(o.tracks).forEach(function (id) {
+          const a = self.trk(d, id), b = o.tracks[id];
+          a.races += b.races; a.wins += b.wins; a.podiums += b.podiums; a.time = Math.round((a.time + b.time) * 10) / 10;
+          if (b.best && (!a.best || b.best < a.best)) a.best = b.best;
+        });
+      });
+      return d;
+    },
+    /* A career read back (this browser, or another device's from the server): every number checked. */
+    clean: function (o) {
       const d = this.blank();
       try {
-        const o = JSON.parse(window.localStorage.getItem('topdowngp.career') || 'null');
         if (o && typeof o === 'object') {
           ['since', 'races', 'wins', 'podiums', 'poles', 'fl', 'points', 'laps', 'seasons', 'titles'].forEach(function (k) { if (isFinite(o[k]) && o[k] >= 0) d[k] = Math.floor(o[k]); });
           if (isFinite(o.time) && o.time > 0) d.time = o.time;
@@ -85,7 +110,6 @@
           });
         }
       } catch (e) { /* keep the blank career */ }
-      this.data = d;
       return d;
     },
     save: function () { try { window.localStorage.setItem('topdowngp.career', JSON.stringify(this.data)); } catch (e) { /* ignore */ } },
@@ -136,9 +160,26 @@
   const Starts = {
     KEEP: 15,
     load: function () {
-      const d = { v: 1, since: 0, n: 0, jumps: 0, lastJump: 0, best: null, list: [] };
       let o = null;
       try { o = JSON.parse(window.localStorage.getItem('topdowngp.starts') || 'null'); } catch (e) { o = null; }
+      return this.clean(o);
+    },
+    /* Version 20 (cloud save): your race starts on every device, together (for showing; see Career.total). */
+    total: function () {
+      const d = this.load(), self = this, others = window.Cloud ? window.Cloud.others('starts') : [];
+      others.forEach(function (raw) {
+        const o = self.clean(raw);
+        d.n += o.n; d.jumps += o.jumps;
+        if (o.lastJump > d.lastJump) d.lastJump = o.lastJump;
+        if (o.since > 0 && (!d.since || o.since < d.since)) d.since = o.since;
+        if (o.best && (!d.best || o.best.t < d.best.t)) d.best = o.best;
+        d.list = d.list.concat(o.list);
+      });
+      if (others.length) { d.list.sort(function (a, b) { return b.at - a.at; }); d.list = d.list.slice(0, this.KEEP); }
+      return d;
+    },
+    clean: function (o) {
+      const d = { v: 1, since: 0, n: 0, jumps: 0, lastJump: 0, best: null, list: [] };
       if (o && typeof o === 'object') {
         if (o.since > 0) d.since = Number(o.since);
         if (o.n > 0) d.n = Math.floor(o.n);
@@ -155,7 +196,8 @@
     save: function (d) { try { window.localStorage.setItem('topdowngp.starts', JSON.stringify(d)); } catch (e) { /* ignore */ } },
     /* A race start: { track, kind, round, t (seconds; null = a jump start) }. Gives back your best before this one. */
     add: function (o) {
-      const d = this.load(), now = Date.now(), prev = d.best ? d.best.t : null;
+      // (your best before this one: on any of your devices, version 20)
+      const d = this.load(), now = Date.now(), all = this.total(), prev = all.best ? all.best.t : null;
       const t = o.t === null ? null : Math.round(o.t * 1000) / 1000;
       if (!d.since) d.since = now;
       d.n++;
@@ -248,7 +290,7 @@
     desc: function (a) { return typeof a.desc === 'function' ? a.desc() : a.desc; },
     /* The numbers the counted achievements go by. */
     stats: function () {
-      const c = Career.load(), tr = c.tracks;
+      const c = Career.total(), tr = c.tracks;          // (version 20: on every device you play on)
       const tt = window.TTBoard ? window.TTBoard.load() : {};
       const D = window.Daily;
       return { c: c,
@@ -399,7 +441,9 @@
       return !!((b[0] && k[b[0]]) || (b[1] && k[b[1]]));
     },
     sample: function (dt) {
-      const left = this.down('left'), right = this.down('right');
+      // a controller (pad.js): its d-pad works like the arrow keys, its stick and triggers are added below
+      const p = window.Pad && window.Pad.connected() ? window.Pad.read() : null;
+      const left = this.down('left') || !!(p && p.left), right = this.down('right') || !!(p && p.right);
       const target = (right ? 1 : 0) - (left ? 1 : 0);
       const rate = Settings.steerRate(), ret = rate * 1.8;
       let s = this.steer;
@@ -414,6 +458,14 @@
         drs: this.down('drs'),
         reset: this.resetEdge
       };
+      // a controller: the stick steers directly (smoothed a little, like the slider); the triggers and DRS add to the keys
+      if (p && p.on) {
+        p.out = toward(p.out, p.stick, 10 * dt);
+        if (target === 0 && s === 0 && p.out !== 0) out.steer = p.out * Settings.steerGain();
+        if (p.throttle > out.throttle) out.throttle = p.throttle;
+        if (p.brake > out.brake) out.brake = p.brake;
+        if (p.drs) out.drs = true;
+      } else if (p) p.out = 0;
       // phone / tablet: the arrow buttons work like the arrow keys (the steering builds up while you hold one);
       // the slider steers directly (it follows the slide almost at once). The pedals and the DRS button add to the keys.
       const t = this.touch;
@@ -468,7 +520,7 @@
     opts = opts || {};
     const now = performance.now();
     if (opts.key) this.list = this.list.filter(function (m) { return m.key !== opts.key; });
-    this.list.push({ text: text, sub: opts.sub, color: opts.color, subColor: opts.subColor, big: opts.big, sign: opts.sign, from: opts.from, key: opts.key, until: now + (opts.dur || 3000), start: now });
+    this.list.push({ text: text, sub: opts.sub, subLines: opts.subLines, color: opts.color, subColor: opts.subColor, big: opts.big, sign: opts.sign, from: opts.from, key: opts.key, until: now + (opts.dur || 3000), start: now });
     if (this.list.length > 3) this.list.shift();
     if (opts.from === 'eng' && !opts.quiet && window.GameAudio && window.GameAudio.radio) window.GameAudio.radio();
   };
@@ -477,7 +529,7 @@
     this.list = this.list.filter(function (m) { return m.until > now; });
     return this.list.map(function (m) {
       const left = m.until - now;
-      return { text: m.text, sub: m.sub, color: m.color, subColor: m.subColor, big: m.big, sign: m.sign, from: m.from, age: now - m.start, alpha: Math.min(1, left / 400) };
+      return { text: m.text, sub: m.sub, subLines: m.subLines, key: m.key, color: m.color, subColor: m.subColor, big: m.big, sign: m.sign, from: m.from, age: now - m.start, alpha: Math.min(1, left / 400) };
     });
   };
 
@@ -492,6 +544,12 @@
 
   function controlsHint() {
     const pad = function (t, n) { while (t.length < n) t += ' '; return t; };
+    const P = window.Pad;
+    if (P && P.inUse) return [
+      pad(P.name('throttle') + '  throttle', 22) + P.name('brake') + '  brake / reverse',
+      pad(P.name('steer') + '  steer', 22) + P.name('drs') + '  DRS',
+      pad(P.name('reset') + '  reset car', 22) + P.name('pause') + '  pause'
+    ];
     return [
       pad(KeyBind.label('accel') + '  throttle', 22) + KeyBind.label('brake') + '  brake / reverse',
       pad(KeyBind.steerLabel() + '  steer', 22) + KeyBind.label('drs') + '  DRS',

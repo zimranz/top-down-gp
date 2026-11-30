@@ -41,7 +41,8 @@
       aiLevel: opts.aiLevel || 'medium', collisions: this.type === 'practice' ? opts.collisions !== false : true,
       drafting: opts.drafting !== false, runs: this.type === 'practice' && !opts.attract && !this.tt,
       tyres: !opts.attract && !this.tt && opts.tyres === true, weather: !opts.attract && !this.tt && opts.weather === true,
-      seed: (rng() * 1e9) | 0, startMode: this.tt ? 'flying' : this.type === 'practice' && !opts.attract ? 'pit' : 'grid'
+      seed: (rng() * 1e9) | 0, startMode: this.tt ? 'flying' : this.type === 'practice' && !opts.attract ? 'pit' : 'grid',
+      teamPace: opts.teamPace || null              // (version 20: this weekend's team pace, when switched on)
     };
     if (opts.session) Object.assign(so, opts.session);       // (a daily challenge sets the session up its own way)
     this.S = new F1.Session(so);
@@ -64,6 +65,11 @@
     this.ghostView = null;
     // a daily challenge: where the clock starts and stops, and the result (daily.js)
     this.run = opts.daily && window.DailyRun ? new window.DailyRun(this, opts.daily) : null;
+    // version 20: the replay of this race (opts.replay: a Grand Prix or championship race), kept in memory only
+    this.replayRec = opts.replay && this.type === 'race' && this.me && window.Replay ? window.Replay.start({
+      owner: this, track: this.T, laps: this.S.laps, title: opts.title || null, myId: this.myId,
+      entries: entries.map(function (e) { return { id: e.id, driverId: e.driverId, isAI: e.isAI, name: null }; }),
+      weather: !!this.S.weatherOn, tyres: this.tyresShown() }) : null;
     // your reaction time at the start of a race (opts.start: { kind, round }; see HUD.StartWatch)
     this.startWatch = opts.start && this.type === 'race' && this.me && !opts.attract ? new window.HUD.StartWatch({ track: this.T.id, kind: opts.start.kind, round: opts.start.round || 0 }) : null;
   }
@@ -148,12 +154,17 @@
       if (e.k === 'tl' && e.del && e.id === this.myId) this.lapDel = e.ls;        // (this lap deleted: track limits)
       if (e.k === 'sec' && e.id === this.myId) this.sectors.onSector(e, this.msgs);
       if (e.k === 'lap' && e.id === this.myId && !e.del) {      // (a deleted lap: all four wheels off - not kept)
-        e.record = window.PB.offer(this.T.id, e.t, this.me.driverId, e.pen ? null : e.sec);
+        // (version 20: a lap in a daily challenge never counts as your best lap - not your best lap or sectors, nor the
+        // best laps your friends see)
+        e.record = this.run ? false : window.PB.offer(this.T.id, e.t, this.me.driverId, e.pen ? null : e.sec);
         this.sectors.onLap(e);
         if (this.tt) e.ttRank = window.TTBoard.offer(this.T.id, e.t, this.me.driverId);
         this.saveGhost(e.t);
       }
-      window.HUD.eventMessage(this.msgs, e, this.myId, function (id) { return self.S.byId[id].driverId; });
+      window.HUD.eventMessage(this.msgs, e, this.myId, function (id) { return self.S.byId[id].driverId; }, function (id) {
+        const d = F1.driver(self.S.byId[id].driverId), t = d && F1.team(d.team);
+        return d ? d.name + (t ? ' \u2013 ' + t.name : '') : self.S.byId[id].driverId;
+      });
       window.GameAudio.event(e, this.myId);
       if (window.Haptics && this.kind !== 'attract') window.Haptics.event(e);
     }
@@ -292,6 +303,12 @@
     R.drawWorld(frame, this.paused ? 0 : dt);
     if (this.kind === 'attract') return;
     R.drawHUD(this.hud(), frame);
+    // the replay (version 20): a note of what is on the screen, 10 times a second of race time
+    const rr = this.replayRec;
+    if (rr) {
+      if (S.phase === 'done') rr.stop();
+      else rr.add(S.time - (1 - alpha) * F1.DT, cars, garage, this.lastRows, S.order, frame.weather, frame.lights, PH[S.phase]);
+    }
   };
 
   /* What the sound system needs this frame. */
@@ -336,6 +353,7 @@
       const lapT = S.time - me.lapStart;
       if (lapT > 1.5 && !(me.s > this.T.length * 0.8 && lapT < 10)) delta = lapT - window.ghostTimeAtS(g, this.T, me.s);
     }
+    this.lastRows = rows;
     const hud = window.HUD.build({
       type: this.type, laps: S.laps, track: this.T, order: S.order, rows: rows, entries: this.entries, title: this.opts.title, delta: delta,
       gaps: this.type === 'race' ? (this.gapT || (this.gapT = new window.HUD.GapTracker())) : null,

@@ -84,6 +84,10 @@
     this.resumeUntil = 0;
     this.resumeT = 0;
     this.resumeShown = 0;
+    // version 20: the replay of this race, kept in memory only
+    this.replayRec = info.type === 'race' && window.Replay ? window.Replay.start({
+      owner: this, track: this.T, laps: info.laps, title: info.title || null, myId: this.myId, entries: info.entries,
+      weather: this.weatherOn, tyres: this.tyresOn || this.weatherOn }) : null;
   }
 
   /* away: the season waits for its host. resumeMs > 0: it carries on after that long (3-2-1). */
@@ -332,7 +336,12 @@
         e.record = window.PB.offer(this.T.id, e.t, this.code(this.myId), e.pen ? null : e.sec);
         this.sectors.onLap(e);
       }
-      window.HUD.eventMessage(this.msgs, e, this.myId, function (id) { return self.code(id); });
+      window.HUD.eventMessage(this.msgs, e, this.myId, function (id) { return self.code(id); }, function (id) {
+        // (a person who wins: their own name, with the team of the car they drove)
+        const en = self.entries[id], d = en && F1.driver(en.driverId), t = d && F1.team(d.team);
+        const name = en && !en.isAI && en.name ? en.name : d ? d.name : self.code(id);
+        return name + (t ? ' \u2013 ' + t.name : '');
+      });
       window.GameAudio.event(e, this.myId);
       if (window.Haptics && this.kind !== 'attract') window.Haptics.event(e);
     }
@@ -454,6 +463,12 @@
     this.frameCars = cars;
     R.drawWorld(frame, dt);
     R.drawHUD(this.hud(now), frame);
+    // the replay (version 20): a note of what is on the screen, 10 times a second of race time
+    const rr = this.replayRec;
+    if (rr) {
+      if (this.phase >= 3 || this.ended) rr.stop();
+      else if (this.timing) rr.add(this.serverTime + (P - this.snapT) * DT, cars, garage, this.rows, this.timing.o, frame.weather, frame.lights, this.phase);
+    }
   };
 
   /* Your car parked in your garage: what the garage panel shows. null = not parked. */

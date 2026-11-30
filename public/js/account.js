@@ -24,6 +24,7 @@
   };
 
   // ------------------------------------------------------------- talking to the server
+  Account.api = function (m, p, b) { return api(m, p, b); };          // (cloud save: cloud.js)
   function api(method, path, body) {
     const h = { 'content-type': 'application/json' };
     if (Account.token) h.authorization = 'Bearer ' + Account.token;
@@ -38,6 +39,8 @@
   function forget() {
     Account.token = null; Account.me = null; Account.friends = null; Account.sel = null;
     store('topdowngp.session', null); store('topdowngp.me', null);
+    // (version 20: the other devices' career and race starts are shown only while signed in)
+    store('topdowngp.cloud', null); store('topdowngp.cloudSent', null);
   }
   /* Is sign-in on? Asked when the page opens. No answer (the server may be waking up after a quiet spell, or the
      connection is down): "Connecting…", and asked again a few seconds later (never taken as "sign-in is off"). */
@@ -60,7 +63,7 @@
   // (opening Friends, the board or the Account tab while it is still connecting: ask again now)
   Account.ensure = function () { if (!Account.cfg) Account.start(); };
   function loadMe() {
-    api('GET', '/me').then(function (j) { meTries = 0; setMe(j.me); hello(); syncDaily(); pushStats(true); refreshAll(); }).catch(function (e) {
+    api('GET', '/me').then(function (j) { meTries = 0; setMe(j.me); hello(); syncDaily(); cloudSync('start'); pushStats(true); refreshAll(); }).catch(function (e) {
       // (the server still waking up, or offline: try again in a little while; signed out (401) is handled in api)
       if (e.status !== 401 && meTries < 6) { meTries++; setTimeout(loadMe, 4000 * meTries); }
     });
@@ -119,7 +122,7 @@
       Account.hooks.toast('Signed in as ' + j.me.name);
       // (the name you use in the game is taken, or blocked: you have another one for now)
       if (j.taken || j.blocked) Account.nameFix({ kind: j.blocked ? 'blocked' : 'taken', name: j.taken || j.blocked, now: j.me.name });
-      hello(); syncDaily(); pushStats(true);
+      hello(); syncDaily(); cloudSync('signin'); pushStats(true);
       refreshAll();
     }).catch(function (e) { Account.hooks.toast(e.message || 'Sign-in did not work'); });
   }
@@ -138,7 +141,7 @@
       api('DELETE', '/me').then(function () { forget(); Account.hooks.toast('Your online data is deleted'); refreshAll(); })
         .catch(function (e) { Account.hooks.toast(e.message); });
     };
-    if (Account.hooks.confirm) Account.hooks.confirm({ title: 'Delete your online data?', text: 'Your name, friend code, friends and daily challenge results on the server are deleted, and you are signed out. Your results in this browser stay.', yes: 'Delete', go: go });
+    if (Account.hooks.confirm) Account.hooks.confirm({ title: 'Delete your online data?', text: 'Your name, friend code, friends, daily challenge results and the copy of your progress (cloud save) on the server are deleted, and you are signed out. Your progress in this browser stays.', yes: 'Delete', go: go });
     else go();
   };
   Account.rename = function (name) {
@@ -216,6 +219,7 @@
   /* After an attempt: your best of the day goes on the board. */
   Account.dailyDone = function (ch) {
     pushStats(false);
+    cloudSync('daily');
     if (!Account.signedIn()) return;
     const r = window.Daily.day(ch.key);
     if (!r || r.s === null) return;
@@ -226,12 +230,19 @@
   function pushStats(now) {
     if (!Account.signedIn() || (!now && Date.now() - statsAt < 30000)) return;
     statsAt = Date.now();
-    const C = window.Career.load(), got = window.Ach.got(), D = window.Daily.counts(), pbs = {};
+    const C = window.Career.total(), got = window.Ach.got(), D = window.Daily.counts(), pbs = {};
     Object.keys(F1.TRACK_DEFS).forEach(function (id) { const p = window.PB.get(id); if (p) pbs[id] = p.t; });
     api('POST', '/stats', { stats: { time: C.time, races: C.races, wins: C.wins, podiums: C.podiums, titles: C.titles,
       ach: window.Ach.LIST.filter(function (a) { return got[a.id]; }).length, achOf: window.Ach.LIST.length, medals: D.medals, golds: D.golds, pbs: pbs } }).catch(function () {});
   }
   Account.pushStats = pushStats;
+  /* Version 20: cloud save (cloud.js): your progress to and from the server. After it, what it brought in is shown
+     (statistics for friends are sent again with the new totals). */
+  function cloudSync(why) {
+    if (!window.Cloud || !Account.signedIn()) return;
+    window.Cloud.sync(why).then(function (ok) { if (ok) pushStats(true); });
+  }
+  Account.cloudSync = cloudSync;
 
   // ------------------------------------------------------------- the board (daily challenge screen)
   function boardRows(list, ch, tb) {
@@ -299,7 +310,7 @@
     return ago(f.seen);
   }
   function myStats() {
-    const C = window.Career.load(), got = window.Ach.got(), D = window.Daily.counts();
+    const C = window.Career.total(), got = window.Ach.got(), D = window.Daily.counts();
     return { time: C.time, wins: C.wins, titles: C.titles, ach: window.Ach.LIST.filter(function (a) { return got[a.id]; }).length, medals: D.medals };
   }
   function fmtPlayed(s) { const m = Math.floor((s || 0) / 60); return m < 60 ? m + ' min' : Math.floor(m / 60) + ' h'; }
@@ -472,7 +483,7 @@
       return;
     }
     if (!Account.signedIn()) {
-      box.appendChild(el('p', null, 'Sign in with Google to get on the daily challenge board, add friends and keep your daily medals and streak on every device.'));
+      box.appendChild(el('p', null, 'Sign in with Google to get on the daily challenge board, add friends and keep your progress on every device (cloud save).'));
       googleButton(box);
       box.appendChild(el('p', 'note', 'Your email is never stored or shown: the game keeps only a scrambled form of Google’s account number, your name and your results.'));
       return;
@@ -498,8 +509,24 @@
     const del = el('button', 'btn danger', 'Delete my online data'); del.type = 'button'; del.addEventListener('click', Account.deleteData);
     br.append(so, del);
     box.appendChild(br);
+    // version 20: cloud save
+    const cs = el('p', 'note acct-cloud');
+    cs.id = 'acct-cloud';
+    box.appendChild(cs);
+    cloudLine();
     box.appendChild(el('p', 'note', 'Your email is never stored or shown.'));
   }
+  /* "Cloud save is on ... Last saved 2 min ago" (the Account tab). */
+  function cloudLine() {
+    const cs = $('acct-cloud');
+    if (!cs) return;
+    const C = window.Cloud;
+    let when = '';
+    if (C && C.lastAt) { const m = Math.floor((Date.now() - C.lastAt) / 60000); when = ' Last saved ' + (m < 1 ? 'just now' : m === 1 ? '1 min ago' : m < 60 ? m + ' min ago' : 'today') + '.'; }
+    else if (C && C.error) when = ' Not saved yet: ' + C.error + '.';
+    cs.textContent = 'Cloud save is on: your best laps and ghosts, time trial laps, achievements, career and race starts are kept with your account, and come back on any device you sign in on. Settings stay on each device.' + when;
+  }
+  Account.hooks.cloud = cloudLine;
 
   /* The home screen: signed in or not (tap: Settings, Account). Hidden when sign-in is not switched on. */
   Account.renderHome = function () {

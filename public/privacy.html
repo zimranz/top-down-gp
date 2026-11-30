@@ -5,85 +5,222 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Privacy · Top-Down GP</title>
   <meta name="description" content="What Top-Down GP keeps about you, where, and how to delete it.">
+  <meta name="theme-color" content="#0b0b0e">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link href="https://fonts.googleapis.com/css2?family=Titillium+Web:wght@400;600;700;900&display=swap" rel="stylesheet">
   <style>
-    :root { color-scheme: dark; }
-    body { margin: 0; background: #14161b; color: #e3e6ea; font: 17px/1.6 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
-    main { max-width: 760px; margin: 0 auto; padding: 36px 22px 64px; }
-    h1 { font-size: 34px; line-height: 1.15; margin: 0 0 6px; font-style: italic; letter-spacing: -0.5px; }
-    h1 span { color: #e10600; }
-    .date { color: #9aa0a8; margin: 0 0 28px; }
-    h2 { font-size: 21px; margin: 34px 0 8px; color: #fff; }
-    p, li { color: #d3d7dc; }
-    ul { padding-left: 22px; }
-    li { margin: 4px 0; }
+    :root {
+      --red: #e10600; --yellow: #ffd600; --green: #19c94a; --text: #f1f3f5; --body: #d3d7dc; --muted: #9aa1a8;
+      --line: rgba(255, 255, 255, 0.1); --card: rgba(255, 255, 255, 0.045);
+      --font: "Titillium Web", system-ui, -apple-system, "Segoe UI", sans-serif;
+      color-scheme: dark;
+    }
+    * { box-sizing: border-box; }
+    html { scroll-behavior: smooth; }
+    body { margin: 0; background: #0b0b0e; color: var(--text); font: 17px/1.6 var(--font); -webkit-font-smoothing: antialiased; }
+    /* the background: dark, with a red glow top right and a faint racing line across */
+    body::before { content: ''; position: fixed; inset: 0; z-index: -1; pointer-events: none;
+      background:
+        radial-gradient(900px 520px at 88% -8%, rgba(225, 6, 0, 0.2), transparent 62%),
+        radial-gradient(700px 460px at -12% 104%, rgba(255, 214, 0, 0.06), transparent 60%),
+        repeating-linear-gradient(115deg, transparent 0 46px, rgba(255, 255, 255, 0.018) 46px 48px),
+        #0b0b0e; }
+    a { color: var(--yellow); }
+
+    /* top bar: the game's name and the way back, always in reach */
+    .bar { position: sticky; top: 0; z-index: 5; background: rgba(11, 11, 14, 0.82); -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px);
+      border-bottom: 1px solid var(--line); }
+    .bar-in { max-width: 900px; margin: 0 auto; padding: 10px 22px; display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+    .logo { font-weight: 900; font-style: italic; font-size: 21px; letter-spacing: 0.5px; color: #fff; text-decoration: none; white-space: nowrap; }
+    .logo span { color: var(--red); }
+    .btn { display: inline-flex; align-items: center; gap: 8px; font: 700 15px/1 var(--font); color: #fff; text-decoration: none;
+      background: rgba(255, 255, 255, 0.1); border: 1px solid rgba(255, 255, 255, 0.18); border-radius: 8px; padding: 10px 16px; transition: background .15s; }
+    .btn:hover { background: rgba(255, 255, 255, 0.18); }
+    .btn.red { background: var(--red); border-color: var(--red); }
+    .btn.red:hover { background: #ff1f17; }
+    .btn.big { font-size: 19px; padding: 14px 24px; }
+    .chequer { height: 10px; background: conic-gradient(#f1f3f5 25%, #141418 0 50%, #f1f3f5 0 75%, #141418 0) 0 0 / 10px 10px; opacity: 0.85; }
+
+    /* the top of the page */
+    .hero { max-width: 900px; margin: 0 auto; padding: 46px 22px 6px; }
+    .kicker { font-weight: 700; font-size: 13px; letter-spacing: 2px; text-transform: uppercase; color: var(--muted); }
+    h1 { margin: 4px 0 10px; font-size: clamp(46px, 8vw, 74px); line-height: 0.95; font-weight: 900; font-style: italic; text-transform: uppercase; letter-spacing: 0.5px;
+      text-shadow: 0 6px 30px rgba(0, 0, 0, 0.6); }
+    h1 span { color: var(--red); }
+    .lead { margin: 0 0 16px; font-size: 19px; color: var(--body); max-width: 640px; }
+    .updated { display: inline-flex; align-items: center; gap: 8px; font-weight: 700; font-size: 14px; color: #cfd3d8;
+      background: rgba(255, 255, 255, 0.06); border: 1px solid var(--line); border-radius: 999px; padding: 4px 13px; }
+    .updated i { width: 8px; height: 8px; border-radius: 50%; background: var(--green); box-shadow: 0 0 8px rgba(25, 201, 74, 0.7); }
+
+    main { max-width: 900px; margin: 0 auto; padding: 18px 22px 30px; }
+
+    /* the four things that matter most */
+    .facts { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin: 0 0 14px; }
+    .fact { background: var(--card); border: 1px solid rgba(255, 255, 255, 0.08); border-radius: 14px; padding: 16px 15px 14px; }
+    .fact svg { width: 28px; height: 28px; color: var(--yellow); display: block; }
+    .fact b { display: block; margin-top: 10px; font-size: 17px; line-height: 1.2; font-weight: 900; font-style: italic; text-transform: uppercase; letter-spacing: 0.2px; }
+    .fact span { display: block; margin-top: 5px; color: var(--muted); font-size: 14px; line-height: 1.35; }
+
+    .short { position: relative; background: linear-gradient(90deg, rgba(225, 6, 0, 0.13), rgba(255, 255, 255, 0.035) 55%);
+      border: 1px solid rgba(225, 6, 0, 0.35); border-radius: 14px; padding: 16px 20px 16px 24px; margin: 0 0 26px; overflow: hidden; }
+    .short::before { content: ''; position: absolute; left: 0; top: 0; bottom: 0; width: 5px; background: var(--red); }
+    .short p { margin: 0; color: var(--body); }
+    .label { display: block; font-weight: 700; font-size: 13px; letter-spacing: 1.5px; text-transform: uppercase; color: #ff6b63; margin-bottom: 4px; }
+
+    /* the sections */
+    section { background: var(--card); border: 1px solid rgba(255, 255, 255, 0.08); border-radius: 16px; padding: 22px 24px 18px; margin: 0 0 14px; }
+    section h2 { display: flex; align-items: center; gap: 12px; margin: 0 0 10px; font-size: 24px; line-height: 1.1; font-weight: 900; font-style: italic;
+      text-transform: uppercase; letter-spacing: 0.3px; }
+    .num { flex: none; display: inline-grid; place-items: center; width: 32px; height: 32px; border-radius: 8px; background: var(--red);
+      font-size: 17px; font-weight: 900; font-style: italic; color: #fff; transform: skewX(-8deg); }
+    section p { margin: 8px 0; color: var(--body); }
     b { color: #fff; }
-    a { color: #ffd600; }
-    .box { background: rgba(255,255,255,0.05); border: 1px solid rgba(255,255,255,0.1); border-radius: 12px; padding: 14px 18px; margin: 18px 0; }
-    .back { display: inline-block; margin-top: 30px; font-weight: 700; }
+    ul.list { list-style: none; padding: 0; margin: 10px 0; }
+    ul.list li { position: relative; padding-left: 24px; margin: 7px 0; color: var(--body); }
+    ul.list li::before { content: ''; position: absolute; left: 3px; top: 0.6em; width: 9px; height: 9px; background: var(--red); transform: skewX(-14deg); }
+    kbd { font: 700 14px/1.5 var(--font); color: #fff; background: rgba(255, 255, 255, 0.12); border-radius: 5px; padding: 1px 8px; white-space: nowrap; }
+    .path { white-space: nowrap; }
+    .path em { font-style: normal; color: var(--muted); margin: 0 4px; }
+
+    .tiles { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin: 12px 0 8px; }
+    .tiles.two { grid-template-columns: repeat(2, 1fr); }
+    .tile { background: rgba(0, 0, 0, 0.25); border: 1px solid rgba(255, 255, 255, 0.08); border-radius: 12px; padding: 13px 15px; }
+    .tile b { display: block; font-size: 18px; font-weight: 900; font-style: italic; text-transform: uppercase; letter-spacing: 0.3px; }
+    .tile span { display: block; color: var(--body); font-size: 15px; line-height: 1.45; margin-top: 3px; }
+    .tile span .path, .tile span kbd { display: inline; }
+
+    footer { max-width: 900px; margin: 0 auto; padding: 8px 22px 56px; text-align: center; }
+    footer p { color: var(--muted); font-size: 14px; margin: 14px 0 0; }
+
+    @media (max-width: 760px) {
+      body { font-size: 16px; }
+      .hero { padding: 30px 16px 4px; }
+      .lead { font-size: 17px; }
+      main { padding: 14px 12px 24px; }
+      .facts { grid-template-columns: 1fr 1fr; gap: 10px; }
+      .fact { padding: 13px 12px 12px; }
+      .fact b { font-size: 15px; }
+      section { padding: 18px 16px 14px; border-radius: 14px; }
+      section h2 { font-size: 21px; }
+      .tiles, .tiles.two { grid-template-columns: 1fr; }
+      .bar-in { padding: 9px 14px; }
+      .logo { font-size: 18px; }
+      .btn { font-size: 14px; padding: 9px 13px; }
+      footer { padding: 4px 16px 44px; }
+    }
   </style>
 </head>
 <body>
-<main>
-  <h1>TOP-DOWN <span>GP</span> · Privacy</h1>
-  <p class="date">Last updated: 29 November 2026</p>
+<div class="bar"><div class="bar-in">
+  <a class="logo" href="/">TOP-DOWN <span>GP</span></a>
+  <a class="btn" href="/">← Back to the game</a>
+</div></div>
+<div class="chequer" aria-hidden="true"></div>
 
-  <div class="box">
-    <p><b>In short:</b> the game works without an account, and everything you do is kept on your own device. Signing in with
-    Google is optional. If you sign in, the game keeps your game name, your friend code, your friends, your daily challenge
-    results and a few statistics on its server. It never keeps your email address, your Google name or your photo. There are
-    no adverts and no tracking.</p>
+<header class="hero">
+  <div class="kicker">Top-Down GP</div>
+  <h1>Your <span>privacy</span></h1>
+  <p class="lead">What the game keeps about you, where it is kept, and how to delete it.</p>
+  <span class="updated"><i aria-hidden="true"></i>Last updated 30 November 2026</span>
+</header>
+
+<main>
+  <div class="facts">
+    <div class="fact">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 4-6 8-6s8 2 8 6"/></svg>
+      <b>No account needed</b><span>The game works without signing in.</span>
+    </div>
+    <div class="fact">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M2 20h20"/></svg>
+      <b>Kept on your device</b><span>Your progress stays in your own browser.</span>
+    </div>
+    <div class="fact">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 7l9 6 9-6"/><path d="M2 2l20 20"/></svg>
+      <b>No email kept</b><span>Nor your Google name or your photo.</span>
+    </div>
+    <div class="fact">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z"/><path d="M8.5 12l2.5 2.5 4.5-5"/></svg>
+      <b>No adverts, no tracking</b><span>Your data is not sold or shared.</span>
+    </div>
   </div>
 
-  <h2>Kept on your device</h2>
-  <p>Your browser keeps these for the game (in its own storage, on this device only):</p>
-  <ul>
-    <li>your settings and the name you use in the game</li>
-    <li>your lap times and the replays of your best laps (ghosts)</li>
-    <li>your career statistics, achievements, daily challenge results and start reaction times</li>
-    <li>if you are signed in: a sign-in token, and your game name and friend code</li>
-  </ul>
-  <p>They stay there until you clear your browser's data for this site. <b>Back up my progress</b> (Settings, Account) saves
-  them to a file on your device, and <b>Restore</b> puts them back.</p>
+  <div class="short">
+    <span class="label">In short</span>
+    <p>The game works without an account, and everything you do is kept on your own device. Signing in with Google is
+    optional. If you sign in, the game keeps your game name, your friend code, your friends, your daily challenge results,
+    a few statistics and a copy of your progress (cloud save) on its server. It never keeps your email address, your Google
+    name or your photo. There are no adverts and no tracking.</p>
+  </div>
 
-  <h2>If you sign in with Google</h2>
-  <p>When you sign in, Google confirms to the game that it is you, with a number for your Google account. The game keeps
-  only a scrambled form of that number (so it knows you next time), and never your email address, your Google name or your
-  photo. On the game's server it keeps:</p>
-  <ul>
-    <li>your game name and your friend code</li>
-    <li>a scrambled form of your Google account number</li>
-    <li>your daily challenge results (your score, medal and number of attempts for each day)</li>
-    <li>your friends list</li>
-    <li>the statistics your friends can see: time played, races, wins, podiums, championships, achievements, daily medals,
-      and your best lap on each track</li>
-    <li>when you signed up and when you last played, and your sign-in sessions (removed after six months unused)</li>
-  </ul>
-  <p>Your game name is shown on the daily challenge board, to your friends and in online races. Your friends see when you
-  are online, and the room you are in.</p>
+  <section>
+    <h2><span class="num">1</span>Kept on your device</h2>
+    <p>Your browser keeps these for the game (in its own storage, on this device only):</p>
+    <ul class="list">
+      <li>your settings and the name you use in the game</li>
+      <li>your lap times and the replays of your best laps (ghosts)</li>
+      <li>your career statistics, achievements, daily challenge results and start reaction times</li>
+      <li>if you are signed in: a sign-in token, your game name and friend code, and the career statistics and start
+        reaction times from your other devices</li>
+    </ul>
+    <p>They stay there until you clear your browser's data for this site. <b>Back up my progress</b>
+    (<span class="path"><kbd>Settings</kbd><em>›</em><kbd>Account</kbd></span>) saves them to a file on your device, and <b>Restore</b> puts them back.</p>
+  </section>
 
-  <h2>Online races</h2>
-  <p>In an online race, your game name and how you drive are sent to the game's server and to the other players in your
-  room while you race. A championship with friends is kept on the server while it is running, so you can come back to it.</p>
+  <section>
+    <h2><span class="num">2</span>If you sign in with Google</h2>
+    <p>When you sign in, Google confirms to the game that it is you, with a number for your Google account. The game keeps
+    only a scrambled form of that number (so it knows you next time), and never your email address, your Google name or
+    your photo. On the game's server it keeps:</p>
+    <ul class="list">
+      <li>your game name and your friend code</li>
+      <li>a scrambled form of your Google account number</li>
+      <li>your daily challenge results (your score, medal and number of attempts for each day)</li>
+      <li>your friends list</li>
+      <li>the statistics your friends can see: time played, races, wins, podiums, championships, achievements, daily medals,
+        and your best lap on each track</li>
+      <li>a copy of your progress (cloud save), so it comes back on any device you sign in on: your best laps and the
+        replays of them (ghosts), your time trial laps, achievements, career statistics and start reaction times. Your
+        settings are not copied</li>
+      <li>when you signed up and when you last played, and your sign-in sessions (removed after six months unused)</li>
+    </ul>
+    <p>Your game name is shown on the daily challenge board, to your friends and in online races. Your friends see when you
+    are online, and the room you are in.</p>
+  </section>
 
-  <h2>Who handles it</h2>
-  <ul>
-    <li><b>Google</b>: signing in (only when you choose to sign in), and the font the game uses.</li>
-    <li><b>Render</b>: runs the game's server.</li>
-    <li><b>Neon</b>: the database where the game keeps the data listed above for players who sign in.</li>
-  </ul>
-  <p>The game does not sell or share your data with anyone else, and has no adverts.</p>
+  <section>
+    <h2><span class="num">3</span>Online races</h2>
+    <p>In an online race, your game name and how you drive are sent to the game's server and to the other players in your
+    room while you race. A championship with friends is kept on the server while it is running, so you can come back to it.</p>
+  </section>
 
-  <h2>Deleting your data</h2>
-  <ul>
-    <li><b>On the server:</b> Settings, Account, <b>Delete my online data</b> deletes your account and everything kept with it
-      (your name, friend code, friends, daily results and statistics), and signs you out.</li>
-    <li><b>On your device:</b> clear your browser's data for this site.</li>
-  </ul>
+  <section>
+    <h2><span class="num">4</span>Who handles it</h2>
+    <div class="tiles">
+      <div class="tile"><b>Google</b><span>Signing in (only when you choose to sign in), and the font the game uses.</span></div>
+      <div class="tile"><b>Render</b><span>Runs the game's server.</span></div>
+      <div class="tile"><b>Neon</b><span>The database where the game keeps the data listed above for players who sign in.</span></div>
+    </div>
+    <p>The game does not sell or share your data with anyone else, and has no adverts.</p>
+  </section>
 
-  <h2>Changes</h2>
-  <p>If what the game keeps changes, this page will change too, and the date at the top will show when.</p>
+  <section>
+    <h2><span class="num">5</span>Deleting your data</h2>
+    <div class="tiles two">
+      <div class="tile"><b>On the server</b><span><span class="path"><kbd>Settings</kbd><em>›</em><kbd>Account</kbd><em>›</em><kbd>Delete my online data</kbd></span>
+        deletes your account and everything kept with it (your name, friend code, friends, daily results, statistics and the copy of your progress), and signs you out.</span></div>
+      <div class="tile"><b>On your device</b><span>Clear your browser's data for this site.</span></div>
+    </div>
+  </section>
 
-  <a class="back" href="/">Back to the game</a>
+  <section>
+    <h2><span class="num">6</span>Changes</h2>
+    <p>If what the game keeps changes, this page will change too, and the date at the top will show when.</p>
+  </section>
 </main>
+
+<footer>
+  <a class="btn red big" href="/">Back to the game</a>
+  <p>Top-Down GP</p>
+</footer>
 </body>
 </html>
