@@ -296,6 +296,66 @@
     }).catch(function (e) { foot.textContent = e.message; });
   };
 
+  // ------------------------------------------------------------- the time trial leaderboards (version 21)
+  /* The Time Trial page's Everyone / Friends tabs: the 10 best on a track and your place, or you and your friends.
+     o = { track, tab: 'all' | 'friends', list (the box for the rows), note, friendsNote, local (your best here, seconds,
+     and its car: { t, d } | null) }. Your best lap here is sent first if the board does not have it yet. */
+  Account.ttBoard = function (o) {
+    const list = o.list;
+    list.innerHTML = '';
+    o.note.textContent = ''; o.friendsNote.textContent = '';
+    if (!Account.on()) { list.appendChild(el('p', 'lb-msg', Account.cfg ? 'The leaderboards need sign-in, which is not switched on for this game yet.' : 'Connecting…')); return; }
+    if (!Account.signedIn()) {
+      list.appendChild(el('p', 'lb-msg', 'Sign in to put your best laps on the leaderboards and see how you compare with everyone else and your friends.'));
+      googleButton(list);
+      return;
+    }
+    list.appendChild(el('p', 'lb-msg', 'Loading…'));
+    const show = function (b) {
+      if (!list.isConnected || list.dataset.track !== o.track) return;
+      list.innerHTML = '';
+      const rows = o.tab === 'friends' ? b.friends : b.top;
+      if (!rows.length) list.appendChild(el('p', 'lb-msg', o.tab === 'friends' ? 'No laps from you or your friends here yet.' : 'No laps here yet: set the first one!'));
+      const fastest = rows.length ? rows[0].t : 0;
+      const line = function (x, gap) {
+        const r = el('div', 'lb-row' + (x.me ? ' me' : '')), d = F1.driver(x.d), t = d && F1.team(d.team);
+        const bar = el('span', 'bar'); bar.style.background = t ? t.ui : '#888';
+        const nm = el('span', 'lb-n'); nm.textContent = x.me ? (x.n || 'You') + ' (you)' : x.n;
+        if (x.f && o.tab !== 'friends') nm.appendChild(el('em', 'lb-f', 'Friend'));
+        r.append(el('b', 'lb-r', String(x.r)), bar, nm, el('span', 'lb-t' + (x.r === 1 ? ' best' : ''), F1.fmtLap(x.t)), el('span', 'lb-g', gap ? '+' + (x.t - fastest).toFixed(3) : ''));
+        if (t) r.title = d.name + ', ' + t.name;
+        list.appendChild(r);
+      };
+      rows.forEach(function (x, i) { line(x, i > 0); });
+      if (o.tab !== 'friends' && b.me && !b.top.some(function (x) { return x.me; })) {
+        list.appendChild(el('div', 'lb-more', '…'));
+        line({ r: b.me.r, n: Account.me ? Account.me.name : 'You', t: b.me.t, d: b.me.d, me: true }, true);
+      }
+      o.note.textContent = b.me ? 'Your best lap here counts' : 'Set a lap here to join the board';
+      if (o.tab !== 'friends') o.note.textContent = b.players ? b.players + (b.players === 1 ? ' player on this track' : ' players on this track') : o.note.textContent;
+      const mine = b.friends.findIndex(function (x) { return x.me; });
+      if (mine >= 0 && b.friends.length > 1) {
+        const n = b.friends.length - 1, ord = function (p) { return p + (p % 10 === 1 && p % 100 !== 11 ? 'st' : p % 10 === 2 && p % 100 !== 12 ? 'nd' : p % 10 === 3 && p % 100 !== 13 ? 'rd' : 'th'); };
+        o.friendsNote.innerHTML = '';
+        o.friendsNote.append(el('b', null, ord(b.friends[mine].r)), document.createTextNode(' of you and your ' + n + (n === 1 ? ' friend' : ' friends')));
+      }
+    };
+    list.dataset.track = o.track;
+    const get = function () { return api('GET', '/tt?track=' + encodeURIComponent(o.track)); };
+    get().then(function (b) {
+      // (your best lap here, if the board doesn't have it or has a slower one: sent now)
+      if (o.local && F1.ttPlausible(o.track, o.local.t) && (!b.me || o.local.t < b.me.t - 0.0005)) {
+        return api('POST', '/tt', { track: o.track, t: o.local.t, d: o.local.d }).then(show, function () { show(b); });
+      }
+      show(b);
+    }).catch(function (e) { if (list.dataset.track === o.track) { list.innerHTML = ''; list.appendChild(el('p', 'lb-msg', e.message)); } });
+  };
+  /* A new best lap in a time trial: onto the board (signed in). */
+  Account.ttLap = function (track, t, d) {
+    if (!Account.signedIn() || !F1.ttPlausible(track, t)) return;
+    api('POST', '/tt', { track: track, t: t, d: d }).catch(function () { /* the next visit to the page sends it again */ });
+  };
+
   // ------------------------------------------------------------- friends (Career statistics)
   function ago(t) {
     const m = Math.floor((Date.now() - t) / 60000);
@@ -459,23 +519,42 @@
     box.innerHTML = '';
     signInPart(box);
     progressPart(box);
+    crashPart(box);
+    if (Account.on() && Account.signedIn()) {
+      const del = el('button', 'btn small danger acct-del', 'Delete my online data'); del.type = 'button'; del.addEventListener('click', Account.deleteData);
+      box.appendChild(del);
+    }
   };
-  /* Your progress on this device, to a file and back (version 18): Back up my progress / Restore from a file. */
+  /* Your progress on this device, to a file and back (version 18): Back up to a file / Restore from a file. */
   function progressPart(box) {
     const sec = el('div', 'acct-progress');
     sec.appendChild(el('h3', 'acct-h', 'Your progress on this device'));
-    const br = el('div', 'acct-row acct-btns');
-    const bk = el('button', 'btn', 'Back up my progress'); bk.type = 'button'; bk.id = 'acct-backup';
+    const br = el('div', 'acct-two');
+    const bk = el('button', 'btn', 'Back up to a file'); bk.type = 'button'; bk.id = 'acct-backup';
+    bk.title = 'Your lap times and ghosts, career, achievements, daily results, start times and settings, in a file';
     bk.addEventListener('click', function () { window.Backup.save(); });
     const rs = el('button', 'btn', 'Restore from a file'); rs.type = 'button'; rs.id = 'acct-restore';
+    rs.title = 'Put a backup back, on this device or another one';
     rs.addEventListener('click', function () { window.Backup.pick(); });
     br.append(bk, rs);
     sec.appendChild(br);
-    const note = el('p', 'note', 'Saves your lap times and ghosts, career, achievements, daily results, start times and settings to a file. Restore puts them back, on this device or another one. ');
-    const pv = el('a', null, 'Privacy'); pv.href = '/privacy'; pv.target = '_blank'; pv.rel = 'noopener';
-    note.appendChild(pv);
-    sec.appendChild(note);
     box.appendChild(sec);
+  }
+  /* Version 21: crash reports (on unless turned off): what goes wrong in the game is sent, with no names or emails. */
+  function crashPart(box) {
+    const S = window.Settings;
+    const lab = el('label', 'tog acct-crash'), inp = el('input'), t = el('span', 't'), b = el('b', null, 'Send crash reports');
+    inp.type = 'checkbox'; inp.id = 'set-crash';
+    inp.checked = !(S.data && S.data.crashReports === false);
+    inp.addEventListener('change', function () { S.data.crashReports = inp.checked; S.save(); });
+    b.appendChild(el('em', 'new', 'New'));
+    t.append(b, el('span', null, 'Only when something breaks. No names or emails.'));
+    lab.append(inp, t);
+    box.appendChild(lab);
+    const pv = el('p', 'note acct-pv', 'Read the ');
+    const a = el('a', null, 'privacy page'); a.href = '/privacy'; a.target = '_blank'; a.rel = 'noopener';
+    pv.appendChild(a);
+    box.appendChild(pv);
   }
   function signInPart(box) {
     if (!Account.on()) {
@@ -483,38 +562,40 @@
       return;
     }
     if (!Account.signedIn()) {
-      box.appendChild(el('p', null, 'Sign in with Google to get on the daily challenge board, add friends and keep your progress on every device (cloud save).'));
+      box.appendChild(el('p', null, 'Sign in with Google to get on the daily challenge board and the time trial leaderboards, add friends and keep your progress on every device (cloud save).'));
       googleButton(box);
       box.appendChild(el('p', 'note', 'Your email is never stored or shown: the game keeps only a scrambled form of Google’s account number, your name and your results.'));
       return;
     }
-    const who = el('div', 'acct-who'); who.append(el('i', 'dot'), el('b', null, 'Signed in with Google'));
-    box.appendChild(who);
-    const lab = el('label', 'acct-name');
-    lab.appendChild(el('span', null, 'Your name'));
-    const inp = el('input'); inp.maxLength = 16; inp.value = Account.me ? Account.me.name : ''; inp.id = 'acct-name'; inp.autocomplete = 'off';
-    const save = function () { const v = inp.value.replace(/\s+/g, ' ').trim(); if (v && (!Account.me || v !== Account.me.name)) Account.rename(v); };
-    inp.addEventListener('change', save);
-    inp.addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); inp.blur(); } });
-    lab.appendChild(inp);
-    box.appendChild(lab);
-    box.appendChild(el('p', 'note', 'Shown on the daily board, to your friends and in online rooms.'));
-    const cr = el('div', 'acct-row');
-    cr.append(el('span', 'acct-lbl', 'Your friend code'), el('b', 'acct-code', Account.me ? Account.me.code : ''));
-    const cp = el('button', 'btn small', 'Copy'); cp.type = 'button'; cp.addEventListener('click', function () { copy(Account.me && Account.me.code); });
-    cr.appendChild(cp);
-    box.appendChild(cr);
-    const br = el('div', 'acct-row acct-btns');
-    const so = el('button', 'btn', 'Sign out'); so.type = 'button'; so.addEventListener('click', Account.signOut);
-    const del = el('button', 'btn danger', 'Delete my online data'); del.type = 'button'; del.addEventListener('click', Account.deleteData);
-    br.append(so, del);
-    box.appendChild(br);
-    // version 20: cloud save
+    // (version 21: a card with your initial, your name and Sign out)
+    const name = Account.me ? Account.me.name : '';
+    const card = el('div', 'acct-card'), who = el('div', 'acct-wh');
+    who.append(el('b', null, name), el('span', null, 'Signed in with Google'));
+    const so = el('button', 'btn small', 'Sign out'); so.type = 'button'; so.addEventListener('click', Account.signOut);
+    card.append(el('span', 'acct-av', (name || '?').charAt(0).toUpperCase()), who, so);
+    box.appendChild(card);
     const cs = el('p', 'note acct-cloud');
     cs.id = 'acct-cloud';
     box.appendChild(cs);
     cloudLine();
-    box.appendChild(el('p', 'note', 'Your email is never stored or shown.'));
+    const two = el('div', 'acct-two');
+    const lab = el('label', 'acct-name');
+    lab.appendChild(el('span', null, 'Your name'));
+    const inp = el('input'); inp.maxLength = 16; inp.value = name; inp.id = 'acct-name'; inp.autocomplete = 'off';
+    inp.title = 'Shown on the daily board, the leaderboards, to your friends and in online rooms';
+    const save = function () { const v = inp.value.replace(/\s+/g, ' ').trim(); if (v && (!Account.me || v !== Account.me.name)) Account.rename(v); };
+    inp.addEventListener('change', save);
+    inp.addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); inp.blur(); } });
+    lab.appendChild(inp);
+    const cr = el('div', 'acct-fc');
+    cr.appendChild(el('span', null, 'Your friend code'));
+    const row = el('div', 'acct-row');
+    row.appendChild(el('b', 'acct-code', Account.me ? Account.me.code : ''));
+    const cp = el('button', 'btn small', 'Copy'); cp.type = 'button'; cp.addEventListener('click', function () { copy(Account.me && Account.me.code); });
+    row.appendChild(cp);
+    cr.appendChild(row);
+    two.append(lab, cr);
+    box.appendChild(two);
   }
   /* "Cloud save is on ... Last saved 2 min ago" (the Account tab). */
   function cloudLine() {
@@ -537,9 +618,10 @@
     b.className = (b.className.replace(/\b(in|out|wait)\b/g, '') + (st === 'off' ? '' : ' ' + st)).replace(/\s+/g, ' ').trim();
     const t = $('home-acct-t');
     t.textContent = '';
-    if (st === 'in') t.append('Signed in as ', el('b', null, Account.me.name), el('span', 'g', ' \u00b7 Google'));
-    else if (st === 'out') t.append('Not signed in \u00b7 ', el('span', 'link', 'Sign in'));
-    else t.append('Connecting\u2026');
+    // (version 21: just your name, with a green dot)
+    if (st === 'in') t.textContent = Account.me.name;
+    else if (st === 'out') t.textContent = 'Sign in';
+    else t.textContent = 'Connecting\u2026';
     b.setAttribute('aria-label', st === 'in' ? 'Signed in as ' + Account.me.name + ' with Google: open your account' : st === 'out' ? 'Not signed in: sign in with Google' : 'Connecting to the game server');
   };
   /* Sign-in changed (or the server's answer came): every place that shows it. */

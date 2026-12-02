@@ -29,11 +29,68 @@ const MAX_RACE_LAPS = 20;
 
 const app = express();
 app.set('trust proxy', 1);       // (behind Render's proxy: each player's own address, for the accounts' request limits)
-// the privacy page (also at /privacy.html): what the game keeps about you, for Google's sign-in settings too
-app.get('/privacy', function (req, res) { res.sendFile(path.join(__dirname, 'public', 'privacy.html')); });
-app.use(express.static(path.join(__dirname, 'public')));
-app.use('/shared', express.static(path.join(__dirname, 'shared')));
+app.disable('x-powered-by');
+
+// ---- version 21: security headers on every answer (what the page may load and from where, no framing by other
+// sites, HTTPS only once seen over HTTPS). Google's sign-in button and the game's font are the only outside things.
+app.use(function (req, res, next) {
+  const host = String(req.headers.host || '').replace(/[^A-Za-z0-9.:\[\]-]/g, '');
+  res.set('Content-Security-Policy', [
+    "default-src 'self'",
+    "script-src 'self' https://accounts.google.com/gsi/client",
+    "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://accounts.google.com/gsi/style",
+    "font-src 'self' https://fonts.gstatic.com",
+    "img-src 'self' data: blob:",
+    "connect-src 'self'" + (host ? ' wss://' + host + ' ws://' + host : '') + ' https://accounts.google.com/gsi/ https://fonts.googleapis.com https://fonts.gstatic.com',
+    'frame-src https://accounts.google.com/gsi/',
+    "worker-src 'self'", "manifest-src 'self'", "media-src 'self' blob: data:",
+    "object-src 'none'", "base-uri 'self'", "form-action 'self'", "frame-ancestors 'self'"
+  ].join('; '));
+  res.set('X-Content-Type-Options', 'nosniff');
+  res.set('X-Frame-Options', 'SAMEORIGIN');
+  res.set('Referrer-Policy', 'strict-origin-when-cross-origin');
+  res.set('Permissions-Policy', 'camera=(), microphone=(), geolocation=(), payment=(), usb=()');
+  if (req.secure) res.set('Strict-Transport-Security', 'max-age=15552000');
+  next();
+});
+
+// ---- version 21: a light limit on how often one address can ask for anything (a page load is about 70 files;
+// the accounts' calls have their own, tighter limits in accounts.js)
+const httpHits = new Map();
+setInterval(function () { httpHits.clear(); }, 60000).unref();
+app.use(function (req, res, next) {
+  const k = req.ip || req.socket.remoteAddress || '?', n = (httpHits.get(k) || 0) + 1;
+  httpHits.set(k, n);
+  if (n > 2400) return res.status(429).type('text/plain').send('Too many requests: try again in a minute');
+  next();
+});
+
+// ---- version 21: the game's files - compressed, cached by version, the service worker (assets.js)
+const assets = require('./assets')(app, { root: __dirname, version: F1.VERSION });
 app.get('/healthz', function (req, res) { res.send('ok'); });
+
+// ---- version 21: crash reports. When something in the game breaks, the game sends a short note (what broke and
+// where, the version, the browser, the screen size: no names, no emails, nothing about the account); it is written in
+// the server's log (Render: Logs). At most 5 a day from one address, the same problem once.
+const crashSeen = new Map();
+let crashDay = new Date().toDateString();
+app.post('/report/crash', express.json({ limit: '8kb' }), function (req, res) {
+  res.set('Cache-Control', 'no-store');
+  const d = new Date().toDateString();
+  if (d !== crashDay) { crashDay = d; crashSeen.clear(); }
+  const b = req.body && typeof req.body === 'object' ? req.body : {};
+  const s = function (v, n) { return String(v === undefined || v === null ? '' : v).replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi, '[email]').slice(0, n); };
+  const r = { m: s(b.m, 300), f: s(b.f, 120), l: intIn(b.l, 0, 1e7, 0), c: intIn(b.c, 0, 1e7, 0), w: s(b.w, 40), v: s(b.v, 12), b: s(b.b, 40),
+    ua: s(b.ua, 180), sc: s(b.sc, 24), up: intIn(b.up, 0, 1e8, 0), s: s(b.s, 1500) };
+  if (!r.m) return res.status(400).end();
+  const ip = req.ip || '?';
+  const seen = crashSeen.get(ip) || { n: 0, sigs: new Set() };
+  const sig = r.m.slice(0, 120) + '|' + r.f + ':' + r.l;
+  if (seen.n >= 5 || seen.sigs.has(sig) || crashSeen.size > 20000) return res.status(204).end();
+  seen.n++; seen.sigs.add(sig); crashSeen.set(ip, seen);
+  console.log('[crash report] ' + JSON.stringify(r));
+  res.status(204).end();
+});
 
 const server = http.createServer(app);
 const io = new Server(server, { pingInterval: 10000, pingTimeout: 20000 });
@@ -106,7 +163,8 @@ function newRoom(code, hostId) {
     settings: { mode: 'single', track: 'monza', calendar: ['suzuka', 'montreal', 'silverstone', 'monza', 'baku'],
       p1: 0, p2: 0, p3: 0, qualiLaps: 2, reverseGrid: false, raceLaps: 5, aiCount: 21, aiLevel: 'medium',
       drafting: true, tyreWear: true, weather: true,        // race conditions (the host's switches)
-      teamPace: false },                                    // version 20: team pace (off unless the host turns it on)
+      teamPace: false,                                      // version 20: team pace (off unless the host turns it on)
+      damage: false },                                      // version 21: front wing damage (off unless the host turns it on)
     state: 'lobby',
     open: false,                     // open: listed with its code under Find a room, anyone can join; else the code only
     session: null,
@@ -221,7 +279,7 @@ function startSeason(room) {
     v: 1, key: newKey(), calendar: st.calendar.slice(0, MAX_ROUNDS),
     opts: { p1: st.p1, p2: st.p2, p3: st.p3, qualiLaps: st.qualiLaps, reverseGrid: !!st.reverseGrid && st.qualiLaps > 0, raceLaps: st.raceLaps,
       aiLevel: st.aiLevel, aiCount: ai.length, drafting: st.drafting !== false, tyreWear: st.tyreWear !== false, weather: st.weather !== false,
-      teamPace: st.teamPace === true },
+      teamPace: st.teamPace === true, damage: st.damage === true },
     aiDrivers: ai, entrants: [], rounds: [], done: false
   };
   humans.forEach(function (p) {
@@ -343,6 +401,7 @@ function cleanSeason(s, key) {
   // race conditions (a season saved before version 10 has none of them: it carries on as it was)
   opts.drafting = o.drafting === true; opts.tyreWear = o.tyreWear === true; opts.weather = o.weather === true;
   opts.teamPace = o.teamPace === true;                   // (version 20; a season from before has it off)
+  opts.damage = o.damage === true;                       // (version 21; the same)
   const used = new Set(), entrants = [];
   (Array.isArray(s.entrants) ? s.entrants : []).slice(0, GRID_SIZE + 8).forEach(function (e) {
     if (!e || !F1.driver(e.driverId) || used.has(e.driverId)) return;
@@ -484,6 +543,7 @@ function startSession(room, stage) {
     tyres: o.tyreWear !== false,                         // tyre wear (and in a race of 3+ laps a compulsory pit stop)
     weather: o.weather !== false,                        // the weather (off = always dry)
     teamPace: room.pace ? room.pace.pace : null,         // version 20: this weekend's team pace (switched on), all weekend
+    damage: o.damage === true,                           // version 21: front wing damage (switched on)
     runs: type === 'practice',                           // practice: the AI cars do runs and go back to their garages
     seed: Math.floor(Math.random() * 1e9),
     startMode: type === 'practice' ? 'pit' : 'grid'      // practice: you start in your team's garage
@@ -522,7 +582,8 @@ function snapshot(room, keepFx) {
     const lv = S.track.bridge ? F1.levelAt(S.track, c.s) : 0;       // on a bridge (512) or underneath it (1024)
     let flags = (c.drsOpen ? 1 : 0) | (c.locked ? 2 : 0) | (c.slide ? 4 : 0) | (c.finished ? 32 : 0) | (c.lockFx ? 256 : 0) | (lv > 0 ? 512 : lv < 0 ? 1024 : 0) |
       (c.gar ? 2048 : 0) | (c.gar && c.gar.k === 'park' ? 4096 : 0) | (c.inPit ? 8192 : 0) |    // in the garage (or rolling in / out), parked, in the pit lane
-      (!c.isAI && c.pitPlan && c.pitPlan.entered ? 16384 : 0);        // a player's pit stop: the car drives itself through the pits
+      (!c.isAI && c.pitPlan && c.pitPlan.entered ? 16384 : 0) |       // a player's pit stop: the car drives itself through the pits
+      (c.dmg ? 32768 : 0) | (c.blue ? 65536 : 0);                     // (version 21: a broken front wing; blue flags for it)
     for (let z = 0; z < c.drsElig.length; z++) if (c.drsElig[z]) flags |= 8 << z;
     cars.push([c.id, r2(c.x), r2(c.y), r4(c.a), r2(c.vx), r2(c.vy), r3(c.w), r3(c.delta), flags, room.ack.get(c.id) || 0]);
   }
@@ -547,7 +608,8 @@ function timing(room) {
     r: S.cars.map(function (c) {
       return [c.id, c.lapsDone, c.lastLap === null ? -1 : r3(c.lastLap), c.bestLap === null ? -1 : r3(c.bestLap), r3(c.gap),
         c.lapStart === null ? -1 : r3(c.lapStart), (c.finished ? 1 : 0) | (c.out && !c.parked ? 2 : 0) | (c.qualiDone ? 4 : 0) |
-          (!c.gar && (c.inPit || (c.pitPlan && c.pitPlan.entered)) ? 8 : 0) | (c.gar ? 16 : 0), Math.round(c.raceDist), c.penalty,
+          (!c.gar && (c.inPit || (c.pitPlan && c.pitPlan.entered)) ? 8 : 0) | (c.gar ? 16 : 0) |
+          (c.blue ? 32 : 0) | (c.dmg ? 64 : 0), Math.round(c.raceDist), c.penalty,     // (version 21: blue flags, a broken wing)
         // tyres: compound (0-4 = S M H I W), wear %, pit stops made, seconds left of a pit stop going on (tenths)
         F1.TYRE_KEYS.indexOf(c.tyre.c), Math.round(c.tyre.w * 100), c.stops, c.pitStop ? Math.max(1, Math.round((c.pitStop.t0 + c.pitStop.dur - S.time) * 10)) : 0];
     }),
@@ -664,6 +726,85 @@ function joinRoom(socket, room, name, token, asHost) {
   }
 }
 
+/* Version 21: a player's connection dropped in the middle of a session (not "Leave"): the car is kept for 30 s so
+   they can come back to it (in a race the AI drives it on meanwhile; in practice and qualifying it waits - see
+   Session.hold). The game reconnects by itself and asks for it back (rejoinRoom). After 30 s it is as if they had left.
+   Not for a season's host: the season waits for them, as before. Returns false when there is nothing to keep. */
+const HOLD_MS = 30000;
+function holdPlayer(socket, reason) {
+  if (reason === 'client namespace disconnect' || reason === 'server namespace disconnect' || reason === 'server shutting down') return false;
+  const code = socket.data.room, room = code && rooms.get(code);
+  if (!room || !room.session || room.session.phase === 'done') return false;
+  const p = room.players.get(socket.id), carId = room.carOf.get(socket.id);
+  if (!p || !p.token || carId === undefined) return false;
+  if (room.season && !room.season.done && room.hostId === socket.id) return false;
+  const c = room.session.byId[carId];
+  if (!c || c.out || c.finished) return false;
+  socket.leave(code);
+  socket.data.room = null;
+  room.players.delete(socket.id); room.carOf.delete(socket.id); room.ownerOf.delete(carId); room.inputQ.delete(carId);
+  if (room.held && room.held.has(p.token)) clearTimeout(room.held.get(p.token).timer);
+  room.held = room.held || new Map();
+  const h = { p: p, carId: carId, session: room.session, timer: null };
+  h.timer = setTimeout(function () { heldGone(room, p.token); }, HOLD_MS);
+  room.held.set(p.token, h);
+  room.session.hold(carId, true);
+  if (room.hostId === socket.id && room.players.size) room.hostId = room.players.keys().next().value;
+  broadcastRoom(room);
+  broadcastSeason(room);
+  return true;
+}
+/* 30 s and the player has not come back: the car retires, as if they had left. */
+function heldGone(room, token) {
+  const h = room.held && room.held.get(token);
+  if (!h) return;
+  room.held.delete(token);
+  if (room.session && room.session === h.session) { room.session.hold(h.carId, false); room.session.retire(h.carId, 'left'); }
+  if (rooms.get(room.code) !== room) return;
+  if (room.players.size === 0 && !room.held.size) {
+    if (room.timer) clearTimeout(room.timer);
+    rooms.delete(room.code);
+    return;
+  }
+  if (!room.players.has(room.hostId) && room.players.size) room.hostId = room.players.keys().next().value;
+  if (room.session && room.carOf.size === 0 && room.awayCar === null && !room.held.size) {
+    room.session.finish();
+    onSessionEnd(room);
+  }
+  broadcastRoom(room);
+  broadcastSeason(room);
+}
+/* The player is back within 30 s (the game reconnected by itself): their car again, in the same place. */
+function rejoinHeld(socket, room, token) {
+  const h = room.held && token ? room.held.get(token) : null;
+  if (!h) return false;
+  clearTimeout(h.timer);
+  room.held.delete(token);
+  leaveRoom(socket);
+  socket.join(room.code);
+  socket.data.room = room.code;
+  const p = h.p;
+  p.id = socket.id;
+  room.players.set(socket.id, p);
+  if (!room.players.has(room.hostId)) room.hostId = socket.id;
+  const S = room.session, c = S && S === h.session ? S.byId[h.carId] : null;
+  if (c && !c.out) {
+    S.hold(h.carId, false);
+    room.carOf.set(socket.id, h.carId); room.ownerOf.set(h.carId, socket.id);
+    room.inputQ.set(h.carId, []); room.ack.set(h.carId, 0); room.lastSeq.set(h.carId, 0); room.lastIn.set(h.carId, F1.NEUTRAL);
+  }
+  broadcastRoom(room);
+  broadcastSeason(room);
+  if (room.session) {
+    socket.emit('session', sessionInfo(room));
+    socket.emit('timing', timing(room));
+    socket.emit('snap', snapshot(room, true));
+  } else if (room.lastResults && (room.state === 'results' || room.state === 'stageResults' || room.state === 'seasonBreak')) {
+    socket.emit('sessionEnd', room.lastResults);
+  }
+  return true;
+}
+
 function leaveRoom(socket) {
   const code = socket.data.room;
   if (!code) return;
@@ -692,13 +833,13 @@ function leaveRoom(socket) {
     room.inputQ.delete(carId);
     room.ownerOf.delete(carId);
   }
-  if (room.players.size === 0) {
+  if (room.players.size === 0 && !(room.held && room.held.size)) {
     if (room.timer) clearTimeout(room.timer);
     rooms.delete(code);
     return;
   }
-  if (!room.hostAway && room.hostId === socket.id) room.hostId = room.players.keys().next().value;
-  if (room.session && room.carOf.size === 0 && room.awayCar === null) {
+  if (!room.hostAway && room.hostId === socket.id && room.players.size) room.hostId = room.players.keys().next().value;
+  if (room.session && room.carOf.size === 0 && room.awayCar === null && !(room.held && room.held.size)) {
     room.session.finish();
     onSessionEnd(room);
   }
@@ -736,10 +877,39 @@ function roomOfHost(socket) {
   return room && room.hostId === socket.id ? room : null;
 }
 
+// ---- version 21: limits on connections - at most 16 at a time from one address (a house or a school sharing one
+// address still fits), and on messages: the room and lobby messages at most 60 in 10 seconds per connection (driving
+// input has its own limit below). Far more than playing ever needs; a runaway script is cut off.
+const sockIp = new Map();
+io.use(function (socket, next) {
+  // (behind Render's proxy the player's address is the last one the proxy added - the same as express's 'trust proxy' 1)
+  const xff = socket.handshake.headers['x-forwarded-for'];
+  const ip = xff ? String(xff).split(',').pop().trim() : socket.handshake.address;
+  const n = sockIp.get(ip) || 0;
+  if (n >= 16) return next(new Error('Too many connections'));
+  sockIp.set(ip, n + 1);
+  socket.data.ip = ip;
+  socket.on('disconnect', function () { const m = (sockIp.get(ip) || 1) - 1; if (m > 0) sockIp.set(ip, m); else sockIp.delete(ip); });
+  next();
+});
+
 io.on('connection', function (socket) {
   socket.data.room = null;
   socket.data.inputCount = 0;
   socket.data.inputWindow = Date.now();
+  socket.data.msgCount = 0;
+  socket.data.msgWindow = Date.now();
+  socket.use(function (packet, next) {
+    const ev = packet[0];
+    if (ev === 'i' || ev === 'lat') return next();
+    const now = Date.now();
+    if (now - socket.data.msgWindow > 10000) { socket.data.msgWindow = now; socket.data.msgCount = 0; }
+    if (++socket.data.msgCount > 60) {
+      if (socket.data.msgCount > 240) socket.disconnect(true);
+      return;
+    }
+    next();
+  });
   accounts.socket(socket);
 
   socket.on('createRoom', function (msg, ack) {
@@ -881,6 +1051,7 @@ io.on('connection', function (socket) {
     if (s.tyreWear !== undefined) st.tyreWear = s.tyreWear !== false;
     if (s.weather !== undefined) st.weather = s.weather !== false;
     if (s.teamPace !== undefined) st.teamPace = s.teamPace === true;
+    if (s.damage !== undefined) st.damage = s.damage === true;
     broadcastRoom(room);
   });
 
@@ -981,7 +1152,16 @@ io.on('connection', function (socket) {
     if (typeof cb === 'function') cb(Date.now());
   });
 
-  socket.on('disconnect', function () { leaveRoom(socket); });
+  socket.on('disconnect', function (reason) { if (!holdPlayer(socket, reason)) leaveRoom(socket); });
+
+  // version 21: back after a dropped connection (within 30 s): the same car (see holdPlayer)
+  socket.on('rejoinRoom', function (msg, ack) {
+    if (typeof ack !== 'function' || !msg || typeof msg !== 'object') return;
+    const code = String(msg.code || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 4);
+    const room = rooms.get(code), token = cleanToken(msg.token);
+    if (!room || !token || !rejoinHeld(socket, room, token)) return ack({ ok: false });
+    ack({ ok: true, code: room.code });
+  });
 });
 
 // Fixed-rate simulation loop (60 Hz) for every active room.
@@ -1002,6 +1182,7 @@ setInterval(function () {
 }, 4);
 
 server.listen(PORT, function () {
-  console.log('Top-Down GP (version ' + F1.VERSION + ') running on port ' + PORT);
+  console.log('Top-Down GP (version ' + F1.VERSION + ', build ' + assets.build + ') running on port ' + PORT);
+  console.log('Files: ' + assets.files + ', ' + assets.rawKB + ' KB (' + assets.sentKB + ' KB compressed)');
   console.log('Open http://localhost:' + PORT + ' in your browser');
 });

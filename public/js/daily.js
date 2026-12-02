@@ -105,7 +105,8 @@
       session: { tyres: false, weather: ch.wet, wplan: ch.wet ? [{ t0: -2000, t1: 1e7, peak: F1.DAILY_RAIN }] : null, runs: false, collisions: true,
         delLaps: false, giveBack: false,
         drafting: true, contactEvents: ch.type === 'climb', seed: ch.seed,
-        startMode: ch.type === 'lap' || ch.type === 'wetlap' ? 'flying' : ch.type === 'pitexit' ? 'pit' : ch.rolling ? 'rolling' : 'grid' }
+        startMode: ch.type === 'lap' || ch.type === 'wetlap' ? 'flying' : ch.type === 'pitexit' ? 'pit' : ch.rolling ? 'rolling' : 'grid',
+        rollDouble: !!ch.double }                      // (version 21: Defend the lead - the restart two by two)
     };
   }
 
@@ -369,7 +370,7 @@
       if (!ch) return '';
       const mine = Daily.day(ch.key), T = F1.TRACK_DEFS[ch.track];
       const how = mine && mine.m ? F1.DAILY_MEDALS[mine.m] + ' so far' : mine && mine.a ? 'No medal yet' : 'Not tried yet';
-      return (T.short || T.name) + ' · ' + ch.name + ' · ' + how;
+      return (T.short || T.name) + ': ' + ch.name.charAt(0).toLowerCase() + ch.name.slice(1) + '. ' + how;
     },
     medalIcon: function (m) { return MEDAL_ICON[m] || ''; },
     /* The window after an attempt. o: { ch, result, rec } */

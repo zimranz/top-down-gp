@@ -9,11 +9,15 @@
   <meta name="apple-mobile-web-app-title" content="Top-Down GP">
   <meta name="theme-color" content="#0b0b0e">
   <title>Top-Down GP</title>
-  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='12' fill='%23e10600'/%3E%3Cpath d='M14 40h36l-4-12H22z' fill='%23fff'/%3E%3C/svg%3E">
+  <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+  <link rel="icon" href="icons/icon-192.png" sizes="192x192" type="image/png">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+  <link rel="manifest" href="manifest.webmanifest">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Titillium+Web:wght@400;600;700;900&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="css/style.css">
+  <link rel="stylesheet" href="css/menus.css">
 </head>
 <body>
   <canvas id="game"></canvas>
@@ -21,85 +25,119 @@
   <div id="overlay" class="at-home">
     <!-- HOME -->
     <section id="home" class="screen active">
-      <button id="home-acct" class="hidden" type="button"><i class="dot" aria-hidden="true"></i><span id="home-acct-t"></span></button>
-      <div class="brand">
-        <div class="logo">TOP-DOWN <span>GP</span></div>
-        <div class="tag">2026 grid · 11 teams · 22 drivers · 38 circuits</div>
-      </div>
-      <div class="menu">
-        <button class="btn big season daily" data-go="daily" id="home-daily">Daily challenge<small id="home-daily-sub"></small></button>
-        <button class="btn big" data-go="practice">Practice</button>
-        <button class="btn big" data-go="tt">Time Trial</button>
-        <button class="btn big" data-go="gp">Grand Prix</button>
-        <button class="btn big" data-go="champ">Championship</button>
-        <button class="btn big red" data-go="online">Online with friends</button>
-        <button class="btn big season hidden" id="home-rejoin">Rejoin season<small id="home-rejoin-sub"></small></button>
-        <div class="menu-row">
-          <button class="btn career-btn" data-go="career">Career statistics<span class="ach-badge hidden" id="career-badge"></span></button>
-          <button class="btn" data-act="settings">Settings</button>
+      <!-- (version 21) the big picture on the right: the mode you point at, fading in over the one before -->
+      <div class="home-hero" id="home-hero" aria-hidden="true"><div class="art"></div><div class="art"></div><div class="shade"></div></div>
+      <header class="home-top">
+        <div class="home-brand">
+          <div class="logo">TOP-DOWN <span>GP</span></div>
+          <div class="tag" id="home-tag">The 2026 grid on 38 circuits</div>
+          <div class="ph-ver"><span class="ver-t"></span> · <a href="/privacy" target="_blank" rel="noopener">Privacy</a></div>
+        </div>
+        <div class="home-tools">
+          <button type="button" class="tool" id="home-cb" aria-pressed="false" title="Colours that are easier to tell apart">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M1.5 12S5.5 5 12 5s10.5 7 10.5 7-4 7-10.5 7S1.5 12 1.5 12z"/><circle cx="12" cy="12" r="3.2"/></svg>
+            <span class="lbl">Colour-blind</span><b id="home-cb-v">Off</b>
+          </button>
+          <button type="button" class="ico" id="home-snd" aria-pressed="false" aria-label="Sound on or off (M)" title="Sound on / off (M)">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path class="spk" d="M11 5 6 9H2.5v6H6l5 4z"/><path class="wave" d="M15.5 8.6a5 5 0 0 1 0 6.8M18.6 5.6a9.2 9.2 0 0 1 0 12.8"/><path class="cross" d="M16 9.2l5.6 5.6M21.6 9.2L16 14.8"/></svg>
+          </button>
+          <button type="button" class="ico" id="home-fs" aria-label="Full screen (F)" title="Full screen (F)">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path class="enter" d="M3.5 9V3.5H9M20.5 9V3.5H15M3.5 15v5.5H9M20.5 15v5.5H15"/><path class="exit" d="M9 3.5V9H3.5M15 3.5V9h5.5M9 20.5V15H3.5M15 20.5V15h5.5"/></svg>
+          </button>
+          <button id="home-acct" class="acct hidden" type="button"><i class="dot" aria-hidden="true"></i><span id="home-acct-t"></span></button>
+        </div>
+      </header>
+      <div class="home-body">
+        <nav class="home-tower" id="home-tower" aria-label="Game modes">
+          <button type="button" class="row big cont hidden" id="home-cont" data-hero="cont"><span class="two"><b>Continue championship</b><span id="home-cont-sub"></span></span></button>
+          <button type="button" class="row big season hidden" id="home-rejoin" data-hero="rejoin"><span class="two"><b>Rejoin season</b><span id="home-rejoin-sub"></span></span></button>
+          <button type="button" class="row big daily" data-go="daily" id="home-daily" data-hero="daily"><span class="two"><b>Daily challenge</b><span id="home-daily-sub"></span></span></button>
+          <hr>
+          <button type="button" class="row" data-go="cmode" data-hero="career"><b>Career</b><i class="new" id="home-career-new">New</i></button>
+          <button type="button" class="row" data-go="champ" data-hero="champ"><b>Championship</b></button>
+          <button type="button" class="row" data-go="gp" data-hero="gp"><b>Grand Prix</b></button>
+          <button type="button" class="row" data-go="tt" data-hero="tt"><b>Time Trial</b></button>
+          <button type="button" class="row" data-go="practice" data-hero="practice"><b>Practice</b></button>
+          <button type="button" class="row online" data-go="online" data-hero="online"><b>Online with friends</b></button>
+          <div class="pair">
+            <button type="button" class="career-btn" data-go="career">Statistics<span class="ach-badge hidden" id="career-badge"></span></button>
+            <button type="button" data-act="settings">Settings</button>
+          </div>
+        </nav>
+        <div class="home-cap" id="home-cap" aria-live="polite">
+          <b id="hero-t">Grand Prix</b>
+          <p id="hero-p"></p>
+          <div class="info" id="hero-i"></div>
+          <button type="button" class="go" id="hero-go">Set up a race</button>
         </div>
       </div>
-      <div class="keys" id="home-keys">
-        <span><b>↑ / W</b> throttle</span><span><b>↓ / S</b> brake</span><span><b>← → / A D</b> steer</span>
-        <span><b>Shift / Space</b> DRS</span><span><b>R</b> reset car</span><span><b>C</b> camera</span><span><b>F</b> full screen</span><span><b>Esc</b> pause</span>
-      </div>
-      <div class="version"><span id="version"></span> · <a href="/privacy" target="_blank" rel="noopener" id="home-privacy">Privacy</a></div>
+      <footer class="home-foot">
+        <div class="ver"><span id="version"></span> · <a href="/privacy" target="_blank" rel="noopener" id="home-privacy">Privacy</a></div>
+        <div class="keys" id="home-keys">
+          <span><b>↑ / W</b> throttle</span><span><b>↓ / S</b> brake</span><span><b>← → / A D</b> steer</span>
+          <span><b>Shift / Space</b> DRS</span><span><b>R</b> reset car</span><span><b>C</b> camera</span><span><b>F</b> full screen</span><span><b>Esc</b> pause</span>
+        </div>
+      </footer>
     </section>
 
     <!-- PRACTICE SETUP -->
-    <section id="practice" class="screen panel">
+    <section id="practice" class="screen panel setup21">
       <div class="panel-head">
-        <button class="btn ghost" data-go="home">← Back</button>
+        <button class="btn ghost back" data-go="home">← Back</button>
         <h2>Practice</h2>
         <button class="btn red start-head" id="practice-start">Start practice</button>
       </div>
       <div class="setup">
         <div class="setup-picks">
-          <div class="set-box"><h3 class="pick-head">Track <button type="button" class="surprise-btn" data-surprise="practice" aria-pressed="false" title="A random track, revealed when you start"><b aria-hidden="true">?</b>Surprise me</button></h3><div class="pick" id="practice-trackpick" role="button" tabindex="0"></div></div>
-          <div class="set-box"><h3>Your driver</h3><div class="pick drv" id="practice-driverpick" role="button" tabindex="0"></div></div>
+          <div class="pick trk" id="practice-trackpick" role="button" tabindex="0"></div>
+          <div class="pick drv" id="practice-driverpick" role="button" tabindex="0" aria-label="Your driver: change"></div>
         </div>
         <div class="setup-opts">
-          <div class="set-box set-2">
-            <div><h3>AI cars on track</h3><div class="row"><input type="range" id="practice-ai" min="0" max="21" value="10"><span class="val" id="practice-ai-val">10</span></div></div>
-            <div><h3>AI difficulty</h3><div class="seg levels" id="practice-level">
-                <button data-v="easy">Easy</button><button data-v="medium" class="on">Medium</button><button data-v="hard">Hard</button><button data-v="extrahard">Extra hard</button><button data-v="expert">Expert</button>
-              </div></div>
-          </div>
           <div class="set-box">
-            <h3>Collisions</h3>
-            <label class="check"><input type="checkbox" id="practice-coll" checked> Cars can hit each other</label>
-            <h3>Conditions</h3>
-            <div class="cond-box">
-                <label class="check" title="Right behind another car on a straight there is less air to push through: you go faster"><input type="checkbox" id="practice-draft"> Drafting <span class="muted-inline">(slipstream on the straights)</span></label>
-                <label class="check" title="Tyres wear out as you drive; in a race at least one pit stop is compulsory"><input type="checkbox" id="practice-tyres"> Tyre wear <span class="muted-inline">(and pit stops)</span></label>
-                <label class="check" title="Rain can come and go during a session, as it would at that track"><input type="checkbox" id="practice-weather"> Weather <span class="muted-inline">(off = always dry)</span></label>
-              </div>
+            <h3>Cars on track with you</h3>
+            <div class="opp-row">
+              <div class="opp-n"><input type="range" class="fill" id="practice-ai" min="0" max="21" value="10" aria-label="How many AI cars"><span class="val" id="practice-ai-val">10</span></div>
+              <div class="seg levels" id="practice-level" aria-label="AI difficulty"><button data-v="easy">Easy</button><button data-v="medium" class="on">Medium</button><button data-v="hard">Hard</button><button data-v="extrahard">Extra hard</button><button data-v="expert">Expert</button></div>
+            </div>
+            <label class="tog"><input type="checkbox" id="practice-coll" checked><span class="t"><b>Cars can hit each other</b><span>Turn it off to practise without contact</span></span></label>
           </div>
+          <div class="set-box"><h3>Conditions</h3><div class="cond-box">
+              <label class="tog" title="Right behind another car on a straight there is less air to push through: you go faster"><input type="checkbox" id="practice-draft"><span class="t"><b>Drafting</b><span>Slipstream on the straights</span></span></label>
+              <label class="tog" title="Tyres wear out as you drive; in a race at least one pit stop is compulsory"><input type="checkbox" id="practice-tyres"><span class="t"><b>Tyre wear</b><span>And pit stops</span></span></label>
+              <label class="tog" title="Rain can come and go during a session, as it would at that track"><input type="checkbox" id="practice-weather"><span class="t"><b>Weather</b><span>Rain can come and go</span></span></label>
+              <label class="tog" title="A hard hit breaks your front wing: about a second a lap slower until a new nose in the pits"><input type="checkbox" id="practice-damage"><span class="t"><b>Damage<em class="new">New</em></b><span>Big hits break your front wing</span></span></label>
+            </div></div>
         </div>
         <div class="start-bar"><button type="button" class="btn red big" data-start="practice-start">Start practice</button></div>
       </div>
     </section>
 
     <!-- TIME TRIAL -->
-    <section id="tt" class="screen panel">
+    <section id="tt" class="screen panel setup21">
       <div class="panel-head">
-        <button class="btn ghost" data-go="home">← Back</button>
+        <button class="btn ghost back" data-go="home">← Back</button>
         <h2>Time Trial</h2>
         <button class="btn red start-head" id="tt-start">Start time trial</button>
       </div>
       <div class="setup">
         <div class="setup-picks">
-          <div class="set-box"><h3 class="pick-head">Track <button type="button" class="surprise-btn" data-surprise="tt" aria-pressed="false" title="A random track, revealed when you start"><b aria-hidden="true">?</b>Surprise me</button></h3><div class="pick" id="tt-trackpick" role="button" tabindex="0"></div></div>
-          <div class="set-box"><h3>Your car</h3><div class="pick drv" id="tt-driverpick" role="button" tabindex="0"></div></div>
+          <div class="pick trk" id="tt-trackpick" role="button" tabindex="0"></div>
+          <div class="pick drv" id="tt-driverpick" role="button" tabindex="0" aria-label="Your car: change"></div>
         </div>
         <div class="setup-opts">
-          <div class="set-box">
-            <h3 id="tt-board-title">Your best laps</h3>
-            <table class="results tt-board">
+          <div class="set-box lb-box">
+            <div class="lb-head">
+              <h3 id="tt-board-title">Leaderboard</h3>
+              <div class="seg lb-tabs" id="tt-lb-tabs" role="tablist" aria-label="Leaderboard">
+                <button type="button" role="tab" data-v="all" class="on" aria-selected="true">Everyone</button><button type="button" role="tab" data-v="friends" aria-selected="false">Friends</button><button type="button" role="tab" data-v="mine" aria-selected="false">Your laps</button>
+              </div>
+            </div>
+            <div class="lb-list" id="tt-lb"></div>
+            <table class="results tt-board hidden" id="tt-mine">
               <thead><tr><th>#</th><th class="r">Lap time</th><th class="r">Gap</th><th>Car</th><th class="r">Date</th></tr></thead>
               <tbody id="tt-board"></tbody>
             </table>
-            <p class="tt-note">Just you and your ghost. You start at speed, so every lap is timed; your ghost replays your best lap and the gap to it shows above the dashboard. Your 10 best laps on each track are kept here.</p>
+            <div class="lb-foot"><span id="tt-lb-note"></span><span id="tt-lb-friends"></span></div>
           </div>
         </div>
         <div class="start-bar"><button type="button" class="btn red big" data-start="tt-start">Start time trial</button></div>
@@ -124,7 +162,7 @@
     <section id="career" class="screen panel">
       <div class="panel-head">
         <button class="btn ghost" data-go="home">← Back</button>
-        <h2>Career statistics</h2>
+        <h2>Statistics</h2>
         <span></span>
       </div>
       <div class="career-tabs-row">
@@ -134,13 +172,13 @@
       </div>
       <div class="results-wrap career-wrap" id="career-page-stats" role="tabpanel" aria-labelledby="career-tab-stats">
         <div class="career-stats" id="career-stats"></div>
-        <p class="tt-note" id="career-note"></p>
-        <div class="career-scroll">
-          <table class="results career-table">
-            <thead><tr><th>Track</th><th class="r">Best lap</th><th>Set in</th><th class="r">Races</th><th class="r">Wins</th><th class="r">Podiums</th><th class="r">Best finish</th><th class="r">Time played</th></tr></thead>
-            <tbody id="career-tracks"></tbody>
-          </table>
+        <div class="trk-head">
+          <h3>Tracks</h3>
+          <div class="seg trk-sort" id="trk-sort"><button type="button" data-v="raced">Most raced</button><button type="button" data-v="az">A to Z</button><button type="button" data-v="cal">Calendar</button></div>
+          <span class="trk-n" id="trk-n"></span><span class="trk-bar"><i id="trk-bar"></i></span>
         </div>
+        <div class="trk-grid" id="career-tracks"></div>
+        <p class="tt-note" id="career-note"></p>
       </div>
       <div class="results-wrap career-wrap hidden" id="career-page-ach" role="tabpanel" aria-labelledby="career-tab-ach">
         <div class="ach-top"><span class="ach-count" id="ach-count"></span><div class="ach-total"><i id="ach-total-bar"></i></div></div>
@@ -164,16 +202,16 @@
     </section>
 
     <!-- GRAND PRIX SETUP -->
-    <section id="gp" class="screen panel">
+    <section id="gp" class="screen panel setup21">
       <div class="panel-head">
-        <button class="btn ghost" data-go="home">← Back</button>
+        <button class="btn ghost back" data-go="home">← Back</button>
         <h2>Grand Prix</h2>
         <button class="btn red start-head" id="gp-start">Start weekend</button>
       </div>
       <div class="setup">
         <div class="setup-picks">
-          <div class="set-box"><h3 class="pick-head">Track <button type="button" class="surprise-btn" data-surprise="gp" aria-pressed="false" title="A random track, revealed when you start"><b aria-hidden="true">?</b>Surprise me</button></h3><div class="pick" id="gp-trackpick" role="button" tabindex="0"></div></div>
-          <div class="set-box"><h3>Your driver</h3><div class="pick drv" id="gp-driverpick" role="button" tabindex="0"></div></div>
+          <div class="pick trk" id="gp-trackpick" role="button" tabindex="0"></div>
+          <div class="pick drv" id="gp-driverpick" role="button" tabindex="0" aria-label="Your driver: change"></div>
         </div>
         <div class="setup-opts">
           <div class="set-box">
@@ -183,33 +221,33 @@
               <label>Practice 2<select id="gp-p2"></select></label>
               <label>Practice 3<select id="gp-p3"></select></label>
               <label>Qualifying<select id="gp-quali"></select></label>
-              <label title="The race starts in the opposite order to qualifying: the fastest starts last">Reverse grid<select id="gp-reverse"><option value="0">Off</option><option value="1">On</option></select></label>
+              <label title="The race starts in the opposite order to qualifying: the fastest starts last">Reverse grid<select id="gp-reverse" class="as-switch"><option value="0">Off</option><option value="1">On</option></select></label>
               <label>Race<select id="gp-race"></select></label>
             </div>
-            <p class="note">Practice starts in your pit box and ends after your timed laps</p>
           </div>
-          <div class="set-box set-2">
-            <div><h3>Opponents</h3><div class="row"><input type="range" id="gp-ai" min="1" max="21" value="15"><span class="val" id="gp-ai-val">15</span></div>
-              <p class="note">Picked at random from the 2026 grid.</p></div>
-            <div><h3>AI difficulty</h3><div class="seg levels" id="gp-level">
-                <button data-v="easy">Easy</button><button data-v="medium" class="on">Medium</button><button data-v="hard">Hard</button><button data-v="extrahard">Extra hard</button><button data-v="expert">Expert</button>
-              </div>
-              <label class="check pace-check" title="Some teams are quicker than others, as in real F1, and now and then an underdog surprises. Your own car is never changed"><input type="checkbox" id="gp-teampace"> Team pace <span class="muted-inline">(off = all teams equal)</span></label></div>
+          <div class="set-box">
+            <h3>Opponents</h3>
+            <div class="opp-row">
+              <div class="opp-n"><input type="range" class="fill" id="gp-ai" min="1" max="21" value="15" aria-label="How many AI cars"><span class="val" id="gp-ai-val">15</span></div>
+              <div class="seg levels" id="gp-level" aria-label="AI difficulty"><button data-v="easy">Easy</button><button data-v="medium" class="on">Medium</button><button data-v="hard">Hard</button><button data-v="extrahard">Extra hard</button><button data-v="expert">Expert</button></div>
+            </div>
+            <label class="tog" title="Some teams are quicker than others, as in real F1, and now and then an underdog surprises. Your own car is never changed"><input type="checkbox" id="gp-teampace"><span class="t"><b>Team pace</b><span>Some teams are quicker, and now and then an underdog surprises</span></span></label>
           </div>
           <div class="set-box"><h3>Conditions</h3><div class="cond-box">
-                <label class="check" title="Right behind another car on a straight there is less air to push through: you go faster"><input type="checkbox" id="gp-draft"> Drafting <span class="muted-inline">(slipstream on the straights)</span></label>
-                <label class="check" title="Tyres wear out as you drive; in a race at least one pit stop is compulsory"><input type="checkbox" id="gp-tyres"> Tyre wear <span class="muted-inline">(and pit stops)</span></label>
-                <label class="check" title="Rain can come and go during a session, as it would at that track"><input type="checkbox" id="gp-weather"> Weather <span class="muted-inline">(off = always dry)</span></label>
-              </div></div>
+              <label class="tog" title="Right behind another car on a straight there is less air to push through: you go faster"><input type="checkbox" id="gp-draft"><span class="t"><b>Drafting</b><span>Slipstream on the straights</span></span></label>
+              <label class="tog" title="Tyres wear out as you drive; in a race at least one pit stop is compulsory"><input type="checkbox" id="gp-tyres"><span class="t"><b>Tyre wear</b><span>And pit stops</span></span></label>
+              <label class="tog" title="Rain can come and go during a session, as it would at that track"><input type="checkbox" id="gp-weather"><span class="t"><b>Weather</b><span>Rain can come and go</span></span></label>
+              <label class="tog" title="A hard hit breaks your front wing: about a second a lap slower until a new nose in the pits"><input type="checkbox" id="gp-damage"><span class="t"><b>Damage<em class="new">New</em></b><span>Big hits break your front wing</span></span></label>
+            </div></div>
         </div>
         <div class="start-bar"><button type="button" class="btn red big" data-start="gp-start">Start weekend</button></div>
       </div>
     </section>
 
     <!-- CHAMPIONSHIP SETUP -->
-    <section id="champ" class="screen panel">
+    <section id="champ" class="screen panel setup21">
       <div class="panel-head">
-        <button class="btn ghost" data-go="home">← Back</button>
+        <button class="btn ghost back" data-go="home">← Back</button>
         <h2>Championship</h2>
         <button class="btn red start-head" id="champ-start">Start season</button>
       </div>
@@ -220,8 +258,8 @@
       </div>
       <div class="setup">
         <div class="setup-picks">
-          <div class="set-box"><h3>Calendar</h3><div class="pick" id="champ-trackpick" role="button" tabindex="0"></div></div>
-          <div class="set-box"><h3>Your driver</h3><div class="pick drv" id="champ-driverpick" role="button" tabindex="0"></div></div>
+          <div class="pick cal" id="champ-trackpick" role="button" tabindex="0"></div>
+          <div class="pick drv" id="champ-driverpick" role="button" tabindex="0" aria-label="Your driver: change"></div>
         </div>
         <div class="setup-opts">
           <div class="set-box">
@@ -231,26 +269,95 @@
               <label>Practice 2<select id="champ-p2"></select></label>
               <label>Practice 3<select id="champ-p3"></select></label>
               <label>Qualifying<select id="champ-quali"></select></label>
-              <label title="The race starts in the opposite order to qualifying: the fastest starts last">Reverse grid<select id="champ-reverse"><option value="0">Off</option><option value="1">On</option></select></label>
+              <label title="The race starts in the opposite order to qualifying: the fastest starts last">Reverse grid<select id="champ-reverse" class="as-switch"><option value="0">Off</option><option value="1">On</option></select></label>
               <label>Race<select id="champ-race"></select></label>
             </div>
-            <p class="note">Points: 25-18-15-12-10-8-6-4-2-1 for the top 10</p>
           </div>
-          <div class="set-box set-2">
-            <div><h3>Opponents</h3><div class="row"><input type="range" id="champ-ai" min="1" max="21" value="15"><span class="val" id="champ-ai-val">15</span></div>
-              <p class="note">The same rivals race you all season.</p></div>
-            <div><h3>AI difficulty</h3><div class="seg levels" id="champ-level">
-                <button data-v="easy">Easy</button><button data-v="medium" class="on">Medium</button><button data-v="hard">Hard</button><button data-v="extrahard">Extra hard</button><button data-v="expert">Expert</button>
-              </div>
-              <label class="check pace-check" title="Some teams are quicker than others, as in real F1, and now and then an underdog surprises. Your own car is never changed"><input type="checkbox" id="champ-teampace"> Team pace <span class="muted-inline">(off = all teams equal)</span></label></div>
+          <div class="set-box">
+            <h3>Opponents</h3>
+            <div class="opp-row">
+              <div class="opp-n"><input type="range" class="fill" id="champ-ai" min="1" max="21" value="15" aria-label="How many AI cars"><span class="val" id="champ-ai-val">15</span></div>
+              <div class="seg levels" id="champ-level" aria-label="AI difficulty"><button data-v="easy">Easy</button><button data-v="medium" class="on">Medium</button><button data-v="hard">Hard</button><button data-v="extrahard">Extra hard</button><button data-v="expert">Expert</button></div>
+            </div>
+            <label class="tog" title="Some teams are quicker than others, as in real F1, and now and then an underdog surprises. Your own car is never changed"><input type="checkbox" id="champ-teampace"><span class="t"><b>Team pace</b><span>Some teams are quicker, and now and then an underdog surprises</span></span></label>
           </div>
           <div class="set-box"><h3>Conditions</h3><div class="cond-box">
-                <label class="check" title="Right behind another car on a straight there is less air to push through: you go faster"><input type="checkbox" id="champ-draft"> Drafting <span class="muted-inline">(slipstream on the straights)</span></label>
-                <label class="check" title="Tyres wear out as you drive; in a race at least one pit stop is compulsory"><input type="checkbox" id="champ-tyres"> Tyre wear <span class="muted-inline">(and pit stops)</span></label>
-                <label class="check" title="Rain can come and go during a session, as it would at that track"><input type="checkbox" id="champ-weather"> Weather <span class="muted-inline">(off = always dry)</span></label>
-              </div></div>
+              <label class="tog" title="Right behind another car on a straight there is less air to push through: you go faster"><input type="checkbox" id="champ-draft"><span class="t"><b>Drafting</b><span>Slipstream on the straights</span></span></label>
+              <label class="tog" title="Tyres wear out as you drive; in a race at least one pit stop is compulsory"><input type="checkbox" id="champ-tyres"><span class="t"><b>Tyre wear</b><span>And pit stops</span></span></label>
+              <label class="tog" title="Rain can come and go during a session, as it would at that track"><input type="checkbox" id="champ-weather"><span class="t"><b>Weather</b><span>Rain can come and go</span></span></label>
+              <label class="tog" title="A hard hit breaks your front wing: about a second a lap slower until a new nose in the pits"><input type="checkbox" id="champ-damage"><span class="t"><b>Damage<em class="new">New</em></b><span>Big hits break your front wing</span></span></label>
+            </div></div>
         </div>
         <div class="start-bar"><button type="button" class="btn red big" data-start="champ-start">Start season</button></div>
+      </div>
+    </section>
+
+    <!-- CAREER MODE (version 21): a new career, the career's page between races, and the offers at the end of a season -->
+    <section id="cmode" class="screen panel cm">
+      <div class="panel-head">
+        <button class="btn ghost back" data-go="home">← Back</button>
+        <h2 id="cm-title">New career</h2>
+        <div class="cm-acts"><button class="btn" id="cm-standings">Standings</button><button class="btn red" id="cm-go">Start career</button></div>
+      </div>
+      <!-- a new career -->
+      <div class="cm-page cm-new" id="cm-new">
+        <div class="cm-col">
+          <h3 class="cm-h"><i>1</i>You</h3>
+          <div class="cm-opt on" id="cm-self">
+            <div class="cm-opt-h" id="cm-self-h" role="radio" tabindex="0" aria-checked="true"><span class="cm-radio"></span><b>Race as yourself</b></div>
+            <div class="cm-me">
+              <label class="cm-f cm-name">Name<input type="text" id="cm-name" maxlength="16" autocomplete="off"></label>
+              <label class="cm-f cm-num">Number<input type="text" id="cm-number" maxlength="2" inputmode="numeric" autocomplete="off"></label>
+              <label class="cm-f cm-country">Country<select id="cm-country"></select></label>
+            </div>
+          </div>
+          <div class="cm-opt" id="cm-real" role="radio" tabindex="0" aria-checked="false">
+            <div class="cm-opt-h"><span class="cm-radio"></span><b>Race as a real driver</b></div>
+            <p id="cm-real-p">Pick any driver from the grid. They start from the back too.</p>
+          </div>
+        </div>
+        <div class="cm-col">
+          <h3 class="cm-h"><i>2</i>Your first team</h3>
+          <p class="cm-p">Every career starts at one of the three slowest teams. Good results bring offers from better ones.</p>
+          <div class="cm-teams" id="cm-teams"></div>
+        </div>
+        <div class="cm-col">
+          <h3 class="cm-h"><i>3</i>Season</h3>
+          <div class="sf"><div class="sf-h">Races in a season</div><div class="seg cm-rounds" id="cm-rounds"><button data-v="8">8</button><button data-v="12">12</button><button data-v="16">16</button><button data-v="20">20</button><button data-v="24">24</button></div></div>
+          <div class="sf"><div class="sf-h">Difficulty</div><div class="seg levels" id="cm-level"><button data-v="easy">Easy</button><button data-v="medium">Medium</button><button data-v="hard">Hard</button><button data-v="extrahard">Extra hard</button><button data-v="expert">Expert</button></div></div>
+          <label class="tog"><input type="checkbox" id="cm-weather"><span class="t"><b>Weather</b><span>Rain can come and go</span></span></label>
+          <label class="tog"><input type="checkbox" id="cm-tyres"><span class="t"><b>Tyre wear</b><span>And pit stops</span></span></label>
+          <label class="tog"><input type="checkbox" id="cm-damage"><span class="t"><b>Damage</b><span>Big hits break your front wing</span></span></label>
+          <p class="cm-note">Team pace is always on in a career: your car is as quick as your team. Every weekend is qualifying (2 laps) and a 5-lap race.</p>
+        </div>
+      </div>
+      <!-- the career's page between races -->
+      <div class="cm-page cm-hub hidden" id="cm-hub">
+        <div class="cm-card cm-you">
+          <div class="cm-you-top"><canvas class="cm-car" id="cm-you-car"></canvas><div><small id="cm-you-sub"></small><b id="cm-you-name"></b></div></div>
+          <div class="cm-pos"><b id="cm-pos">P–</b><span id="cm-pos-sub"></span></div>
+          <div class="cm-h2h"><b id="cm-h2h-t"></b><div id="cm-h2h"></div></div>
+          <button type="button" class="btn small ghost cm-over" id="cm-over">New career</button>
+        </div>
+        <div class="cm-card cm-next">
+          <div class="cm-next-top"><b id="cm-next-t"></b><span id="cm-next-then"></span></div>
+          <canvas class="cm-map" id="cm-map"></canvas>
+          <div class="cm-next-name"><b id="cm-next-name"></b><span class="tflag" id="cm-next-flag"></span></div>
+          <div class="cm-strip" id="cm-strip"></div>
+        </div>
+        <div class="cm-card cm-goals">
+          <h3>Team goals</h3>
+          <div id="cm-goals"></div>
+          <div class="cm-rep">
+            <span class="cm-rep-t">Your name in the paddock</span>
+            <div class="cm-rep-bar"><i id="cm-rep-fill"></i><em class="m1" title="Midfield teams make offers from here">Midfield offers</em><em class="m2" title="Top teams make offers from here">Top teams</em><b id="cm-rep-you">You</b></div>
+          </div>
+        </div>
+      </div>
+      <!-- the offers at the end of a season -->
+      <div class="cm-page cm-offers hidden" id="cm-offers">
+        <div class="cm-off-top"><b id="cm-off-t"></b><span id="cm-off-sub"></span></div>
+        <div class="cm-off-list" id="cm-off-list"></div>
       </div>
     </section>
 
@@ -339,21 +446,22 @@
             <label class="span2">Mode<select id="set-mode"><option value="single">Single race weekend</option><option value="champ">Championship (a season of races)</option></select></label>
             <div class="lobby-cal span2" id="lobby-cal">
               <div class="cal-head">Calendar <span id="lobby-cal-n"></span><span class="cal-btns mini" id="lobby-cal-btns"><button type="button" class="btn small" id="lobby-cal-all" title="Every track of the 2026 calendar, in order">2026 calendar</button><button type="button" class="btn small" id="lobby-cal-2027" title="The 24 races of the 2027 calendar, in order">2027 calendar</button><button type="button" class="btn small ghost" id="lobby-cal-none">Clear all</button></span></div>
-              <div class="pick lobby-pick" id="lobby-calpick" role="button" tabindex="0"></div>
+              <div class="pick lobby-pick cal" id="lobby-calpick" role="button" tabindex="0"></div>
             </div>
             <div class="span2 lobby-track" id="set-track-wrap"><span class="lt-head">Track</span><div class="pick lobby-pick" id="lobby-trackpick" role="button" tabindex="0"></div><select id="set-track" class="hidden" aria-hidden="true" tabindex="-1"></select></div>
-            <label>Practice 1<select id="set-p1"></select></label>
-            <label>Practice 2<select id="set-p2"></select></label>
-            <label>Practice 3<select id="set-p3"></select></label>
-            <label>Qualifying laps<select id="set-quali"></select></label>
-            <label title="The race starts in the opposite order to qualifying: the fastest starts last">Reverse grid<select id="set-reverse"><option value="0">Off</option><option value="1">On</option></select></label>
-            <label>Race laps<select id="set-race"></select></label>
-            <label>AI cars<select id="set-ai"></select></label>
+            <label>Practice 1<select id="set-p1" class="as-step"></select></label>
+            <label>Practice 2<select id="set-p2" class="as-step"></select></label>
+            <label>Practice 3<select id="set-p3" class="as-step"></select></label>
+            <label>Qualifying laps<select id="set-quali" class="as-step"></select></label>
+            <label title="The race starts in the opposite order to qualifying: the fastest starts last">Reverse grid<select id="set-reverse" class="as-switch"><option value="0">Off</option><option value="1">On</option></select></label>
+            <label>Race laps<select id="set-race" class="as-step"></select></label>
+            <label>AI cars<select id="set-ai" class="as-step"></select></label>
             <label>AI difficulty<select id="set-level"><option value="easy">Easy</option><option value="medium">Medium</option><option value="hard">Hard</option><option value="extrahard">Extra hard</option><option value="expert">Expert</option></select></label>
-            <label title="Slipstream: right behind another car on a straight you go faster">Drafting<select id="set-draft"><option value="1">On</option><option value="0">Off</option></select></label>
-            <label title="Tyres wear out; in a race at least one pit stop is compulsory">Tyre wear<select id="set-tyres"><option value="1">On</option><option value="0">Off</option></select></label>
-            <label class="span2" title="Rain can come and go during a session">Weather<select id="set-weather"><option value="1">On (changing weather)</option><option value="0">Off (always dry)</option></select></label>
-            <label class="span2" title="Some teams are quicker than others, as in real F1, and now and then an underdog surprises. Players' cars are never changed">Team pace<select id="set-teampace"><option value="0">Off (all teams equal)</option><option value="1">On (some teams quicker)</option></select></label>
+            <label title="Slipstream: right behind another car on a straight you go faster">Drafting<select id="set-draft" class="as-switch"><option value="0">Off</option><option value="1">On</option></select></label>
+            <label title="Tyres wear out; in a race at least one pit stop is compulsory">Tyre wear<select id="set-tyres" class="as-switch"><option value="0">Off</option><option value="1">On</option></select></label>
+            <label title="Rain can come and go during a session">Weather<select id="set-weather" class="as-switch"><option value="0">Off</option><option value="1">On</option></select></label>
+            <label title="Some teams are quicker than others, as in real F1, and now and then an underdog surprises. Players' cars are never changed">Team pace<select id="set-teampace" class="as-switch"><option value="0">Off</option><option value="1">On</option></select></label>
+            <label title="A hard hit breaks a front wing: about a second a lap slower until a new nose in the pits">Damage<select id="set-damage" class="as-switch"><option value="0">Off</option><option value="1">On</option></select></label>
           </div>
           <button class="btn red big" id="lobby-start">Start qualifying</button>
           <div class="waiting" id="lobby-waiting">Waiting for the host to start…</div>
@@ -368,46 +476,49 @@
     <!-- RESULTS -->
     <section id="results" class="screen panel">
       <div class="panel-head">
-        <span></span>
+        <button class="btn ghost back" id="results-menu">← Menu</button>
         <h2 id="results-title">Results</h2>
-        <span></span>
-      </div>
-      <div class="results-wrap">
-        <div class="race-stats hidden" id="race-stats"></div>
-        <table class="results" id="results-table">
-          <thead><tr><th>Pos</th><th>Driver</th><th>Team</th><th class="r">Time / Gap</th><th class="r">Best lap</th><th class="r">Laps</th><th class="race-col ty-col" title="Tyres used, in order">Tyres</th><th class="r race-col grid-col" id="results-grid-head">Grid</th><th class="r race-col" title="Overtakes">Overtakes</th><th class="r pts-col">Pts</th></tr></thead>
-          <tbody id="results-body"></tbody>
-        </table>
-      </div>
-      <div class="results-foot">
-        <span id="results-note"></span>
         <div class="foot-btns">
-          <button type="button" class="btn ghost msg-open hidden" id="results-msg">Messages</button>
-          <button class="btn ghost" id="results-menu">Back to menu</button>
+          <button type="button" class="btn msg-open hidden" id="results-msg">Messages</button>
           <button class="btn" id="results-replay" type="button"><span class="rp-tri" aria-hidden="true"></span>Watch replay</button>
           <button class="btn" id="results-restart">Restart weekend</button>
-          <button class="btn red" id="results-standings">Championship standings</button>
           <button class="btn" id="results-again">Race again</button>
+          <button class="btn red" id="results-standings">Championship standings</button>
           <button class="btn red" id="results-next">Start the race</button>
           <button class="btn red" id="results-lobby">Back to lobby</button>
         </div>
       </div>
+      <div class="res-bar">
+        <div class="seg res-tabs hidden" id="res-tabs" role="tablist" aria-label="Results and race charts">
+          <button type="button" role="tab" data-v="table" class="on" aria-selected="true">Results</button><button type="button" role="tab" data-v="pos" aria-selected="false">Positions</button><button type="button" role="tab" data-v="gap" aria-selected="false">Gaps</button><button type="button" role="tab" data-v="lt" aria-selected="false">Lap times</button>
+        </div>
+        <span id="results-note"></span>
+      </div>
+      <div class="results-wrap" id="results-wrap">
+        <div class="race-stats hidden" id="race-stats"></div>
+        <table class="results res21" id="results-table">
+          <thead id="results-head"></thead>
+          <tbody id="results-body"></tbody>
+        </table>
+      </div>
+      <div class="res-chart hidden" id="res-chart"></div>
     </section>
 
-    <!-- PODIUM: after a race, before the results -->
-    <section id="podium" class="screen panel">
-      <div class="panel-head"><span></span><h2 id="podium-title">Podium</h2><span></span></div>
-      <div class="podium-wrap"><div class="podium" id="podium-steps"></div></div>
-      <div class="results-foot"><span id="podium-note"></span><div class="foot-btns"><button class="btn" id="podium-next">Results</button></div></div>
+    <!-- PODIUM: after a race, before the results (version 21: confetti, the winner's colours) -->
+    <section id="podium" class="screen">
+      <div class="pd-confetti" id="podium-confetti" aria-hidden="true"></div>
+      <div class="pd-top"><small id="podium-sub"></small><b id="podium-title">Podium</b></div>
+      <div class="pd-stage" id="podium-steps"></div>
+      <div class="pd-bar"><div class="pd-note" id="podium-note"></div><button class="btn red" id="podium-next">Results</button></div>
     </section>
   </div>
 
   <!-- PAUSE -->
   <div id="pause" class="modal hidden">
-    <div class="modal-box">
+    <div class="modal-box pause-box">
       <h2>Paused</h2>
       <p class="muted" id="pause-note"></p>
-      <button class="btn red big" id="pause-resume">Resume</button>
+      <button class="btn red big" id="pause-resume">Resume<kbd class="key-only" aria-hidden="true">P</kbd></button>
       <button class="btn" data-act="settings">Settings</button>
       <button class="btn touch-only" id="pause-fs">Full screen</button>
       <button class="btn" id="pause-restart">Restart</button>
@@ -421,7 +532,7 @@
   <div id="whatsnew" class="modal hidden">
     <div class="modal-box wn-box" role="dialog" aria-labelledby="wn-title">
       <div class="wn-tag">What's new</div>
-      <h2 id="wn-title">Version 20</h2>
+      <h2 id="wn-title">Version 21.0</h2>
       <ul id="wn-list"></ul>
       <button class="btn red big" id="wn-ok">Got it</button>
     </div>
@@ -453,6 +564,11 @@
       <div class="busy-sub">The other drivers are completing their laps</div>
       <div class="busy-bar"><span id="busy-fill"></span></div>
     </div>
+  </div>
+
+  <!-- online (version 21): the connection dropped - the server keeps your car for 30 s while the game reconnects -->
+  <div id="netlost" class="hidden" role="status">
+    <div class="netlost-box"><span class="netlost-spin" aria-hidden="true"></span><div><b>Connection lost</b><small>Reconnecting… your car is kept for 30 seconds</small></div></div>
   </div>
 
   <!-- online championship: paused until the host comes back -->
@@ -506,8 +622,24 @@
       <!-- (every tab is as tall as the tallest one, so the window keeps its size when you switch: see main.js) -->
       <div class="set-pages" id="set-pages">
         <div class="set-page" id="set-page-driving" data-tab="driving" role="tabpanel" aria-labelledby="set-tab-driving">
+          <div class="seg drv-mode" id="drv-mode"><button type="button" data-v="keys">Keyboard</button><button type="button" data-v="pad">Controller</button></div>
+          <!-- (version 21) a controller: change the driving buttons, the steering and vibration -->
+          <div class="drv-pad hidden" id="drv-pad">
+            <div class="pad-top"><div class="seg pad-kind" id="pad-kind"><button type="button" data-v="ps">PlayStation</button><button type="button" data-v="xbox">Xbox</button></div></div>
+            <div class="pad-h"><b>Controller settings</b><span id="pad-hint">Click a button to change it</span></div>
+            <div class="pad-cols">
+              <div class="pad-col"><h4>Driving</h4><div id="pad-drive"></div>
+                <label class="slider pad-steer"><span class="slider-title">Steering</span><span class="sl-row"><input type="range" class="fill" id="pad-steer" min="1" max="9" step="1"><b id="pad-steer-val">Normal</b></span></label>
+                <button type="button" class="btn small" id="pad-reset">Reset buttons</button>
+              </div>
+              <div class="pad-col"><h4>Menus</h4><div id="pad-menus"></div><h4>Replay</h4><div id="pad-replay"></div>
+                <div class="pad-vib"><span>Vibration</span><div class="seg" id="pad-vibrate"><button type="button" data-v="on">On</button><button type="button" data-v="off">Off</button></div></div>
+              </div>
+            </div>
+          </div>
+          <div class="drv-keys" id="drv-keys">
           <label class="slider key-only"><span class="slider-title">Steering sensitivity <b id="set-steer-val">5</b></span>
-            <input type="range" id="set-steer" min="1" max="15" step="1">
+            <input type="range" class="fill" id="set-steer" min="1" max="15" step="1">
             <span class="hint-row"><span>Gentle</span><span>Quick</span></span>
           </label>
           <label class="touch-only">Steering on the screen
@@ -521,7 +653,7 @@
             </div>
           </label>
           <label class="slider touch-only"><span class="slider-title">Touch steering sensitivity <b id="set-touch-val">5</b></span>
-            <input type="range" id="set-touch" min="1" max="10" step="1">
+            <input type="range" class="fill" id="set-touch" min="1" max="10" step="1">
             <span class="hint-row"><span id="set-touch-lo">Gentle</span><span id="set-touch-hi">Quick</span></span>
           </label>
           <p class="note touch-only" id="set-touch-note"></p>
@@ -530,45 +662,33 @@
             <div class="keys-grid" id="keys-grid"></div>
             <p class="note" id="keys-note">Click a key, then press the new one. Each action can have two keys.</p>
           </div>
+          </div>
         </div>
         <div class="set-page" id="set-page-view" data-tab="view" role="tabpanel" aria-labelledby="set-tab-view">
-          <label>Camera
-            <div class="seg" id="set-camera">
-              <button data-v="rotate">Rotate with car</button><button data-v="fixed">Fixed (north up)</button>
-            </div>
-          </label>
-          <label><span>Camera distance <span class="muted-inline key-only">(press C while driving)</span></span>
-            <div class="seg" id="set-zoom">
-              <button data-v="close">Close</button><button data-v="normal">Normal</button><button data-v="far">Far</button>
-            </div>
-          </label>
-          <label>Graphics
-            <div class="seg" id="set-graphics">
-              <button data-v="auto">Auto</button><button data-v="sharp">High</button><button data-v="light">Low</button>
-            </div>
-          </label>
+          <div class="sf"><div class="sf-h">Camera</div>
+            <div class="seg" id="set-camera"><button data-v="rotate">Rotate with car</button><button data-v="fixed">Fixed, north up</button></div></div>
+          <div class="sf"><div class="sf-h">Camera distance <span class="sf-note key-only">Press C while driving</span></div>
+            <div class="seg" id="set-zoom"><button data-v="close">Close</button><button data-v="normal">Normal</button><button data-v="far">Far</button></div></div>
+          <div class="sf2">
+            <div class="sf"><div class="sf-h">Graphics</div><div class="seg" id="set-graphics"><button data-v="auto">Auto</button><button data-v="sharp">High</button><button data-v="light">Low</button></div></div>
+            <div class="sf"><div class="sf-h">Speed in</div><div class="seg" id="set-units"><button data-v="kmh">km/h</button><button data-v="mph">mph</button></div></div>
+          </div>
           <p class="note" id="set-graphics-note"></p>
-          <label>Speed shown in
-            <div class="seg" id="set-units">
-              <button data-v="kmh">km/h</button><button data-v="mph">mph</button>
-            </div>
-          </label>
-          <label class="check"><input type="checkbox" id="set-labels"> Show driver names above cars</label>
-          <label class="check"><input type="checkbox" id="set-ghost"> Ghost car of your best lap (practice sessions)</label>
+          <div class="sf2">
+            <div class="sf"><div class="sf-h">Text size<em class="new">New</em></div><div class="seg" id="set-textsize"><button data-v="normal">Normal</button><button data-v="big">Bigger</button></div></div>
+            <div class="sf"><div class="sf-h">Colour-blind<em class="new">New</em></div><div class="seg" id="set-cb"><button data-v="off">Off</button><button data-v="on">On</button></div></div>
+          </div>
+          <label class="tog"><input type="checkbox" id="set-labels"><span class="t"><b>Driver names above cars</b></span></label>
+          <label class="tog"><input type="checkbox" id="set-ghost"><span class="t"><b>Ghost car of your best lap</b><span>In practice sessions</span></span></label>
         </div>
         <div class="set-page" id="set-page-sound" data-tab="sound" role="tabpanel" aria-labelledby="set-tab-sound">
-          <label class="check"><input type="checkbox" id="set-mute"> Mute all sound (M)</label>
-          <label class="slider"><span class="slider-title">Master <b id="set-vol-master-val">80</b></span><input type="range" id="set-vol-master" min="0" max="100" step="5"></label>
-          <label class="slider"><span class="slider-title">Engines <b id="set-vol-engine-val">68</b></span><input type="range" id="set-vol-engine" min="0" max="100" step="5"></label>
-          <label class="slider"><span class="slider-title">Effects <b id="set-vol-effects-val">80</b></span><input type="range" id="set-vol-effects" min="0" max="100" step="5"></label>
-          <div class="engine-row">
-            <label for="set-engine">Your engine</label>
-            <div class="engine-ctrls">
-              <select id="set-engine"><option value="onboard">Onboard</option><option value="tv">TV camera</option></select>
-              <button type="button" class="btn" id="set-engine-test">▶ Test engine</button>
-            </div>
-          </div>
-          <p class="note">Onboard is the most realistic: your engine as heard in the car.</p>
+          <label class="tog"><input type="checkbox" id="set-mute"><span class="t"><b>Mute all sound</b><span class="key-only">Or press M</span></span></label>
+          <label class="slider vol"><span class="slider-title">Master</span><span class="sl-row"><input type="range" class="fill" id="set-vol-master" min="0" max="100" step="5"><b id="set-vol-master-val">80</b></span></label>
+          <label class="slider vol"><span class="slider-title">Engines</span><span class="sl-row"><input type="range" class="fill" id="set-vol-engine" min="0" max="100" step="5"><b id="set-vol-engine-val">68</b></span></label>
+          <label class="slider vol"><span class="slider-title">Effects</span><span class="sl-row"><input type="range" class="fill" id="set-vol-effects" min="0" max="100" step="5"><b id="set-vol-effects-val">80</b></span></label>
+          <label class="tog"><input type="checkbox" id="set-menusnd"><span class="t"><b>Menu sounds<em class="new">New</em></b><span>Clicks and swishes in the menus</span></span></label>
+          <div class="sf"><div class="sf-h">Your engine</div>
+            <div class="eng-row"><div class="seg" id="set-engine"><button data-v="onboard">Onboard</button><button data-v="tv">TV camera</button></div><button type="button" class="btn" id="set-engine-test">▶ Test</button></div></div>
           <p class="note" id="set-engine-note"></p>
         </div>
         <div class="set-page" id="set-page-account" data-tab="account" role="tabpanel" aria-labelledby="set-tab-account"></div>
@@ -717,6 +837,7 @@
     </div>
   </div>
 
+  <script src="js/app.js"></script>
   <script src="/socket.io/socket.io.js"></script>
   <script src="/shared/data.js"></script>
   <script src="/shared/tracks.js"></script>
@@ -734,12 +855,14 @@
   <script src="js/backup.js"></script>
   <script src="js/render.js"></script>
   <script src="js/hud.js"></script>
+  <script src="js/charts.js"></script>
   <script src="js/touch.js"></script>
   <script src="js/dropdown.js"></script>
   <script src="js/pad.js"></script>
   <script src="js/replay.js"></script>
   <script src="js/game-local.js"></script>
   <script src="js/game-online.js"></script>
+  <script src="js/careermode.js"></script>
   <script src="js/main.js"></script>
 </body>
 </html>

@@ -109,6 +109,7 @@
       const G = this.tracks[id];
       // (the stored tiles only for the track in use now, ids[0]: their memory let go at once)
       if (G.tiles && id !== ids[0]) { G.tiles.drop(); G.tiles = null; }
+      if (G.tilesNext && id !== ids[0]) { G.tilesNext.drop(); G.tilesNext = null; }
       if (ids.indexOf(id) < 0) delete this.tracks[id];
     }
   };
@@ -598,7 +599,7 @@
     mc.scale(dpr, dpr);
     mc.lineJoin = 'round';
     const tracePath = function () { mc.beginPath(); for (let i = 0; i <= N; i += 3) { const k = i % N; const px = X[k] * sc + ox, py = Y[k] * sc + oy; if (i === 0) mc.moveTo(px, py); else mc.lineTo(px, py); } mc.closePath(); };
-    tracePath(); mc.strokeStyle = 'rgba(0,0,0,0.65)'; mc.lineWidth = 7; mc.stroke();
+    tracePath(); mc.strokeStyle = 'rgba(8,9,12,0.85)'; mc.lineWidth = 10; mc.stroke();      // (version 21: bolder, no box behind it)
     // the pit lane: a thinner grey road beside the track line. At this size the real gap (about 20 m) would
     // be lost under the track line, so the lane is pushed out a little (and the cars in it with it, see miniXY)
     let miniPit = null;
@@ -624,7 +625,7 @@
       pitPath(); mc.strokeStyle = '#a7b0ba'; mc.lineWidth = 2.2; mc.stroke();
       miniPit = { side: P.side, mapOff: mapOff };
     }
-    tracePath(); mc.strokeStyle = '#e9edf1'; mc.lineWidth = 3; mc.stroke();
+    tracePath(); mc.strokeStyle = '#e9edf1'; mc.lineWidth = 4; mc.stroke();
     // a bridge (Suzuka): the upper road drawn again on top, with dark edges, so it reads as an overpass
     if (T.bridge) {
       const up = T.bridge.up, mbr = function () {
@@ -1082,6 +1083,9 @@
      start lights; then, on the screen itself, the night shading, the rain and the name tags. */
   Renderer.prototype.drawMoving = function (frame, dt, G, T, vc, vr, wet, rain, ld) {
     const ctx = this.ctx, cam = this.cam, dpr = this.dpr, night = !!T.night;
+    // (version 21) the rain lights: on in the wet, flashing (each car's on its own beat)
+    this.rainLights = wet > 0.12 || rain > 0.15;
+    this.flashT = performance.now() / 1000;
     // cars (at a bridge: the cars underneath first, then the bridge, then everyone else)
     const cars = frame.cars, self = this;
     if (cars && cars.length) this.prepCars(cars);
@@ -1269,7 +1273,40 @@
      painted for the next one). wet, rain: the weather. On a wet track the wet pictures are laid over the dry ones, as
      much as the track is wet (wet 0..1): exactly the old picture's darker tint and tarmac. While rain is coming or the
      track is wet, the wet pictures are painted ahead too; when it has been dry for a while they are let go. */
-  Tiles.prototype.draw = function (ctx, wet, rain) {
+  /* Version 21: paint the tiles on the screen now (within budget ms) without laying any down - a new set getting ready
+     in the background (see drawTiles). true: all of them are ready. */
+  Tiles.prototype.prepare = function (wet, budget) {
+    const R = this.R, s = R.cam.z * R.dpr, TS = this.TS, t0 = performance.now();
+    if (this.epoch !== tileEpoch) { this.drop(); this.epoch = tileEpoch; }
+    const wa = wet > 0.02 ? Math.min(1, wet) : 0, needDry = wa < 0.999, needWet = wa > 0;
+    const ratio = function (l) { return s * TS / TILE_PX[l]; };
+    let l = this.lvl < 0 ? 0 : this.lvl;
+    while (l > 0 && ratio(l) > 1.1) l--;
+    while (l < 2 && ratio(l) < 0.66) l++;
+    let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+    for (let q = 0; q < 4; q++) {
+      const p = R.toWorld(q & 1 ? R.w : 0, q >> 1 ? R.h : 0);
+      if (p[0] < x0) x0 = p[0]; if (p[0] > x1) x1 = p[0]; if (p[1] < y0) y0 = p[1]; if (p[1] > y1) y1 = p[1];
+    }
+    let all = true;
+    for (let ix = Math.floor(x0 / TS); ix <= Math.floor(x1 / TS); ix++) {
+      for (let iy = Math.floor(y0 / TS); iy <= Math.floor(y1 / TS); iy++) {
+        if (!this.onScreen(ix, iy)) continue;
+        const t = this.get(ix, iy, true);
+        if ((!needDry || t.c[l]) && (!needWet || t.c[3 + l])) continue;
+        if (performance.now() - t0 > budget) { all = false; continue; }
+        if (needDry) this.ready(t, l, 0, false);
+        if (needWet) this.ready(t, l, 1, false);
+      }
+    }
+    this.n++;
+    return all;
+  };
+  Tiles.prototype.draw = function (ctx, wet, rain, paintMs) {
+    // ('hold': these tiles are only standing in while a new set is painted - keep the copies in use, no smaller or
+    // sharper ones made for the moment)
+    const hold = paintMs === 'hold';
+    if (hold) paintMs = undefined;
     const R = this.R, cam = R.cam, s = cam.z * R.dpr, TS = this.TS, t0 = performance.now();
     if (this.epoch !== tileEpoch) { this.drop(); this.epoch = tileEpoch; }
     const n = ++this.n;
@@ -1282,8 +1319,10 @@
     const ratio = function (l) { return s * TS / TILE_PX[l]; };
     let l = this.lvl;
     if (l < 0) l = 0;
-    while (l > 0 && ratio(l) > 1.1) l--;
-    while (l < 2 && ratio(l) < 0.66) l++;
+    if (!hold) {
+      while (l > 0 && ratio(l) > 1.1) l--;
+      while (l < 2 && ratio(l) < 0.66) l++;
+    }
     this.lvl = l;
     // the tiles in view
     let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
@@ -1309,10 +1348,11 @@
       if (needWet) this.ready(t, l, 1, true);
       if (lacks(t)) missing++;
     }
+    if (missing && paintMs === 0) return false;      // (only what it has: version 21, see drawTiles)
     if (missing) {
       // (a tile takes the page very little time to paint but the graphics chip some: six at a time at most, within
-      // 14 ms)
-      const cap = missing <= 4 || jumped ? Infinity : 14, most = missing > 6 && !jumped ? 6 : Infinity;
+      // 14 ms; version 21: while older tiles stand in, only paintMs each picture)
+      const cap = paintMs ? paintMs : missing <= 4 || jumped ? Infinity : 14, most = paintMs ? Infinity : missing > 6 && !jumped ? 6 : Infinity;
       let done = 0;
       for (let i = 0; i < vis.length && missing; i++) {
         const t = vis[i];
@@ -1360,8 +1400,8 @@
     }
     ctx.restore();
     this.stat.tiled++;
-    // paint ahead
-    this.ahead(l);
+    // paint ahead (not the tiles standing in while new ones are painted: version 21)
+    if (paintMs !== 0) this.ahead(l);
     if (this.bytes > this.limit()) this.evict();
     return true;
   };
@@ -1447,12 +1487,16 @@
     const smax = (this.camBase || this.cam.z) * this.dpr;
     const K = Math.pow(2, Math.floor(8 * Math.log2(smax / 0.97) + 1e-9) / 8);
     const key = K + (this.lite ? 'L' : '');
-    if (!G.tiles || G.tiles.key !== key) {
-      if (G.tiles) G.tiles.drop();
-      G.tiles = new Tiles(this, G, T, K, key);
-    }
+    // (version 21) a new sharpness (the camera distance changed - C - or the window's size): the tiles in use carry on
+    // (laid down a little bigger or smaller, and painted on as usual) while the new ones are painted in the background,
+    // a few each picture; they take over once every tile on the screen is ready. Up to version 20 all the tiles were
+    // thrown away at once and a whole screen of new ones painted in one picture: the jolt from far to close.
+    if (!G.tiles) G.tiles = new Tiles(this, G, T, K, key);
+    else if (G.tiles.key === key) { if (G.tilesNext) { G.tilesNext.drop(); G.tilesNext = null; } }
+    else if (!G.tilesNext || G.tilesNext.key !== key) { if (G.tilesNext) G.tilesNext.drop(); G.tilesNext = new Tiles(this, G, T, K, key); }
     try {
-      return G.tiles.draw(ctx, wet || 0, rain || 0);
+      if (G.tilesNext && G.tilesNext.prepare(wet || 0, 4)) { G.tiles.drop(); G.tiles = G.tilesNext; G.tilesNext = null; }
+      return G.tiles.draw(ctx, wet || 0, rain || 0, G.tilesNext ? 'hold' : undefined);
     } catch (err) {
       // (something went wrong: back to drawing the old way)
       console.error(err);
@@ -1977,9 +2021,10 @@
     for (let i = 2; i < pts.length; i += 2) ctx.lineTo(pts[i], pts[i + 1]);
     ctx.closePath();
   }
-  const BODY = [-2.05, -0.22, -1.5, -0.5, -0.6, -0.66, 0.25, -0.64, 0.65, -0.38, 1.25, -0.2, 2.45, -0.11, 2.62, -0.06, 2.62, 0.06, 2.45, 0.11, 1.25, 0.2, 0.65, 0.38, 0.25, 0.64, -0.6, 0.66, -1.5, 0.5, -2.05, 0.22];
-  const FLOOR = [-2.0, -0.62, -0.9, -0.74, 0.9, -0.62, 1.2, -0.3, 1.2, 0.3, 0.9, 0.62, -0.9, 0.74, -2.0, 0.62];
-  const COVER = [-2.12, -0.1, -0.4, -0.2, 0.3, -0.15, 0.3, 0.15, -0.4, 0.2, -2.12, 0.1];
+  // (version 21: the body narrows behind the sidepods - the "coke bottle")
+  const BODY = [-2.1, -0.2, -1.62, -0.3, -1.0, -0.5, -0.32, -0.67, 0.34, -0.66, 0.6, -0.47, 0.9, -0.25, 1.3, -0.17, 2.4, -0.1, 2.6, -0.05, 2.6, 0.05, 2.4, 0.1, 1.3, 0.17, 0.9, 0.25, 0.6, 0.47, 0.34, 0.66, -0.32, 0.67, -1.0, 0.5, -1.62, 0.3, -2.1, 0.2];
+  const FLOOR = [-2.05, -0.6, -0.9, -0.76, 0.95, -0.64, 1.22, -0.3, 1.22, 0.3, 0.95, 0.64, -0.9, 0.76, -2.05, 0.6];
+  const COVER = [-2.16, -0.085, -1.2, -0.13, -0.38, -0.21, 0.1, -0.19, 0.1, 0.19, -0.38, 0.21, -1.2, 0.13, -2.16, 0.085];
 
   /* Draws a car centred at (c.x, c.y) heading c.a in world metres: a soft shadow in the car's shape (offset fixed
      in world space, as if from the sun), the front wheels (they steer), then the rest of the car from a picture
@@ -2005,9 +2050,13 @@
       ctx.drawImage(ty, -0.4, -0.225, 0.8, 0.45);
       ctx.restore();
     }
-    const spr = carSprite(team, tc, drsOpen, L);
+    const spr = carSprite(team, tc, drsOpen, L, tcamOf(c), !!c.dmg);
     ctx.drawImage(spr, -CAR_X0, -CAR_HW, CAR_X0 + CAR_X1, 2 * CAR_HW);
-    if (this.night) {
+    if (this.rainLights && !c.garage && ((this.flashT * 4 + (c.id || 0) * 0.37) % 1) < 0.55) {
+      // the rain light, flashing (a glow made once, then just copied)
+      ctx.drawImage(rainGlow(), -2.84 - 0.95, -0.95, 1.9, 1.9);
+      ctx.fillStyle = '#ff3b30'; ctx.fillRect(-2.9, -0.1, 0.12, 0.2);
+    } else if (this.night) {
       // night races: the red rear light glows
       ctx.fillStyle = 'rgba(255,40,40,0.28)';
       ctx.beginPath(); ctx.arc(-2.72, 0, 0.75, 0, TAU); ctx.fill();
@@ -2050,19 +2099,37 @@
     g.clearRect(0, 0, 256, 256);                    // (keeps nothing: the picture can be let go later)
   }
   const sprites = {};
-  function carSprite(team, tc, drsOpen, L) {
-    const key = team.primary + team.secondary + team.accent + (team.split ? 's' : '') + (tc || '-') + (drsOpen ? 'd' : '');
+  function sprKey(team, tc, drsOpen, tcam, dmg) {
+    return team.primary + team.secondary + team.accent + (team.split ? 's' : '') + (tc || '-') + (drsOpen ? 'd' : '') + (tcam ? 'y' : '') + (dmg ? 'x' : '');
+  }
+  function carSprite(team, tc, drsOpen, L, tcam, dmg) {
+    const key = sprKey(team, tc, drsOpen, tcam, dmg);
     let set = sprites[key];
     if (!set) {
       const cv = document.createElement('canvas');
       cv.width = Math.ceil((CAR_X0 + CAR_X1) * SPR_K); cv.height = Math.ceil(2 * CAR_HW * SPR_K);
       const g = cv.getContext('2d');
       g.scale(SPR_K, SPR_K); g.translate(CAR_X0, CAR_HW);
-      drawCarLocal(g, team, 0, drsOpen, null, tc, true);
+      drawCarLocal(g, team, 0, drsOpen, null, tc, true, { tcam: tcam ? 'y' : '', dmg: dmg });
       warmPicture(cv);
       set = sprites[key] = [cv];
     }
     return sprAt(set, L || 0);
+  }
+  /* The camera on the airbox (version 21): yellow on a team's second car, as in F1 (tells team-mates apart). */
+  const secondCar = {};
+  F1.TEAMS.forEach(function (t) { const ds = F1.DRIVERS.filter(function (d) { return d.team === t.id; }); if (ds[1]) secondCar[ds[1].id] = true; });
+  function tcamOf(c) { return !!(c.code && secondCar[c.code]); }
+  /* The rain light's glow (made once). */
+  let rainGlowCv = null;
+  function rainGlow() {
+    if (rainGlowCv) return rainGlowCv;
+    const cv = document.createElement('canvas'); cv.width = cv.height = 64;
+    const g = cv.getContext('2d'), rg = g.createRadialGradient(32, 32, 1, 32, 32, 32);
+    rg.addColorStop(0, 'rgba(255,60,50,0.62)'); rg.addColorStop(1, 'rgba(255,40,40,0)');
+    g.fillStyle = rg; g.fillRect(0, 0, 64, 64);
+    rainGlowCv = cv;
+    return cv;
   }
   /* Every car's pictures it may need next, made in quiet moments, two at most each picture: with the DRS wing open and
      shut, at the size in use and the next one up and down (the camera zooms). The wing opening used to make its
@@ -2073,20 +2140,20 @@
     for (let i = 0; i < cars.length; i++) {
       const c = cars[i];
       if (c.ghost || c.replay || !c.team) continue;
-      const tc = c.tyreC && F1.TYRES[c.tyreC] ? F1.TYRES[c.tyreC].col : null, m = memo.get(c.id);
-      if (m && m.tc === tc && m.L === L && m.team === c.team) continue;          // (this car's are ready)
+      const tc = c.tyreC && F1.TYRES[c.tyreC] ? F1.TYRES[c.tyreC].col : null, m = memo.get(c.id), y = tcamOf(c), x = !!c.dmg;
+      if (m && m.tc === tc && m.L === L && m.team === c.team && m.x === x) continue;          // (this car's are ready)
       let all = true;
       for (let d = 0; d < 2; d++) {
-        const key = c.team.primary + c.team.secondary + c.team.accent + (c.team.split ? 's' : '') + (tc || '-') + (d ? 'd' : '');
+        const key = sprKey(c.team, tc, !!d, y, x);
         for (let k = Math.max(0, L - 1); k <= Math.min(SPR_KS.length - 1, L + 1); k++) {
           const set = sprites[key];
           if (set && set[k]) continue;
           if (made >= 2 || performance.now() - t0 > 4) { all = false; continue; }
-          carSprite(c.team, tc, !!d, k);
+          carSprite(c.team, tc, !!d, k, y, x);
           made++;
         }
       }
-      if (all) memo.set(c.id, { tc: tc, L: L, team: c.team });
+      if (all) memo.set(c.id, { tc: tc, L: L, team: c.team, x: x });
       if (made >= 2) return;
     }
   };
@@ -2137,9 +2204,12 @@
   // a tyre from above: rounded, darker at the edges, a coloured band on each sidewall (the compound)
   function tyreShape(ctx, x, y, w, h, col) {
     const g = ctx.createLinearGradient(0, y, 0, y + h);
-    g.addColorStop(0, '#141416'); g.addColorStop(0.5, '#38383c'); g.addColorStop(1, '#141416');
-    ctx.fillStyle = g; rrectPath(ctx, x, y, w, h, 0.09); ctx.fill();
-    ctx.strokeStyle = 'rgba(0,0,0,0.7)'; ctx.lineWidth = 0.03; ctx.stroke();
+    g.addColorStop(0, '#121214'); g.addColorStop(0.5, '#3c3c41'); g.addColorStop(1, '#121214');
+    ctx.fillStyle = g; rrectPath(ctx, x, y, w, h, 0.1); ctx.fill();
+    ctx.strokeStyle = 'rgba(0,0,0,0.75)'; ctx.lineWidth = 0.03; ctx.stroke();
+    // (version 21) faint lines across the tread
+    ctx.strokeStyle = 'rgba(255,255,255,0.07)'; ctx.lineWidth = 0.025;
+    ctx.beginPath(); for (let i = 1; i < 6; i++) { const xx = x + w * i / 6; ctx.moveTo(xx, y + 0.06); ctx.lineTo(xx, y + h - 0.06); } ctx.stroke();
     if (col) {
       ctx.fillStyle = col;
       ctx.fillRect(x + 0.1, y + 0.025, w - 0.2, 0.055); ctx.fillRect(x + 0.1, y + h - 0.08, w - 0.2, 0.055);
@@ -2147,33 +2217,42 @@
   }
 
   /* The car in its own frame (metres, nose along +x). tc = the tyre colour (sidewall bands) or null;
-     noFront: leave out the front tyres (drawCar draws them, turned with the steering). */
-  function drawCarLocal(ctx, team, delta, drsOpen, tyreC, tc, noFront) {
+     noFront: leave out the front tyres (drawCar draws them, turned with the steering).
+     Version 21: a more detailed car (the same size and shape on the track): the body narrowing behind the sidepods,
+     the undercut in shadow and a light down the sidepod, a stripe in the team's third colour, mirrors, the airbox with
+     its camera (black on the team's first car, yellow on the second: tells team-mates apart), the diffuser, the beam
+     wing, tread lines on the tyres and the rain light. o.tcam: 'y' = yellow camera; o.dmg: the front wing broken. */
+  function drawCarLocal(ctx, team, delta, drsOpen, tyreC, tc, noFront, o) {
+    o = o || {};
     if (tc === undefined) tc = tyreC && F1.TYRES[tyreC] ? F1.TYRES[tyreC].col : null;
-    // rear tyres
+    // rear and front tyres
     tyreShape(ctx, -2.34, -0.97, 0.78, 0.44, tc);
     tyreShape(ctx, -2.34, 0.53, 0.78, 0.44, tc);
-    // front tyres (steer)
     if (!noFront) for (const sy of [-0.77, 0.77]) {
       ctx.save(); ctx.translate(1.55, sy); ctx.rotate(delta * 1.6);
       tyreShape(ctx, -0.35, -0.17, 0.7, 0.34, tc);
       ctx.restore();
     }
-    // suspension arms
-    ctx.strokeStyle = '#3a3a3d'; ctx.lineWidth = 0.055; ctx.lineCap = 'round';
+    // suspension: the front arms in two pairs, the rear ones
+    ctx.strokeStyle = '#46464b'; ctx.lineWidth = 0.05; ctx.lineCap = 'round';
     ctx.beginPath();
-    ctx.moveTo(1.2, -0.22); ctx.lineTo(1.55, -0.62); ctx.moveTo(1.2, 0.22); ctx.lineTo(1.55, 0.62);
-    ctx.moveTo(1.0, -0.3); ctx.lineTo(1.5, -0.62); ctx.moveTo(1.0, 0.3); ctx.lineTo(1.5, 0.62);
-    ctx.moveTo(-1.6, -0.4); ctx.lineTo(-1.95, -0.55); ctx.moveTo(-1.6, 0.4); ctx.lineTo(-1.95, 0.55);
+    ctx.moveTo(1.18, -0.2); ctx.lineTo(1.55, -0.62); ctx.moveTo(1.18, 0.2); ctx.lineTo(1.55, 0.62);
+    ctx.moveTo(0.95, -0.3); ctx.lineTo(1.5, -0.62); ctx.moveTo(0.95, 0.3); ctx.lineTo(1.5, 0.62);
+    ctx.moveTo(-1.62, -0.32); ctx.lineTo(-1.95, -0.55); ctx.moveTo(-1.62, 0.32); ctx.lineTo(-1.95, 0.55);
+    ctx.moveTo(-1.85, -0.26); ctx.lineTo(-2.05, -0.55); ctx.moveTo(-1.85, 0.26); ctx.lineTo(-2.05, 0.55);
     ctx.stroke();
-    // floor, with a lighter edge
-    ctx.fillStyle = '#18181a'; poly(ctx, FLOOR); ctx.fill();
-    ctx.strokeStyle = '#2e2e33'; ctx.lineWidth = 0.05; ctx.stroke();
-    // body: rounded across its width (light along the top, darker down the sides)
+    // the floor with its edge, and the diffuser between the rear wheels
+    ctx.fillStyle = '#131315'; poly(ctx, FLOOR); ctx.fill();
+    ctx.strokeStyle = 'rgba(255,255,255,0.1)'; ctx.lineWidth = 0.035; ctx.stroke();
+    ctx.fillStyle = '#0c0c0e'; ctx.fillRect(-2.32, -0.47, 0.36, 0.94);
+    ctx.strokeStyle = '#2c2c31'; ctx.lineWidth = 0.03; ctx.beginPath();
+    for (const yy of [-0.33, -0.12, 0.12, 0.33]) { ctx.moveTo(-2.32, yy); ctx.lineTo(-1.98, yy); }
+    ctx.stroke();
+    // the body, rounded across its width (light along the top, darker down the sides)
     const bodyGrad = function (col) {
-      const g = ctx.createLinearGradient(0, -0.66, 0, 0.66);
-      g.addColorStop(0, shadeHex(col, 0.52)); g.addColorStop(0.28, shadeHex(col, 0.92)); g.addColorStop(0.5, shadeHex(col, 1.1));
-      g.addColorStop(0.72, shadeHex(col, 0.92)); g.addColorStop(1, shadeHex(col, 0.52));
+      const g = ctx.createLinearGradient(0, -0.68, 0, 0.68);
+      g.addColorStop(0, shadeHex(col, 0.5)); g.addColorStop(0.26, shadeHex(col, 0.92)); g.addColorStop(0.5, shadeHex(col, 1.12));
+      g.addColorStop(0.74, shadeHex(col, 0.92)); g.addColorStop(1, shadeHex(col, 0.5));
       return g;
     };
     ctx.fillStyle = bodyGrad(team.primary); poly(ctx, BODY); ctx.fill();
@@ -2182,36 +2261,78 @@
       ctx.fillStyle = bodyGrad(team.secondary); poly(ctx, BODY); ctx.fill();
       ctx.restore();
     }
-    // sidepod inlets
-    ctx.fillStyle = 'rgba(0,0,0,0.55)';
-    ctx.beginPath(); ctx.ellipse(0.2, -0.55, 0.16, 0.07, 0.35, 0, TAU); ctx.ellipse(0.2, 0.55, 0.16, 0.07, -0.35, 0, TAU); ctx.fill();
-    // engine cover in the second colour, also rounded
+    // the sidepods: the undercut in shadow, a light down the ramp, the stripe in the team's third colour
+    ctx.save(); poly(ctx, BODY); ctx.clip();
+    for (const sd of [-1, 1]) {
+      const ug = ctx.createLinearGradient(0, sd * 0.7, 0, sd * 0.36);
+      ug.addColorStop(0, 'rgba(0,0,0,0.5)'); ug.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = ug; ctx.fillRect(-1.7, Math.min(sd * 0.7, sd * 0.36), 2.4, 0.34);
+    }
+    ctx.lineCap = 'round';
+    ctx.strokeStyle = 'rgba(255,255,255,0.24)'; ctx.lineWidth = 0.065;
+    ctx.beginPath(); ctx.moveTo(0.28, -0.46); ctx.quadraticCurveTo(-0.6, -0.48, -1.55, -0.25); ctx.moveTo(0.28, 0.46); ctx.quadraticCurveTo(-0.6, 0.48, -1.55, 0.25); ctx.stroke();
+    ctx.strokeStyle = team.accent; ctx.lineWidth = 0.055;
+    ctx.beginPath(); ctx.moveTo(0.18, -0.6); ctx.quadraticCurveTo(-0.7, -0.6, -1.75, -0.24); ctx.moveTo(0.18, 0.6); ctx.quadraticCurveTo(-0.7, 0.6, -1.75, 0.24); ctx.stroke();
+    ctx.restore();
+    ctx.fillStyle = 'rgba(0,0,0,0.62)';
+    ctx.beginPath(); ctx.ellipse(0.32, -0.56, 0.13, 0.065, 0.45, 0, TAU); ctx.ellipse(0.32, 0.56, 0.13, 0.065, -0.45, 0, TAU); ctx.fill();
+    // the engine cover in the second colour; the airbox behind the driver's head with its camera on top
     const cov = team.split ? team.accent : team.secondary;
     const cg = ctx.createLinearGradient(0, -0.22, 0, 0.22);
-    cg.addColorStop(0, shadeHex(cov, 0.62)); cg.addColorStop(0.5, shadeHex(cov, 1.08)); cg.addColorStop(1, shadeHex(cov, 0.62));
+    cg.addColorStop(0, shadeHex(cov, 0.6)); cg.addColorStop(0.5, shadeHex(cov, 1.1)); cg.addColorStop(1, shadeHex(cov, 0.6));
     ctx.fillStyle = cg; poly(ctx, COVER); ctx.fill();
-    // a shine along the top of the nose and the engine cover
-    ctx.strokeStyle = 'rgba(255,255,255,0.26)'; ctx.lineWidth = 0.06;
-    ctx.beginPath(); ctx.moveTo(1.3, 0); ctx.lineTo(2.45, 0); ctx.moveTo(-0.5, 0); ctx.lineTo(-1.9, 0); ctx.stroke();
-    ctx.strokeStyle = 'rgba(0,0,0,0.4)'; ctx.lineWidth = 0.035; poly(ctx, BODY); ctx.stroke();
-    // front wing: main plane and flap, swept back at the tips, with end plates
+    ctx.strokeStyle = 'rgba(0,0,0,0.35)'; ctx.lineWidth = 0.03; ctx.stroke();
+    ctx.fillStyle = '#0b0b0d'; ctx.beginPath(); ctx.ellipse(0.0, 0, 0.11, 0.1, 0, 0, TAU); ctx.fill();
+    ctx.fillStyle = o.tcam === 'y' ? '#e2ff1f' : '#111113'; ctx.strokeStyle = 'rgba(255,255,255,0.35)'; ctx.lineWidth = 0.02;
+    rrectPath(ctx, -0.34, -0.085, 0.36, 0.17, 0.05); ctx.fill(); ctx.stroke();
+    // a shine down the nose and the cover; the nose tip in the third colour
+    ctx.strokeStyle = 'rgba(255,255,255,0.28)'; ctx.lineWidth = 0.055;
+    ctx.beginPath(); ctx.moveTo(1.3, 0); ctx.lineTo(2.35, 0); ctx.moveTo(-0.5, 0); ctx.lineTo(-1.95, 0); ctx.stroke();
+    ctx.fillStyle = team.accent;
+    ctx.beginPath(); ctx.moveTo(2.32, -0.105); ctx.lineTo(2.6, -0.05); ctx.lineTo(2.6, 0.05); ctx.lineTo(2.32, 0.105); ctx.closePath(); ctx.fill();
+    ctx.strokeStyle = 'rgba(0,0,0,0.42)'; ctx.lineWidth = 0.032; poly(ctx, BODY); ctx.stroke();
+    // mirrors
+    ctx.strokeStyle = '#2a2a2e'; ctx.lineWidth = 0.035;
+    ctx.beginPath(); ctx.moveTo(0.72, -0.3); ctx.lineTo(0.78, -0.5); ctx.moveTo(0.72, 0.3); ctx.lineTo(0.78, 0.5); ctx.stroke();
+    ctx.fillStyle = '#0e0e10'; ctx.beginPath(); ctx.ellipse(0.78, -0.54, 0.06, 0.12, 0, 0, TAU); ctx.ellipse(0.78, 0.54, 0.06, 0.12, 0, 0, TAU); ctx.fill();
+    ctx.fillStyle = shadeHex(team.primary, 1.1); ctx.beginPath(); ctx.ellipse(0.79, -0.54, 0.035, 0.09, 0, 0, TAU); ctx.ellipse(0.79, 0.54, 0.035, 0.09, 0, 0, TAU); ctx.fill();
+    // the front wing: main plane and two flaps, end plates (a broken wing: the right half gone, a piece hanging off)
+    ctx.save();
+    if (o.dmg) {
+      ctx.beginPath(); ctx.moveTo(2.0, -1.2); ctx.lineTo(2.8, -1.2); ctx.lineTo(2.8, 0.1); ctx.lineTo(2.68, 0.16); ctx.lineTo(2.58, 0.04);
+      ctx.lineTo(2.48, 0.2); ctx.lineTo(2.38, 0.08); ctx.lineTo(2.2, 0.18); ctx.lineTo(2.0, 0.18); ctx.closePath(); ctx.clip();
+    }
     ctx.fillStyle = shadeHex(team.secondary, 0.95);
-    ctx.beginPath(); ctx.moveTo(2.66, -0.25); ctx.lineTo(2.66, 0.25); ctx.lineTo(2.56, 0.95); ctx.lineTo(2.36, 0.95); ctx.lineTo(2.44, 0.25); ctx.lineTo(2.44, -0.25); ctx.lineTo(2.36, -0.95); ctx.lineTo(2.56, -0.95); ctx.closePath(); ctx.fill();
-    ctx.fillStyle = '#151517'; ctx.fillRect(2.3, -0.9, 0.07, 1.8);
-    ctx.fillStyle = team.primary; ctx.fillRect(2.3, -0.98, 0.32, 0.06); ctx.fillRect(2.3, 0.92, 0.32, 0.06);
-    // rear wing (flap opens with DRS), end plates
-    ctx.fillStyle = shadeHex(team.primary, 0.85); ctx.fillRect(-2.74, -0.54, 0.22, 1.08);
-    ctx.fillStyle = drsOpen ? '#7CFF6B' : team.secondary; ctx.fillRect(drsOpen ? -2.46 : -2.52, -0.5, 0.15, 1.0);
-    ctx.fillStyle = '#0f0f10'; ctx.fillRect(-2.78, -0.58, 0.36, 0.07); ctx.fillRect(-2.78, 0.51, 0.36, 0.07);
-    // cockpit, helmet with visor, halo
-    ctx.fillStyle = '#0a0a0b'; ctx.beginPath(); ctx.ellipse(0.5, 0, 0.46, 0.25, 0, 0, TAU); ctx.fill();
+    ctx.beginPath(); ctx.moveTo(2.68, -0.22); ctx.lineTo(2.68, 0.22); ctx.lineTo(2.56, 0.96); ctx.lineTo(2.44, 0.96); ctx.lineTo(2.5, 0.22); ctx.lineTo(2.5, -0.22); ctx.lineTo(2.44, -0.96); ctx.lineTo(2.56, -0.96); ctx.closePath(); ctx.fill();
+    ctx.strokeStyle = shadeHex(team.primary, 1.0); ctx.lineWidth = 0.05;
+    ctx.beginPath(); ctx.moveTo(2.42, -0.92); ctx.quadraticCurveTo(2.4, -0.4, 2.44, -0.16); ctx.moveTo(2.42, 0.92); ctx.quadraticCurveTo(2.4, 0.4, 2.44, 0.16); ctx.stroke();
+    ctx.strokeStyle = team.accent; ctx.lineWidth = 0.04;
+    ctx.beginPath(); ctx.moveTo(2.34, -0.9); ctx.quadraticCurveTo(2.33, -0.45, 2.38, -0.2); ctx.moveTo(2.34, 0.9); ctx.quadraticCurveTo(2.33, 0.45, 2.38, 0.2); ctx.stroke();
+    ctx.fillStyle = '#121214'; ctx.fillRect(2.28, -1.0, 0.36, 0.07); ctx.fillRect(2.28, 0.93, 0.36, 0.07);
+    ctx.restore();
+    if (o.dmg) {
+      ctx.save(); ctx.translate(2.3, 0.62); ctx.rotate(0.55);
+      ctx.fillStyle = shadeHex(team.secondary, 0.8); ctx.fillRect(-0.05, -0.04, 0.24, 0.5);
+      ctx.fillStyle = '#121214'; ctx.fillRect(-0.06, 0.42, 0.3, 0.07);
+      ctx.restore();
+    }
+    // the rear wing: main plane, flap (light green with DRS open), end plates, the beam wing below; the rain light
+    ctx.fillStyle = '#18181b'; ctx.fillRect(-2.44, -0.4, 0.05, 0.8);
+    ctx.fillStyle = shadeHex(team.primary, 0.85); ctx.fillRect(-2.76, -0.55, 0.23, 1.1);
+    ctx.fillStyle = drsOpen ? '#7CFF6B' : team.secondary; ctx.fillRect(drsOpen ? -2.47 : -2.53, -0.51, 0.15, 1.02);
+    ctx.fillStyle = team.accent; ctx.fillRect(-2.76, -0.55, 0.23, 0.05); ctx.fillRect(-2.76, 0.5, 0.23, 0.05);
+    ctx.fillStyle = '#0f0f11'; ctx.fillRect(-2.8, -0.6, 0.4, 0.07); ctx.fillRect(-2.8, 0.53, 0.4, 0.07);
+    ctx.fillStyle = '#4a1414'; ctx.fillRect(-2.9, -0.1, 0.12, 0.2);
+    // the cockpit: the helmet with its visor, the halo
+    ctx.fillStyle = '#09090a'; ctx.beginPath(); ctx.ellipse(0.5, 0, 0.46, 0.25, 0, 0, TAU); ctx.fill();
     const hg = ctx.createRadialGradient(0.46, -0.05, 0.02, 0.42, 0, 0.17);
-    hg.addColorStop(0, shadeHex(team.accent, 1.35)); hg.addColorStop(1, shadeHex(team.accent, 0.8));
+    hg.addColorStop(0, shadeHex(team.accent, 1.35)); hg.addColorStop(1, shadeHex(team.accent, 0.78));
     ctx.fillStyle = hg; ctx.beginPath(); ctx.arc(0.42, 0, 0.16, 0, TAU); ctx.fill();
-    ctx.fillStyle = '#16181c'; ctx.fillRect(0.5, -0.09, 0.07, 0.18);
-    ctx.strokeStyle = '#4a4b50'; ctx.lineWidth = 0.075;
+    ctx.fillStyle = shadeHex(team.primary, 1.0); ctx.fillRect(0.3, -0.03, 0.12, 0.06);
+    ctx.fillStyle = '#16181c'; ctx.fillRect(0.5, -0.1, 0.07, 0.2);
+    ctx.strokeStyle = '#4c4d52'; ctx.lineWidth = 0.075;
     ctx.beginPath(); ctx.ellipse(0.47, 0, 0.36, 0.27, 0, -1.25, 1.25); ctx.moveTo(0.83, 0); ctx.lineTo(1.0, 0); ctx.stroke();
-    ctx.strokeStyle = 'rgba(255,255,255,0.18)'; ctx.lineWidth = 0.03;
+    ctx.strokeStyle = 'rgba(255,255,255,0.2)'; ctx.lineWidth = 0.03;
     ctx.beginPath(); ctx.ellipse(0.47, 0, 0.36, 0.27, 0, -1.0, -0.2); ctx.stroke();
     ctx.lineCap = 'butt';
   }
@@ -2252,36 +2373,37 @@
      otherwise the second line goes underneath. Slim, so the road ahead stays in view. Returns its height. */
   Renderer.prototype.drawRadioStrip = function (ctx, m, cx, y, maxW, phone) {
     const rc = m.from === 'rc', pen = m.sign === 'pen';
-    const tagTxt = rc ? 'RACE CONTROL' : 'ENGINEER';
-    const tagBg = rc ? (pen ? '#e10600' : '#ffd400') : '#2f6fed', tagFg = rc && !pen ? '#111' : '#fff';
-    const fTag = phone ? 9 : 10, fT = phone ? 13 : 16, fS = phone ? 11.5 : 13.5;
+    // (version 21: a glass strip, the label "Radio" (your engineer) or "Race control", the words in sentence case)
+    const tagTxt = rc ? 'Race control' : 'Radio';
+    const tagBg = rc ? (pen ? '#e10600' : '#ffd400') : '#2f6bff', tagFg = rc && !pen ? '#111' : '#fff';
+    const fTag = phone ? 10 : 11.5, fT = phone ? 13 : 15.5, fS = phone ? 12 : 14.5;
+    m = Object.assign({}, m, { text: sentence(m.text) });
     const padX = phone ? 8 : 10, gap = phone ? 7 : 9, meterW = rc ? 0 : (phone ? 12 : 14);
     ctx.save();
     ctx.globalAlpha = m.alpha === undefined ? 1 : m.alpha;
     ctx.textBaseline = 'middle'; ctx.textAlign = 'left';
-    ctx.font = '800 ' + fTag + 'px ' + FONT;
-    const tagW = textW(ctx, tagTxt) + (phone ? 10 : 12);
+    ctx.font = '900 ' + fTag + 'px ' + FONT;
+    const tagW = textW(ctx, tagTxt) + (phone ? 12 : 16);
     let tFont = fT;
     ctx.font = '800 ' + tFont + 'px ' + FONT;
     let titleW = textW(ctx, m.text);
     const head = padX + tagW + gap + (meterW ? meterW + gap : 0);
     while (tFont > 10 && head + titleW + padX > maxW) { tFont--; ctx.font = '800 ' + tFont + 'px ' + FONT; titleW = textW(ctx, m.text); }
-    ctx.font = '600 ' + fS + 'px ' + FONT;
+    ctx.font = '700 ' + fS + 'px ' + FONT;
     const sub = m.sub || '', subW = sub ? textW(ctx, sub) : 0;
     const one = !sub || head + titleW + 14 + subW + padX <= maxW;
     let subs = [];
     if (sub && !one) subs = wrapText(ctx, sub, maxW - head - padX);
     let w = one ? head + titleW + (sub ? 14 + subW : 0) + padX : head + Math.max(titleW, Math.max.apply(null, subs.map(function (t) { return textW(ctx, t); }))) + padX;
     w = Math.min(w, maxW);
-    const lh = phone ? 24 : 30, sh = phone ? 15 : 18;
+    const lh = phone ? 26 : 34, sh = phone ? 16 : 19;
     const h = one ? lh : lh + subs.length * sh - (phone ? 4 : 6);
     const x = cx - w / 2;
-    ctx.fillStyle = 'rgba(10,10,14,0.86)'; roundRect(ctx, x, y, w, h, 5); ctx.fill();
-    ctx.fillStyle = m.color || tagBg; ctx.fillRect(x, y, 3, h);
+    glassBox(ctx, x, y, w, h, 9);
     // the label
-    const tagH = phone ? 14 : 17, ty = y + lh / 2;
-    ctx.fillStyle = tagBg; roundRect(ctx, x + padX, ty - tagH / 2, tagW, tagH, 3); ctx.fill();
-    ctx.fillStyle = tagFg; ctx.font = '800 ' + fTag + 'px ' + FONT; ctx.textAlign = 'center';
+    const tagH = phone ? 16 : 20, ty = y + lh / 2;
+    ctx.fillStyle = tagBg; roundRect(ctx, x + padX, ty - tagH / 2, tagW, tagH, 6); ctx.fill();
+    ctx.fillStyle = tagFg; ctx.font = '900 ' + fTag + 'px ' + FONT; ctx.textAlign = 'center';
     ctx.fillText(tagTxt, x + padX + tagW / 2, ty + 0.5);
     ctx.textAlign = 'left';
     let tx = x + padX + tagW + gap;
@@ -2298,32 +2420,94 @@
     }
     ctx.fillStyle = '#fff'; ctx.font = '800 ' + tFont + 'px ' + FONT;
     ctx.fillText(m.text, tx, ty + 0.5);
-    ctx.font = '600 ' + fS + 'px ' + FONT; ctx.fillStyle = m.subColor || '#cfd3d8';
+    ctx.font = '700 ' + fS + 'px ' + FONT; ctx.fillStyle = cbCol(m.subColor) || '#dfe3e7';
     if (one && sub) ctx.fillText(sub, tx + titleW + 14, ty + 0.5);
     else for (let k = 0; k < subs.length; k++) ctx.fillText(subs[k], tx, y + lh - (phone ? 3 : 4) + k * sh + sh / 2);
     ctx.restore();
     return h;
   };
 
+  /* Version 21: a message banner (not your engineer, not a race control sign): a glass panel with a coloured bar, the
+     title in big italic letters (sentence case) and the second line beside it when there is room (else under it). The
+     chequered flag: a waving flag each side when there is room (or under the box). Returns its height. */
+  Renderer.prototype.drawBanner = function (ctx, m, cx, y, room, phone, compact, mfit, W) {
+    const big = !!m.big, k = phone ? 0.78 : 1;
+    let fT = Math.round((big ? 28 : 21) * k), fS = Math.round((big ? 17 : 15.5) * k);
+    const title = sentence(m.text), sub = m.sub || '';
+    const cheq = m.key === 'cheq', flagUnder = cheq && mfit && !phone && room < 420;
+    const flagRes = cheq && !flagUnder ? 2 * ((phone ? 30 : 40) + (phone ? 10 : 16) + 6) : 0;
+    const padL = 14 * k, barW = 5 * k, padR = 18 * k, gapS = 12 * k, inner = room - flagRes - padL - barW - 12 * k - padR;
+    ctx.textBaseline = 'middle';
+    ctx.font = 'italic 900 ' + fT + 'px ' + FONT;
+    while (fT > 11 && textW(ctx, title) > inner) { fT--; ctx.font = 'italic 900 ' + fT + 'px ' + FONT; }
+    const tw = textW(ctx, title);
+    ctx.font = '700 ' + fS + 'px ' + FONT;
+    const sw = sub ? textW(ctx, sub) : 0;
+    const one = !sub || tw + gapS + sw <= inner;
+    let subs = [];
+    if (sub && !one) { subs = m.subLines && m.subLines.length > 1 ? [].concat.apply([], m.subLines.map(function (l) { return wrapText(ctx, l, inner); })) : wrapText(ctx, sub, inner); }
+    const subW = subs.length ? Math.max.apply(null, subs.map(function (t) { return textW(ctx, t); })) : 0;
+    const lineH = fT + 22 * k, subH = fS + 6 * k;
+    const w = padL + barW + 12 * k + (one ? tw + (sub ? gapS + sw : 0) : Math.max(tw, subW)) + padR;
+    const h = one ? lineH : lineH - 6 * k + subs.length * subH + 4 * k;
+    const x = cx - w / 2;
+    ctx.save();
+    ctx.globalAlpha = m.alpha === undefined ? 1 : m.alpha;
+    glassBox(ctx, x, y, w, h, 10 * k);
+    const col = cbCol(m.color || '#e10600');
+    ctx.fillStyle = col; roundRect(ctx, x + padL, y + 8 * k, barW, h - 16 * k, 2.5 * k); ctx.fill();
+    const tx = x + padL + barW + 12 * k;
+    ctx.textAlign = 'left'; ctx.fillStyle = '#ffffff'; ctx.font = 'italic 900 ' + fT + 'px ' + FONT;
+    ctx.fillText(title, tx, y + lineH / 2 + 1);
+    ctx.font = '700 ' + fS + 'px ' + FONT; ctx.fillStyle = cbCol(m.subColor) || subTint(col);
+    if (one && sub) ctx.fillText(sub, tx + tw + gapS, y + lineH / 2 + 1);
+    else for (let q = 0; q < subs.length; q++) ctx.fillText(subs[q], tx, y + lineH - 6 * k + q * subH + subH / 2);
+    let below = 0;
+    if (cheq) {
+      // the flags: as big as the room beside the box allows; none if there is too little room
+      const half = mfit ? room / 2 : Math.min(W / 2 - (12 + (compact ? 166 : 216) + 8), W / 2 - (12 + (compact ? 130 : 220) + 8));
+      const gapF = phone ? 10 : 16, fw = Math.min(phone ? 46 : 74, half - w / 2 - gapF - 6), t = (m.age || 0) / 1000;
+      if (flagUnder) {
+        waveFlag(ctx, x + 8, y + h + 8, 46, 31, t, false);
+        waveFlag(ctx, x + w - 8, y + h + 8, -46, 31, t + 0.35, false);
+        below = 31 + 16;
+      } else if (fw >= 26) {
+        const fh = Math.round(fw * 0.68);
+        waveFlag(ctx, x - gapF, y + (h - fh) / 2 - 6, -fw, fh, t, phone);
+        waveFlag(ctx, x + w + gapF, y + (h - fh) / 2 - 6, fw, fh, t + 0.35, phone);
+      }
+      this.lastFlag = { box: [x, y, w, h], fw: flagUnder ? 46 : fw, under: flagUnder };     // (for the tests)
+    }
+    ctx.restore();
+    return h + below;
+  };
+  // the second line's colour: the bar's colour, lighter
+  function subTint(col) {
+    if (!/^#[0-9a-f]{6}$/i.test(col)) return '#dfe3e7';
+    const n = parseInt(col.slice(1), 16), m = function (v) { return Math.round(v + (255 - v) * 0.6); };
+    return 'rgb(' + m(n >> 16) + ',' + m((n >> 8) & 255) + ',' + m(n & 255) + ')';
+  }
+
   /* A car on the minimap: a dot in its team's colour with a dark edge. (With the stored tiles: from a small picture
      made once for each colour and size, laid down at the dot's place.) */
-  Renderer.prototype.mapDot = function (ctx, x, y, r, col) {
+  Renderer.prototype.mapDot = function (ctx, x, y, r, col, edge) {
+    const ew = edge || Math.max(1, r * 0.38);           // (version 21: a dark edge round each dot)
     if (!this.tilesOn) {
       ctx.beginPath(); ctx.arc(x, y, r, 0, TAU);
       ctx.fillStyle = col; ctx.fill();
-      ctx.lineWidth = 1; ctx.strokeStyle = 'rgba(0,0,0,0.7)'; ctx.stroke();
+      ctx.lineWidth = ew; ctx.strokeStyle = '#0b0c0f'; ctx.stroke();
       return;
     }
-    const dpr = this.dpr, key = col + r + '|' + dpr, D = this.dotC || (this.dotC = new Map());
+    const dpr = this.dpr, key = col + r + '|' + ew + '|' + dpr, D = this.dotC || (this.dotC = new Map());
     let sp = D.get(key);
     if (!sp) {
       sp = document.createElement('canvas');
-      sp.width = sp.height = 2 * Math.ceil((r + 1.5) * dpr) + 2;
+      sp.width = sp.height = 2 * Math.ceil((r + ew + 1) * dpr) + 2;
       const g = sp.getContext('2d');
       g.setTransform(dpr, 0, 0, dpr, sp.width / 2, sp.height / 2);
       g.beginPath(); g.arc(0, 0, r, 0, TAU);
       g.fillStyle = col; g.fill();
-      g.lineWidth = 1; g.strokeStyle = 'rgba(0,0,0,0.7)'; g.stroke();
+      g.lineWidth = ew; g.strokeStyle = '#0b0c0f'; g.stroke();
       if (D.size > 100) D.clear();
       D.set(key, sp);
     }
@@ -2409,8 +2593,32 @@
         this.parts.push({ x: w[0], y: w[1], vx: c.vx * 0.55 + (Math.random() - 0.5) * 2, vy: c.vy * 0.55 + (Math.random() - 0.5) * 2, life: 0.9, max: 0.9, r: 0.5, kind: 'smoke' });
       }
     } else if (this.wheelPrev['f' + c.id]) delete this.wheelPrev['f' + c.id];
-    if ((c.surf === 2 || c.surf === 3) && sp > 12 && Math.random() < 0.5) {
-      this.parts.push({ x: c.x - ca * 2.4, y: c.y - sa * 2.4, vx: c.vx * 0.2 + (Math.random() - 0.5) * 3, vy: c.vy * 0.2 + (Math.random() - 0.5) * 3, life: 0.7, max: 0.7, r: 1.0, kind: c.surf === 3 ? 'gravel' : 'grass' });
+    // (version 21) off the track: dust thrown up behind the car (more the faster it goes), and off the gravel stones
+    // too, off the grass clods of earth; a few each picture, and never more than the screen can carry
+    if ((c.surf === 2 || c.surf === 3) && sp > 6 && this.parts.length < 700) {
+      const gravel = c.surf === 3, k = Math.min(1, sp / 40), n = Math.random() < 0.35 + 0.6 * k ? (k > 0.6 ? 2 : 1) : 0;
+      for (let q = 0; q < n; q++) {
+        const side = Math.random() < 0.5 ? -1 : 1, bx = c.x - ca * 2.3 + sa * side * 0.7, by = c.y - sa * 2.3 - ca * side * 0.7;
+        // (dragged along in the car's wake: a short cloud close behind it that spreads and fades)
+        const life = (gravel ? 0.75 : 0.6) + Math.random() * 0.3, lat = (Math.random() - 0.5) * 6;
+        this.parts.push({ x: bx, y: by, vx: c.vx * 0.72 + sa * lat, vy: c.vy * 0.72 - ca * lat,
+          life: life, max: life, r: 0.45 + Math.random() * 0.45, g: 0.8 + k * 1.0, kind: gravel ? 'gravel' : 'grass' });
+      }
+      if (Math.random() < (gravel ? 0.55 : 0.25) * k) {
+        // a stone (or a clod) flung back and out to the side, falling back down
+        const side = Math.random() < 0.5 ? -1 : 1, out = 2 + Math.random() * 5, back = 0.45 + Math.random() * 0.3;
+        this.parts.push({ x: c.x - ca * 2.3 + sa * side * 0.7, y: c.y - sa * 2.3 - ca * side * 0.7,
+          vx: c.vx * back + sa * side * out + (Math.random() - 0.5) * 2, vy: c.vy * back - ca * side * out + (Math.random() - 0.5) * 2,
+          life: 0.45 + Math.random() * 0.35, max: 0.8, r: gravel ? 0.08 + Math.random() * 0.08 : 0.1 + Math.random() * 0.1, kind: gravel ? 'stone' : 'clod', shade: Math.random() < 0.5 });
+      }
+    }
+  };
+  /* Version 21: a broken front wing - bits of carbon left lying on the track for a while. */
+  Renderer.prototype.debris = function (x, y) {
+    for (let i = 0; i < 9; i++) {
+      const a = Math.random() * TAU, s = 1 + Math.random() * 5;
+      this.parts.push({ x: x + (Math.random() - 0.5) * 1.5, y: y + (Math.random() - 0.5) * 1.5, vx: Math.cos(a) * s, vy: Math.sin(a) * s,
+        life: 20 + Math.random() * 10, max: 30, r: 0.16 + Math.random() * 0.2, kind: 'debris', rot: Math.random() * TAU, rv: (Math.random() - 0.5) * 8, shade: Math.random() < 0.6 });
     }
   };
 
@@ -2430,7 +2638,9 @@
       p.life -= dt;
       if (p.life <= 0) continue;
       p.x += p.vx * dt; p.y += p.vy * dt;
-      p.vx *= 0.94; p.vy *= 0.94;
+      // (slowing down: by the time, not by the picture - the same at 60 or 144 pictures a second; dust hangs on longer)
+      const dk = Math.pow(p.kind === 'gravel' || p.kind === 'grass' ? 0.6 : 0.024, dt);
+      p.vx *= dk; p.vy *= dk;
       const t = p.life / p.max;
       if (p.kind === 'spark') {
         ctx.strokeStyle = 'rgba(255,' + Math.floor(170 + 80 * t) + ',60,' + t.toFixed(2) + ')';
@@ -2439,9 +2649,25 @@
       } else if (p.kind === 'smoke') {
         ctx.fillStyle = 'rgba(235,235,235,' + (0.42 * t).toFixed(2) + ')';
         ctx.beginPath(); ctx.arc(p.x, p.y, p.r + (1 - t) * 2.4, 0, TAU); ctx.fill();
+      } else if (p.kind === 'stone' || p.kind === 'clod') {
+        // (version 21) flung up and falling back: bigger in the middle of its flight, a small shadow under it
+        const h = Math.sin(Math.PI * (1 - t)), r = p.r * (1 + 0.6 * h);
+        ctx.fillStyle = 'rgba(0,0,0,0.25)'; ctx.beginPath(); ctx.arc(p.x + 0.12 * h, p.y + 0.18 * h, p.r, 0, TAU); ctx.fill();
+        ctx.fillStyle = p.kind === 'stone' ? (p.shade ? '#3f3a33' : '#5a5349') : (p.shade ? '#4b3f2a' : '#3d5a24');
+        ctx.beginPath(); ctx.arc(p.x, p.y, r, 0, TAU); ctx.fill();
+      } else if (p.kind === 'debris') {
+        // (version 21) carbon on the track: settles, then fades out at the end
+        p.rot += p.rv * dt; p.rv *= 0.9;
+        ctx.save(); ctx.translate(p.x, p.y); ctx.rotate(p.rot);
+        ctx.globalAlpha *= Math.min(1, p.life / 3);
+        ctx.fillStyle = p.shade ? '#1b1b1e' : '#3a3b41';
+        ctx.beginPath(); ctx.moveTo(-p.r, -p.r * 0.4); ctx.lineTo(p.r, 0); ctx.lineTo(-p.r * 0.3, p.r * 0.6); ctx.closePath(); ctx.fill();
+        ctx.restore();
       } else {
-        ctx.fillStyle = p.kind === 'gravel' ? 'rgba(200,180,130,' + (0.35 * t).toFixed(2) + ')' : 'rgba(90,120,60,' + (0.3 * t).toFixed(2) + ')';
-        ctx.beginPath(); ctx.arc(p.x, p.y, p.r + (1 - t) * 1.8, 0, TAU); ctx.fill();
+        // dust: grass (an earthy green) or gravel (sandy), spreading as it fades (version 21: thicker and wider)
+        const gr = p.g || 1;
+        ctx.fillStyle = p.kind === 'gravel' ? 'rgba(232,220,190,' + (0.22 * t).toFixed(3) + ')' : 'rgba(140,150,96,' + (0.2 * t).toFixed(3) + ')';
+        ctx.beginPath(); ctx.arc(p.x, p.y, p.r + (1 - t) * 1.5 * gr, 0, TAU); ctx.fill();
       }
       keep.push(p);
     }
@@ -2477,179 +2703,218 @@
   }
 
   // ---- the timing tower: its head (title and lap), one row per car, and the gap left when cars are left out
-  function towerHead(ctx, hud, x0, y0, tw, rh) {
-    ctx.fillStyle = 'rgba(10,10,14,0.86)';
-    roundRect(ctx, x0, y0, tw, rh * 1.6, 5); ctx.fill();
-    ctx.fillStyle = '#e10600'; ctx.fillRect(x0, y0 + rh * 1.6 - 2, tw, 2);
-    ctx.fillStyle = '#fff'; ctx.font = '800 ' + Math.round(rh * 0.62) + 'px ' + FONT; ctx.textAlign = 'left';
-    ctx.fillText(hud.title || '', x0 + 10, y0 + rh * 0.8);
-    const titleW = textW(ctx, hud.title || '');
-    let fs = Math.round(rh * 0.62);
-    const right = hud.towerRight || '';
-    ctx.font = '800 ' + fs + 'px ' + FONT;
-    while (fs > 8 && textW(ctx, right) > tw - 28 - titleW) { fs--; ctx.font = '800 ' + fs + 'px ' + FONT; }
-    ctx.textAlign = 'right'; ctx.fillStyle = '#cfd3d8';
-    if (textW(ctx, right) <= tw - 24 - titleW) ctx.fillText(right, x0 + tw - 10, y0 + rh * 0.8);     // (left out when there is no room for it)
+  /* Version 21: the race display's colours. Colour-blind (Settings > View, or the button on the home screen): good
+     green becomes sky blue and bad red becomes orange (purple and yellow stay apart from both). */
+  function hudPal() {
+    const cb = !!(window.Settings && window.Settings.data && window.Settings.data.cb);
+    return cb ? { good: '#56b4e9', goodT: '#8fd0f3', bad: '#ff9a3c', badT: '#ffb066', best: '#a855f7', bestT: '#c79bff', yel: '#ffd600', cb: true }
+      : { good: '#2fd16b', goodT: '#4be38a', bad: '#ff5a4f', badT: '#ff7068', best: '#b36bff', bestT: '#c084fc', yel: '#ffd600', cb: false };
   }
-  function towerRow(ctx, r, i, x0, y, tw, rh, compact) {
-    ctx.fillStyle = r.me ? '#ffd600' : (i % 2 ? 'rgba(18,18,24,0.82)' : 'rgba(26,26,34,0.82)');
-    ctx.fillRect(x0, y, tw, rh - 1);
-    ctx.fillStyle = r.me ? '#111' : (r.out ? '#777' : '#fff');
-    ctx.font = '700 ' + Math.round(rh * 0.6) + 'px ' + FONT;
-    ctx.textAlign = 'center';
-    ctx.fillText(String(r.pos), x0 + 14, y + rh / 2);
-    ctx.fillStyle = r.color; ctx.fillRect(x0 + 27, y + 3, 4, rh - 7);
-    ctx.textAlign = 'left';
-    ctx.fillStyle = r.me ? '#111' : (r.out ? '#777' : '#fff');
-    ctx.font = '800 ' + Math.round(rh * 0.62) + 'px ' + FONT;
-    ctx.fillText(r.code, x0 + 37, y + rh / 2);
-    // after the name, one after another: tyre, chequered flag (finished), penalty
-    let nx = x0 + (compact ? 66 : 77);
-    if (r.tyre) {
-      const tr = Math.max(4, rh * (compact ? 0.28 : 0.32));
-      drawTyreIcon(ctx, nx + tr, y + rh / 2, tr, r.tyre, r.me);
-      nx += 2 * tr + (compact ? 4 : 5);
+  Renderer.hudPal = hudPal;
+  /* A message's colour for colour-blind mode: the greens to sky blue, the reds that mean "bad" to orange, the purples
+     to the palette's purple (version 21). */
+  const CB_MAP = { '#19c94a': '#56b4e9', '#2fd16b': '#56b4e9', '#4be38a': '#8fd0f3', '#7dff9b': '#8fd0f3', '#9ff0b4': '#8fd0f3',
+    '#ff5a4f': '#ff9a3c', '#ff7068': '#ffb066', '#ff4b45': '#ff9a3c', '#9b30ff': '#a855f7', '#c77dff': '#c79bff', '#a23cff': '#a855f7' };
+  function cbCol(col) {
+    if (!col || !(window.Settings && window.Settings.data && window.Settings.data.cb)) return col;
+    return CB_MAP[String(col).toLowerCase()] || col;
+  }
+  Renderer.cbCol = cbCol;
+  // a see-through dark panel with a faint edge (version 21)
+  function glassBox(ctx, x, y, w, h, r) {
+    ctx.fillStyle = 'rgba(10,11,14,0.8)'; roundRect(ctx, x, y, w, h, r); ctx.fill();
+    ctx.strokeStyle = 'rgba(255,255,255,0.08)'; ctx.lineWidth = 1; ctx.stroke();
+  }
+  // a hex colour see-through (version 21)
+  function alphaHex(h, a) { const n = parseInt(h.slice(1), 16); return 'rgba(' + (n >> 16) + ',' + ((n >> 8) & 255) + ',' + (n & 255) + ',' + a + ')'; }
+  /* Words written in capitals (the session's name, a message's title) in sentence case, keeping driver codes,
+     DRS and the like, and anything with a number in it, as they are. */
+  const KEEP_CAPS = { DRS: 1, PB: 1, TT: 1, GP: 1, F1: 1, OK: 1, AI: 1, SC: 1, VSC: 1 };
+  F1.DRIVERS.forEach(function (d) { KEEP_CAPS[d.id] = 1; });
+  function sentence(t) {
+    t = String(t || '');
+    if (!t || t !== t.toUpperCase()) return t;
+    let first = true;
+    return t.split(' ').map(function (w) {
+      if (!w) return w;
+      const core = w.replace(/[^A-Za-z0-9]/g, '');
+      let out = KEEP_CAPS[core] || /\d/.test(w) ? w : w.toLowerCase();
+      if (first && /[a-z]/.test(out.charAt(0))) out = out.charAt(0).toUpperCase() + out.slice(1);
+      if (core) first = false;
+      return out;
+    }).join(' ');
+  }
+  Renderer.sentence = sentence;
+  const INFO_WORDS = { LEADER: 'Leader', WINNER: 'Winner', 'IN PIT': 'In pit', GARAGE: 'Garage', OUT: 'Out', 'NO TIME': 'No time' };
+  function niceInfo(t) { return INFO_WORDS[t] || String(t || '').replace(' LAPS', ' laps').replace(' LAP', ' lap'); }
+  /* The timing tower's top (version 21): the lap (a race) or the session in big italic letters, the session or the track
+     beside it, and a thin bar for how far into the race (or the session) it is. Height: 39 * k. */
+  function towerHead(ctx, hud, x0, y0, tw, k) {
+    const race = hud.type === 'race' && hud.laps > 0;
+    const L = race ? 'Lap ' + hud.lapNo + ' / ' + hud.laps : sentence(hud.title || '');
+    const Rt = race ? sentence(hud.title || '') : String(hud.trackName || '');
+    ctx.textBaseline = 'middle'; ctx.textAlign = 'left'; ctx.fillStyle = '#f4f5f7';
+    let fs = 16 * k;
+    ctx.font = 'italic 900 ' + fs.toFixed(1) + 'px ' + FONT;
+    while (fs > 9 && textW(ctx, L) > tw - 24 * k) { fs -= 0.5; ctx.font = 'italic 900 ' + fs.toFixed(1) + 'px ' + FONT; }
+    const lw = textW(ctx, L);
+    ctx.fillText(L, x0 + 12 * k, y0 + 19 * k);
+    ctx.font = '700 ' + (12.5 * k).toFixed(1) + 'px ' + FONT; ctx.fillStyle = '#a7adb4'; ctx.textAlign = 'right';
+    if (Rt && textW(ctx, Rt) <= tw - 24 * k - lw - 10 * k) ctx.fillText(Rt, x0 + tw - 12 * k, y0 + 19 * k);
+    if (hud.lapFrac >= 0) {
+      const bx = x0 + 12 * k, bw = tw - 24 * k, by = y0 + 32 * k;
+      ctx.fillStyle = 'rgba(255,255,255,0.12)'; roundRect(ctx, bx, by, bw, 3 * k, 1.5 * k); ctx.fill();
+      if (hud.lapFrac > 0) { ctx.fillStyle = '#f4f5f7'; roundRect(ctx, bx, by, Math.max(3 * k, bw * hud.lapFrac), 3 * k, 1.5 * k); ctx.fill(); }
+    }
+  }
+  const TOWER_HEAD = 39;           // (* k: the header's height)
+  // a small blue flag (a car about to be lapped): pole and waving cloth, w x h
+  function blueFlagIcon(ctx, x, y, w, h) {
+    ctx.fillStyle = '#c9ced6'; ctx.fillRect(x, y, Math.max(1.5, w * 0.1), h);
+    ctx.fillStyle = '#1f5eff';
+    ctx.beginPath(); ctx.moveTo(x + w * 0.1, y + h * 0.05);
+    ctx.bezierCurveTo(x + w * 0.4, y - h * 0.08, x + w * 0.6, y + h * 0.25, x + w, y + h * 0.08);
+    ctx.lineTo(x + w, y + h * 0.62);
+    ctx.bezierCurveTo(x + w * 0.6, y + h * 0.78, x + w * 0.4, y + h * 0.48, x + w * 0.1, y + h * 0.6);
+    ctx.closePath(); ctx.fill();
+  }
+  /* One row (version 21): place, team colour, code (then places gained or lost, blue flags, a penalty, the chequered
+     flag), the tyres and the gap on the right. Your row in yellow; a place just gained flashes green. x, w: the row's
+     own box (inside the tower's edge). */
+  function towerRow(ctx, r, i, x, y, w, rh, compact, P) {
+    P = P || hudPal();
+    const k = rh / 24, mid = y + rh / 2;
+    if (r.me) { ctx.fillStyle = '#ffd600'; roundRect(ctx, x, y + 1, w, rh - 2, 6 * k); ctx.fill(); }
+    else if (r.flash) {
+      const g = ctx.createLinearGradient(x, 0, x + w * 0.7, 0);
+      g.addColorStop(0, alphaHex(P.good, 0.22)); g.addColorStop(1, alphaHex(P.good, 0));
+      ctx.fillStyle = g; roundRect(ctx, x, y + 1, w, rh - 2, 6 * k); ctx.fill();
+      ctx.fillStyle = P.good; ctx.fillRect(x, y + 3, 3 * k, rh - 6);
+    }
+    const ink = r.me ? '#101114' : r.out ? '#6b7078' : '#f4f5f7', ink2 = r.me ? '#101114' : r.out ? '#6b7078' : '#d7dbe0';
+    ctx.textBaseline = 'middle';
+    ctx.font = '800 ' + (14 * k).toFixed(1) + 'px ' + FONT; ctx.textAlign = 'right'; ctx.fillStyle = ink2;
+    ctx.fillText(String(r.pos), x + 22 * k, mid + 0.5);
+    ctx.fillStyle = r.color; roundRect(ctx, x + 29 * k, mid - 7 * k, 4 * k, 14 * k, 2 * k); ctx.fill();
+    ctx.textAlign = 'left'; ctx.fillStyle = ink;
+    ctx.fillText(r.code, x + 40 * k, mid + 0.5);
+    let nx = x + 40 * k + textW(ctx, r.code) + 6 * k;
+    if (r.chg) {
+      // places gained (green) or lost (red) in the last few seconds
+      const up = r.chg > 0, t = (up ? '▲' : '▼') + Math.abs(r.chg);
+      ctx.font = '900 ' + (11 * k).toFixed(1) + 'px ' + FONT;
+      const cw = textW(ctx, t) + 10 * k;
+      ctx.fillStyle = r.me ? 'rgba(16,17,20,0.14)' : alphaHex(up ? P.good : P.bad, 0.22); roundRect(ctx, nx, mid - 8 * k, cw, 16 * k, 4 * k); ctx.fill();
+      ctx.fillStyle = r.me ? '#101114' : up ? P.goodT : P.badT; ctx.fillText(t, nx + 5 * k, mid + 0.5);
+      nx += cw + 4 * k;
+    }
+    if (r.blue) { blueFlagIcon(ctx, nx, mid - 6.5 * k, 16 * k, 13 * k); nx += 20 * k; }
+    if (r.pen) {
+      ctx.font = '800 ' + (11 * k).toFixed(1) + 'px ' + FONT;
+      const t = '+' + r.pen + 's', pw2 = textW(ctx, t) + 9 * k;
+      ctx.fillStyle = '#e10600'; roundRect(ctx, nx, mid - 7.5 * k, pw2, 15 * k, 4 * k); ctx.fill();
+      ctx.fillStyle = '#fff'; ctx.textAlign = 'center'; ctx.fillText(t, nx + pw2 / 2, mid + 0.5); ctx.textAlign = 'left';
+      nx += pw2 + 4 * k;
     }
     if (r.done) {
-      const s = Math.max(2, Math.floor((rh - 8) / 3)), fy = Math.round(y + rh / 2 - 1.5 * s);
-      ctx.fillStyle = 'rgba(0,0,0,0.6)'; ctx.fillRect(nx - 1, fy - 1, 3 * s + 2, 3 * s + 2);
-      for (let a = 0; a < 3; a++) for (let b = 0; b < 3; b++) { ctx.fillStyle = (a + b) % 2 ? '#111' : '#fff'; ctx.fillRect(nx + a * s, fy + b * s, s, s); }
-      nx += 3 * s + (compact ? 4 : 5);
+      const sq = Math.max(2, Math.floor(4 * k)), fy = Math.round(mid - 1.5 * sq);
+      ctx.fillStyle = 'rgba(0,0,0,0.6)'; ctx.fillRect(nx - 1, fy - 1, 3 * sq + 2, 3 * sq + 2);
+      for (let a = 0; a < 3; a++) for (let b = 0; b < 3; b++) { ctx.fillStyle = (a + b) % 2 ? '#111' : '#fff'; ctx.fillRect(nx + a * sq, fy + b * sq, sq, sq); }
+      nx += 3 * sq + 5 * k;
     }
-    if (r.pen) {
-      const pw2 = Math.round(rh * (compact ? 1.3 : 1.45));
-      ctx.fillStyle = '#e10600'; roundRect(ctx, nx, y + 3, pw2, rh - 7, 3); ctx.fill();
-      ctx.fillStyle = '#fff'; ctx.font = '800 ' + Math.round(rh * 0.5) + 'px ' + FONT; ctx.textAlign = 'center';
-      ctx.fillText('+' + r.pen + 's', nx + pw2 / 2, y + rh / 2);
-      nx += pw2 + 4;
+    r.infoX = nx;
+    // the gap (or a time, or where the car is) on the right, the tyres before it
+    const right = x + w - 6 * k, info = niceInfo(r.info);
+    ctx.font = (r.tag ? '800 ' : '700 ') + (13 * k).toFixed(1) + 'px ' + FONT; ctx.textAlign = 'right';
+    const iw = textW(ctx, info), slot = Math.max(iw, (compact ? 36 : 44) * k);
+    let gl = right - slot;
+    if (r.tyre) {
+      const tr = 8 * k, tx = right - slot - 7 * k - tr;
+      if (tx - tr > nx) { drawTyreIcon(ctx, tx, mid, tr, r.tyre, r.me); gl = tx - tr - 4 * k; }
+      ctx.font = (r.tag ? '800 ' : '700 ') + (13 * k).toFixed(1) + 'px ' + FONT; ctx.textAlign = 'right'; ctx.textBaseline = 'middle';
     }
-    r.infoX = nx;                                // (the time / gap on the right must start after this)
-    ctx.textAlign = 'right';
-    ctx.font = '600 ' + Math.round(rh * 0.56) + 'px ' + FONT;
-    ctx.fillStyle = r.me ? '#111' : r.tag === 'pit' ? '#6ea2ff' : r.tag === 'gar' ? '#8f96a0' : (r.purple ? '#c77dff' : (r.out ? '#777' : '#d7dbe0'));
-    if (r.tag) ctx.font = '800 ' + Math.round(rh * 0.5) + 'px ' + FONT;
-    const room = x0 + tw - 8 - r.infoX, iw = textW(ctx, r.info || '');
-    if (iw > room && room > 10) { ctx.save(); ctx.translate(x0 + tw - 8, y + rh / 2); ctx.scale(room / iw, 1); ctx.fillText(r.info || '', 0, 0); ctx.restore(); }
-    else ctx.fillText(r.info || '', x0 + tw - 8, y + rh / 2);
-    // (version 20: the car a replay follows: a white frame round its row)
-    if (r.follow) { ctx.save(); ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 2; ctx.strokeRect(x0 + 1, y + 1, tw - 2, rh - 3); ctx.restore(); }
+    ctx.fillStyle = r.me ? '#101114' : r.tag === 'pit' ? '#6ea2ff' : r.tag === 'gar' ? '#8f96a0' : r.purple ? P.bestT : r.out ? '#6b7078' : '#cfd4d9';
+    const room = right - Math.max(nx, gl);
+    if (iw > room && room > 10) { ctx.save(); ctx.translate(right, mid + 0.5); ctx.scale(room / iw, 1); ctx.fillText(info, 0, 0); ctx.restore(); }
+    else ctx.fillText(info, right, mid + 0.5);
+    ctx.textAlign = 'left';
+    // (the car a replay follows: a white frame round its row)
+    if (r.follow) { ctx.save(); ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 2; roundRect(ctx, x + 1, y + 1.5, w - 2, rh - 3, 6 * k); ctx.stroke(); ctx.restore(); }
   }
   // some cars are left out between the leader and the ones around you
   function towerCut(ctx, x0, y, tw) {
-    ctx.fillStyle = 'rgba(10,10,14,0.82)'; ctx.fillRect(x0, y, tw, 6);
     ctx.fillStyle = '#8f96a0';
-    for (let d = 0; d < 3; d++) ctx.fillRect(x0 + 11 + d * 5, y + 2, 2, 2);
+    for (let d = 0; d < 3; d++) ctx.fillRect(x0 + 17 + d * 5, y + 2, 2, 2);
   }
   /* The stored timing tower (with the stored tiles): the tower is kept as a picture, and only a row whose words or
      colours have changed (a new gap, an overtake) is painted again; each frame lays down the one picture instead of
      well over a hundred boxes, words and tyre rings. Returns where the tower ends. */
-  const ROW_KEYS = ['pos', 'code', 'color', 'info', 'tag', 'pen', 'tyre', 'me', 'out', 'done', 'purple', 'follow'];
-  Renderer.prototype.drawTowerStored = function (ctx, hud, rows, cut, rh, tw, compact, x0, y0) {
-    const dpr = this.dpr, n = rows.length, hh = rh * 1.6;
-    const full = hh + 3 + n * rh + (cut ? 7 : 0);
-    const lay = [tw, rh, n, cut ? 1 : 0, compact ? 1 : 0, dpr, tileEpoch].join(',');
+  const ROW_KEYS = ['pos', 'code', 'color', 'info', 'tag', 'pen', 'tyre', 'me', 'out', 'done', 'purple', 'follow', 'chg', 'flash', 'blue'];
+  /* The whole tower drawn straight on the screen (no stored tiles): the panel, its top, the rows. Returns where it ends. */
+  function towerDirect(ctx, hud, rows, cut, rh, tw, compact, x0, y0, P) {
+    const k = rh / 24, hh = TOWER_HEAD * k, full = hh + rows.length * rh + 6 + (cut ? 7 : 0);
+    glassBox(ctx, x0, y0, tw, full, 12 * k);
+    towerHead(ctx, hud, x0, y0, tw, k);
+    let y = y0 + hh;
+    for (let i = 0; i < rows.length; i++) {
+      towerRow(ctx, rows[i], i, x0 + 6, y, tw - 12, rh, compact, P);
+      y += rh;
+      if (cut && i === 0) { towerCut(ctx, x0, y, tw); y += 7; }
+    }
+    return y + 6;
+  }
+  /* The stored timing tower (with the stored tiles): the tower is kept as a picture, and only a row whose words or
+     colours have changed (a new gap, an overtake) is painted again; each frame lays down the one picture instead of
+     well over a hundred boxes, words and tyre rings. Returns where the tower ends. */
+  Renderer.prototype.drawTowerStored = function (ctx, hud, rows, cut, rh, tw, compact, x0, y0, P) {
+    const dpr = this.dpr, n = rows.length, k = rh / 24, hh = TOWER_HEAD * k;
+    const full = hh + n * rh + 6 + (cut ? 7 : 0);
+    const lay = [tw, rh, n, cut ? 1 : 0, compact ? 1 : 0, dpr, tileEpoch, P.cb ? 1 : 0].join(',');
     let C = this.towerC;
     if (!C || C.lay !== lay) {
       const cv = C ? C.cv : document.createElement('canvas');
       cv.width = Math.ceil((tw + 2) * dpr); cv.height = Math.ceil((full + 2) * dpr);
-      C = this.towerC = { cv: cv, g: cv.getContext('2d'), lay: lay, head: null, rows: [] };
+      C = this.towerC = { cv: cv, g: cv.getContext('2d'), lay: lay, head: null, rows: [], bg: null };
       C.g.setTransform(dpr, 0, 0, dpr, 0, 0);
       C.g.textBaseline = 'middle';
-      if (cut) towerCut(C.g, 0, hh + 3 + rh, tw);
+      // the panel itself once (the rows are cleared back to it: kept in a picture of its own)
+      const bg = document.createElement('canvas'); bg.width = cv.width; bg.height = cv.height;
+      const bgc = bg.getContext('2d'); bgc.setTransform(dpr, 0, 0, dpr, 0, 0);
+      glassBox(bgc, 0.5, 0.5, tw, full, 12 * k);
+      if (cut) towerCut(bgc, 0, hh + rh, tw);
+      C.bg = bg;
+      C.g.save(); C.g.setTransform(1, 0, 0, 1, 0, 0); C.g.drawImage(bg, 0, 0); C.g.restore();
     }
     const g = C.g;
-    const hk = (hud.title || '') + '|' + (hud.towerRight || '');
-    if (C.head !== hk) { g.clearRect(0, 0, tw + 2, hh + 1); towerHead(g, hud, 0, 0, tw, rh); C.head = hk; }
-    let y = hh + 3;
+    // a part of the picture back to the bare panel: (y, h) in screen units
+    const clearTo = function (y, h) {
+      g.save(); g.setTransform(1, 0, 0, 1, 0, 0);
+      const py = Math.max(0, Math.floor(y * dpr)), ph = Math.min(C.cv.height - py, Math.ceil(h * dpr) + 1);
+      g.clearRect(0, py, C.cv.width, ph); g.drawImage(C.bg, 0, py, C.cv.width, ph, 0, py, C.cv.width, ph);
+      g.restore();
+    };
+    const hk = (hud.title || '') + '|' + hud.lapNo + '/' + hud.laps + '|' + (hud.trackName || '') + '|' + (hud.lapFrac >= 0 ? Math.round(hud.lapFrac * 200) : -1);
+    if (C.head !== hk) { clearTo(0.5, hh - 0.5); towerHead(g, hud, 0.5, 0.5, tw, k); C.head = hk; }
+    let y = hh + 0.5;
     for (let i = 0; i < n; i++) {
       const r = rows[i], was = C.rows[i];
-      let same = !!was && was.odd === i % 2;
-      for (let k = 0; same && k < ROW_KEYS.length; k++) if (was[ROW_KEYS[k]] !== r[ROW_KEYS[k]]) same = false;
+      let same = !!was;
+      for (let q = 0; same && q < ROW_KEYS.length; q++) if (was[ROW_KEYS[q]] !== r[ROW_KEYS[q]]) same = false;
       if (!same) {
-        g.clearRect(0, y, tw + 2, rh);
-        towerRow(g, r, i, 0, y, tw, rh, compact);
-        const keep = { odd: i % 2, infoX: r.infoX };
-        for (let k = 0; k < ROW_KEYS.length; k++) keep[ROW_KEYS[k]] = r[ROW_KEYS[k]];
+        clearTo(y, rh);
+        towerRow(g, r, i, 6.5, y, tw - 12, rh, compact, P);
+        const keep = { infoX: r.infoX };
+        for (let q = 0; q < ROW_KEYS.length; q++) keep[ROW_KEYS[q]] = r[ROW_KEYS[q]];
         C.rows[i] = keep;
       }
       r.infoX = x0 + C.rows[i].infoX;
       y += rh;
       if (cut && i === 0) y += 7;
     }
-    ctx.drawImage(C.cv, x0, y0, C.cv.width / dpr, C.cv.height / dpr);
-    return y0 + y;
+    ctx.drawImage(C.cv, x0 - 0.5, y0 - 0.5, C.cv.width / dpr, C.cv.height / dpr);
+    return y0 + y + 6;
   };
 
-  /* The bottom dashboard (computers): the box and what changes only now and then (unit, DRS, position, lap, sectors,
-     the lap times but the current one, the labels) ... */
-  function dashPanel(ctx, hud, bx, by, bw, bh, dc) {
-    ctx.fillStyle = 'rgba(10,10,14,0.88)';
-    roundRect(ctx, bx, by, bw, bh, 10); ctx.fill();
-    if (!dc) { ctx.font = '700 10px ' + FONT; ctx.fillStyle = '#9aa1a8'; ctx.textAlign = 'center'; ctx.fillText('GEAR', bx + 28, by + 55); }   // (no room for the word on the small dashboard)
-    ctx.font = '700 11px ' + FONT; ctx.fillStyle = '#9aa1a8'; ctx.textAlign = 'left';
-    ctx.fillText(hud.unit || 'KM/H', bx + 150, by + 46);
-    // DRS indicator
-    const dx = bx + 14, dy = by + bh - 28, dw = 172;
-    const st = hud.drs;
-    if (hud.pit) {
-      ctx.fillStyle = Math.floor(performance.now() / 400) % 2 ? '#1f6bff' : '#1752c4';
-      roundRect(ctx, dx, dy, dw, 18, 4); ctx.fill();
-      ctx.font = '800 11px ' + FONT; ctx.textAlign = 'center'; ctx.fillStyle = '#fff';
-      ctx.fillText(hud.unit === 'MPH' ? 'PIT LIMITER  50 MPH' : 'PIT LIMITER  80 KM/H', dx + dw / 2, dy + 9.5);
-    } else {
-      ctx.fillStyle = st === 'open' ? '#19c94a' : 'rgba(40,40,48,0.95)';
-      roundRect(ctx, dx, dy, dw, 18, 4); ctx.fill();
-      ctx.lineWidth = 2;
-      ctx.strokeStyle = st === 'open' ? '#19c94a' : st === 'avail' ? (Math.floor(performance.now() / 250) % 2 ? '#7dff9b' : '#19c94a') : '#3b3b45';
-      ctx.stroke();
-      ctx.font = '800 11px ' + FONT; ctx.textAlign = 'center';
-      ctx.fillStyle = st === 'open' ? '#04210c' : st === 'avail' ? '#7dff9b' : '#7b7f88';
-      let dtxt = st === 'open' ? 'DRS OPEN' : st === 'avail' ? (hud.drsHint || 'DRS AVAILABLE') : 'DRS';
-      if (textW(ctx, dtxt) > dw - 10) dtxt = 'DRS AVAILABLE';
-      ctx.fillText(dtxt, dx + dw / 2, dy + 9.5);
-    }
-    // position + lap
-    const cx2 = bx + 206;
-    ctx.textAlign = 'left'; ctx.fillStyle = '#fff'; ctx.font = '800 26px ' + FONT;
-    ctx.fillText(hud.posText || '', cx2, by + 28);
-    ctx.font = '700 13px ' + FONT; ctx.fillStyle = '#cfd3d8';
-    ctx.fillText(hud.lapText || '', cx2, by + (dc ? 54 : 50));
-    // sector blocks: S1 S2 S3 light up as you finish each sector (purple / green / yellow)
-    if (hud.sectors) {
-      const SC = { purple: '#a23cff', green: '#19c94a', yellow: '#ffd600' };
-      const sw = dc ? 40 : 50, sg = 5, sh = dc ? 5 : 16;
-      const sx0 = dc ? bx + bw - 14 - 3 * sw - 2 * sg : cx2, sy0 = dc ? by + 8 : by + 66;
-      for (let i = 0; i < 3; i++) {
-        const col = hud.sectors[i], x = sx0 + i * (sw + sg);
-        ctx.fillStyle = col ? SC[col] : 'rgba(255,255,255,0.09)';
-        roundRect(ctx, x, sy0, sw, sh, dc ? 2 : 4); ctx.fill();
-        if (!dc) {
-          ctx.font = '800 10px ' + FONT; ctx.textAlign = 'center';
-          ctx.fillStyle = col ? (col === 'purple' ? '#fff' : '#111') : '#7b7f88';
-          ctx.fillText('S' + (i + 1), x + sw / 2, sy0 + sh / 2 + 0.5);
-        }
-      }
-      ctx.textAlign = 'left';
-    }
-    if (!dc) {
-      const lx = bx + 384, rx = bx + bw - 16;
-      const lines = [['CURRENT', null], ['LAST', hud.last], ['BEST', hud.best], ['PB', hud.pb]];
-      for (let i = 0; i < lines.length; i++) {
-        const yy = by + 17 + i * 21;
-        ctx.font = '700 11px ' + FONT; ctx.fillStyle = i === 3 ? '#19c94a' : '#8f96a0'; ctx.textAlign = 'left';
-        ctx.fillText(lines[i][0], lx, yy);
-        if (!i) continue;                          // (the current lap time: with the numbers that change all the time)
-        ctx.font = '700 15px ' + FONT; ctx.textAlign = 'right';
-        ctx.fillStyle = i === 2 && hud.bestPurple ? '#c77dff' : i === 3 ? '#9ff0b4' : '#fff';
-        ctx.fillText(lines[i][1] || '--:--.---', rx, yy);
-      }
-      ctx.fillStyle = 'rgba(255,255,255,0.08)';
-      ctx.fillRect(bx + 194, by + 12, 1, bh - 24);
-      ctx.fillRect(bx + 372, by + 12, 1, bh - 24);
-    }
-  }
-  /* The current lap time at x, y (size px, align 'left' or 'right'). A deleted lap (track limits, version 19): the time
-     in grey, struck through, and DELETED in orange beside it (on the side away from align). Gives back the width. */
   function curTime(ctx, hud, x, y, size, align) {
     const t = hud.cur || '--:--.---';
     ctx.font = '700 ' + size + 'px ' + FONT; ctx.textAlign = align;
@@ -2664,34 +2929,6 @@
     ctx.fillText(tag, align === 'right' ? x0 - 7 - tw : x0 + w + 7, y + 0.5);
     ctx.textAlign = align;
     return w + 7 + tw;
-  }
-  /* ... and what changes all the time: gear, speed, the live gaps, the current lap time. */
-  function dashLive(ctx, hud, bx, by, bw, bh, dc) {
-    ctx.font = '800 30px ' + FONT; ctx.fillStyle = '#ffd600'; ctx.textAlign = 'center';
-    ctx.fillText(String(hud.gear), bx + 28, by + 34);
-    ctx.textAlign = 'right'; ctx.fillStyle = '#fff'; ctx.font = '800 42px ' + FONT;
-    ctx.fillText(String(hud.speed), bx + 146, by + 36);
-    const cx2 = bx + 206;
-    // live gaps (races): the car ahead above, the car behind below, right of your position
-    if (hud.gaps) {
-      ctx.font = '800 26px ' + FONT;
-      const posW = textW(ctx, hud.posText || '');
-      const gr = dc ? bx + bw - 14 : bx + 366, room = gr - (cx2 + posW + 10);
-      const lines = [hud.gaps.a, hud.gaps.b].filter(function (g) { return !!g; });
-      for (let i = 0; i < lines.length; i++) {
-        let f = dc ? 12 : 13;
-        ctx.font = '800 ' + f + 'px ' + FONT;
-        while (f > 9 && textW(ctx, lines[i].text) > room) { f--; ctx.font = '800 ' + f + 'px ' + FONT; }
-        ctx.textAlign = 'right'; ctx.fillStyle = lines[i].color;
-        ctx.fillText(lines[i].text, gr, by + (dc ? 25 : 20) + i * (dc ? 15 : 17) + (lines.length === 1 ? (dc ? 7 : 8) : 0));
-      }
-    }
-    if (dc) {
-      const w = curTime(ctx, hud, cx2, by + 74, 13, 'left');
-      ctx.font = '700 13px ' + FONT; ctx.fillStyle = '#fff'; ctx.textAlign = 'left';
-      ctx.fillText((hud.best ? '   BEST ' + hud.best : hud.pb ? '   PB ' + hud.pb : ''), cx2 + w, by + 74);
-    } else curTime(ctx, hud, bx + bw - 16, by + 17, 15, 'right');
-    ctx.textAlign = 'left';
   }
   /* A part of the dashboard kept as a picture (with the stored tiles): painted again only when key changes. paint(g)
      draws it in screen units at its place on the screen, like on the screen itself (to the same fractions of a pixel);
@@ -2726,6 +2963,10 @@
     const phone = !!(TL && TL.phone);
     const compact = W < 820 || phone;
     if (TL) window.TouchUI.hud(hud);
+    const P = hudPal();
+    // (version 21) bigger text (Settings > View): the panels a little bigger, the same layout
+    const big = !!(window.Settings && window.Settings.data && window.Settings.data.textSize === 'big') && !phone;
+    this.bigHud = big;
 
     // ---- timing tower (top-left)
     if (hud.tower && hud.tower.length) {
@@ -2742,23 +2983,30 @@
           rows = [rows[0]].concat(rows.slice(start, start + n));
         }
       }
-      const rh = phone ? 17 : F1.clamp(Math.floor((H - 150) / (rows.length + 2)), 13, 22);
-      const tw = compact ? 150 : 214, x0 = 12, y0 = 12;
-      let y;
-      if (this.tilesOn) y = this.drawTowerStored(ctx, hud, rows, cut, rh, tw, compact, x0, y0);
-      else {
-        towerHead(ctx, hud, x0, y0, tw, rh);
-        y = y0 + rh * 1.6 + 3;
+      // (version 21) rows of 24 px (27 with bigger text), smaller when the screen is short; the tower 216 px wide
+      const rmax = big ? 27 : 24;
+      const rh = phone ? 17 : F1.clamp(Math.floor((H - 150 - 30) / (rows.length + 1)), 13, rmax);
+      const tw = phone ? 156 : compact ? 166 : Math.round((big ? 252 : 216) * Math.min(1, rh / rmax + 0.1)), x0 = 12, y0 = 12;
+      // places gained and lost (races): a little sign by the name for 5 seconds, and a green flash for a place gained
+      if (hud.type === 'race') {
+        const now = performance.now(), PM = this.posMemo || (this.posMemo = { key: '', m: {} });
+        const key = (hud.title || '') + '|' + (hud.trackName || '') + '|' + hud.tower.length;
+        if (PM.key !== key) { PM.key = key; PM.m = {}; }
         for (let i = 0; i < rows.length; i++) {
-          towerRow(ctx, rows[i], i, x0, y, tw, rh, compact);
-          y += rh;
-          if (cut && i === 0) { towerCut(ctx, x0, y, tw); y += 7; }
+          const r = rows[i], m = PM.m[r.code];
+          if (!m) { PM.m[r.code] = { pos: r.pos, at: -1e9, d: 0 }; r.chg = 0; r.flash = false; continue; }
+          if (m.pos !== r.pos) { m.d = (now - m.at < 5000 ? m.d : 0) + (m.pos - r.pos); m.pos = r.pos; m.at = now; }
+          r.chg = !r.out && now - m.at < 5000 ? m.d : 0;
+          r.flash = r.chg > 0 && now - m.at < 1500 && !r.me;
         }
       }
+      let y;
+      if (this.tilesOn) y = this.drawTowerStored(ctx, hud, rows, cut, rh, tw, compact, x0, y0, P);
+      else y = towerDirect(ctx, hud, rows, cut, rh, tw, compact, x0, y0, P);
       this.towerBox = [x0, y0, tw, y - y0];          // where the tower ended up (for the layout checks)
       // where each row is on the screen (a replay: tap a name to follow that car)
       const hits = this.towerHits || (this.towerHits = []);
-      let hy = y0 + rh * 1.6 + 3;
+      let hy = y0 + TOWER_HEAD * rh / 24;
       for (let i = 0; i < rows.length; i++) {
         const h = hits[i] || (hits[i] = {});
         h.code = rows[i].code; h.x = x0; h.y = hy; h.w = tw; h.h = rh;
@@ -2771,13 +3019,9 @@
     // ---- minimap (top-right)
     if (frame && frame.track) {
       const G = this.prep(frame.track), mm = G.mini;
-      const ms = TL ? TL.mini : compact ? 130 : mm.size;
+      const ms = TL ? TL.mini : compact ? 130 : big ? 236 : 220;
       const mx = W - ms - 12, my = 12;
-      const mapBg = function (g) {
-        g.fillStyle = 'rgba(10,10,14,0.55)';
-        roundRect(g, mx, my, ms, ms, 8); g.fill();
-        g.drawImage(mm.canvas, mx, my, ms, ms);
-      };
+      const mapBg = function (g) { g.drawImage(mm.canvas, mx, my, ms, ms); };       // (version 21: no box behind it)
       if (this.tilesOn) this.stored('map', frame.track.id + '|' + ms + '|' + mm.canvas.width, mx, my, ms, ms, mapBg);
       else mapBg(ctx);
       const k = ms / mm.size, T = frame.track;
@@ -2798,7 +3042,7 @@
         pt[0] = mx + (x * mm.sc + mm.ox) * k; pt[1] = my + (y * mm.sc + mm.oy) * k;
         return pt;
       };
-      const dotR = phone ? 2.2 : compact ? 2.5 : 3;
+      const dotR = phone ? 2.6 : compact ? 3 : 4.2;
       let meCar = null;
       // cars in the garages: fainter, smaller dots on the pit lane
       const gar = frame.garage || [];
@@ -2819,36 +3063,27 @@
         const p = miniXY(c);
         this.mapDot(ctx, p[0], p[1], dotR, F1.teamUiColor(c.team));
       }
-      // you: an arrow pointing the way you are driving, on top of everything
+      // you: a big yellow dot, on top of everything (version 21)
       if (meCar) {
-        const mp = miniXY(meCar), px = mp[0], py = mp[1], as = phone ? 0.75 : compact ? 0.85 : 1;
-        ctx.save();
-        ctx.translate(px, py); ctx.rotate(meCar.a); ctx.scale(as, as);
-        ctx.beginPath(); ctx.moveTo(9, 0); ctx.lineTo(-6, -6.5); ctx.lineTo(-2.5, 0); ctx.lineTo(-6, 6.5); ctx.closePath();
-        ctx.lineJoin = 'round';
-        ctx.lineWidth = 6; ctx.strokeStyle = 'rgba(0,0,0,0.75)'; ctx.stroke();
-        ctx.lineWidth = 3; ctx.strokeStyle = '#ffffff'; ctx.stroke();
-        ctx.fillStyle = F1.teamUiColor(meCar.team); ctx.fill();
-        ctx.restore();
+        const mp = miniXY(meCar);
+        this.mapDot(ctx, mp[0], mp[1], phone ? 5 : compact ? 6 : 7.5, '#ffd600', phone ? 2 : 2.4);
       }
       let fy = my + ms + (phone ? 6 : 8);
       // with the on-screen controls, the boxes under the minimap also run under the two buttons beside it
       const ux = TL ? TL.pause.x : mx, uw = W - 12 - ux;
       if (hud.timeLeft) {
         const th = phone ? 20 : 26;
-        ctx.fillStyle = 'rgba(10,10,14,0.86)';
-        roundRect(ctx, ux, fy, uw, th, 5); ctx.fill();
+        glassBox(ctx, ux, fy, uw, th, 8);
         ctx.fillStyle = '#fff'; ctx.font = '700 ' + (phone ? 12 : 13) + 'px ' + FONT; ctx.textAlign = 'center';
-        ctx.fillText(hud.timeLeft, ux + uw / 2, fy + th / 2);
+        ctx.fillText(sentence(hud.timeLeft), ux + uw / 2, fy + th / 2);
         fy += th + (phone ? 4 : 8);
       }
       // online: connection indicator (green good / amber / red, and whether it is the server, you or a friend)
       if (hud.conn) {
         const c = hud.conn, col = c.lvl >= 2 ? '#ff5a4f' : c.lvl === 1 ? '#ffd600' : '#19c94a';
         const ch = phone ? 20 : 24;
-        ctx.fillStyle = 'rgba(10,10,14,0.86)';
-        roundRect(ctx, ux, fy, uw, ch, 5); ctx.fill();
-        if (c.lvl) { ctx.fillStyle = col; ctx.fillRect(ux, fy, 3, ch); }
+        glassBox(ctx, ux, fy, uw, ch, 8);
+        if (c.lvl) { ctx.fillStyle = col; ctx.fillRect(ux + 1, fy + 4, 3, ch - 8); }
         ctx.beginPath(); ctx.arc(ux + 14, fy + ch / 2, 4.5, 0, TAU); ctx.fillStyle = col; ctx.fill();
         ctx.font = '800 ' + (compact ? 10 : 11) + 'px ' + FONT; ctx.textAlign = 'left';
         ctx.fillStyle = c.lvl ? col : '#cfd3d8';
@@ -2858,9 +3093,8 @@
       // the weather: a cloud (with rain falling from it when it rains) and what the track is like
       if (hud.weather) {
         const wh = phone ? 20 : 24, wxs = hud.weather;
-        ctx.fillStyle = 'rgba(10,10,14,0.86)';
-        roundRect(ctx, ux, fy, uw, wh, 5); ctx.fill();
-        ctx.fillStyle = '#4fa8e8'; ctx.fillRect(ux, fy, 3, wh);
+        glassBox(ctx, ux, fy, uw, wh, 8);
+        ctx.fillStyle = '#4fa8e8'; ctx.fillRect(ux + 1, fy + 4, 3, wh - 8);
         const cx = ux + 15, cy = fy + wh / 2 - 2;
         ctx.fillStyle = '#c9d3df';
         ctx.beginPath(); ctx.arc(cx - 4, cy + 1, 3.4, 0, TAU); ctx.arc(cx + 0.5, cy - 1.6, 4.4, 0, TAU); ctx.arc(cx + 5, cy + 1, 3.2, 0, TAU); ctx.fill();
@@ -2872,7 +3106,7 @@
           ctx.stroke(); ctx.lineCap = 'butt';
         }
         ctx.font = '800 ' + (compact ? 10 : 11) + 'px ' + FONT; ctx.textAlign = 'left'; ctx.fillStyle = '#cfe6ff';
-        const txt = textW(ctx, wxs.text) <= uw - 34 ? wxs.text : wxs.short;
+        const txt = sentence(textW(ctx, wxs.text) <= uw - 34 ? wxs.text : wxs.short);
         ctx.fillText(txt, ux + 27, fy + wh / 2 + 0.5);
         fy += wh + 8;
       }
@@ -2949,96 +3183,73 @@
       for (let i = 0; i < list.length; i++) {
         if (list[i].from === 'eng') { my2 += this.drawRadioStrip(ctx, list[i], mcx, my2, mfit ? mroom : Math.min(W - 40, 760), phone) + (phone ? 5 : 7); continue; }
         const m = list[i], sign = !!m.sign;
+        if (!sign) { my2 += this.drawBanner(ctx, m, mcx, my2, mfit ? mroom : Math.min(W - 40, 820), phone, compact, mfit, W) + (phone ? 6 : 8); continue; }
         // race control: a small tag sitting on top of the sign
-        const tagH = sign && m.from === 'rc' ? (phone ? 15 : 18) : 0;
+        const tagH = m.from === 'rc' ? (phone ? 15 : 18) : 0;
         my2 += tagH ? tagH - 4 : 0;
-        let fT = m.big ? 30 : sign ? 21 : 20, fS = 14, subs = m.sub ? [m.sub] : [];
-        const wT = sign ? '900 ' : '800 ', wS = sign ? '700 ' : '600 ';
-        // the chequered flag (version 20): room is kept beside the box for a waving flag on each side (the words wrap
-        // or get a little smaller instead); a tablet held upright has no room beside it: the flags go under the box
-        const cheq = m.key === 'cheq', flagUnder = cheq && mfit && !phone && mroom < 420;
-        const flagRes = cheq && !flagUnder ? 2 * ((phone ? 30 : 40) + (phone ? 10 : 16) + 6) : 0;
+        let fT = m.big ? 30 : 21, fS = 14, subs = m.sub ? [m.sub] : [];
+        const wT = '900 ', wS = '700 ';
         let titles = [m.text];
         if (mfit) {
           if (phone) { fT = m.big ? 22 : 16; fS = 12; }
-          const room = mroom - (sign ? (phone ? 80 : 100) : (phone ? 30 : 40)) - flagRes, fT0 = fT;
+          const room = mroom - (phone ? 80 : 100), fT0 = fT;
           ctx.font = wT + fT + 'px ' + FONT;
           while (fT > 11 && textW(ctx, m.text) > room) { fT--; ctx.font = wT + fT + 'px ' + FONT; }
           // a title that would get too small goes on two lines at the dot: "LAP TIME DELETED" / "WARNING 1 OF 3"
-          if (fT < fT0 * 0.8 && m.text.indexOf(' \u00b7 ') > 0) {
-            titles = m.text.split(' \u00b7 '); fT = fT0; ctx.font = wT + fT + 'px ' + FONT;
+          if (fT < fT0 * 0.8 && m.text.indexOf(' · ') > 0) {
+            titles = m.text.split(' · '); fT = fT0; ctx.font = wT + fT + 'px ' + FONT;
             while (fT > 11 && Math.max.apply(null, titles.map(function (x) { return textW(ctx, x); })) > room) { fT--; ctx.font = wT + fT + 'px ' + FONT; }
           }
-          if (m.sub) {
-            ctx.font = wS + fS + 'px ' + FONT; subs = wrapText(ctx, m.sub, room);
-            // (on two lines: broken at the dash, "MAX VERSTAPPEN –" / "RED BULL RACING WINS")
-            if (subs.length > 1 && m.subLines) subs = [].concat.apply([], m.subLines.map(function (l) { return wrapText(ctx, l, room); }));
-          }
+          if (m.sub) { ctx.font = wS + fS + 'px ' + FONT; subs = wrapText(ctx, m.sub, room); }
         }
-        ctx.font = '600 ' + fS + 'px ' + FONT;
+        ctx.font = wS + fS + 'px ' + FONT;
         let subW = 0;
         for (let k = 0; k < subs.length; k++) subW = Math.max(subW, textW(ctx, subs[k]));
-        ctx.font = '800 ' + (mfit ? fT : m.big ? 30 : 20) + 'px ' + FONT;
+        ctx.font = wT + fT + 'px ' + FONT;
         const w = Math.max(Math.max.apply(null, titles.map(function (x) { return textW(ctx, x); })), subW) + (phone ? 30 : 40);
         const hT = phone ? fT + 14 : m.big ? 46 : 34, hS = phone ? 15 : 20, hT2 = fT + 6, xT = (titles.length - 1) * hT2;
         const h = hT + xT + subs.length * hS;
         const ty = my2 + hT / 2 + 1, sy = my2 + hT + xT + hS / 2 - 4;
-        let below = 0;
         ctx.globalAlpha = m.alpha === undefined ? 1 : m.alpha;
-        if (sign) {
-          // a warning sign: yellow (warning) or red (penalty) with a hazard triangle
-          const sw = w + (phone ? 46 : 56), sx = mcx - sw / 2, pen = m.sign === 'pen', off = phone ? 13 : 16;
-          ctx.fillStyle = pen ? '#d40a00' : '#ffd400';
-          roundRect(ctx, sx, my2, sw, h, 7); ctx.fill();
-          ctx.lineWidth = phone ? 2 : 3; ctx.strokeStyle = pen ? '#ffffff' : '#111111';
-          roundRect(ctx, sx + 4, my2 + 4, sw - 8, h - 8, 5); ctx.stroke();
-          const tx = sx + (phone ? 25 : 30), tcy = my2 + h / 2, ts = Math.min(phone ? 13 : 17, h / 2 - 6);
-          ctx.beginPath(); ctx.moveTo(tx, tcy - ts); ctx.lineTo(tx + ts * 1.1, tcy + ts * 0.85); ctx.lineTo(tx - ts * 1.1, tcy + ts * 0.85); ctx.closePath();
-          ctx.fillStyle = pen ? '#ffffff' : '#111111'; ctx.fill();
-          ctx.fillStyle = pen ? '#d40a00' : '#ffd400'; ctx.font = '900 ' + Math.round(ts * 1.15) + 'px ' + FONT; ctx.textAlign = 'center';
-          ctx.fillText('!', tx, tcy + ts * 0.25);
-          ctx.fillStyle = pen ? '#ffffff' : '#111111';
-          ctx.font = wT + fT + 'px ' + FONT;
-          for (let k = 0; k < titles.length; k++) ctx.fillText(titles[k], mcx + off, ty + k * hT2);
-          ctx.font = wS + fS + 'px ' + FONT;
-          for (let k = 0; k < subs.length; k++) ctx.fillText(subs[k], mcx + off, sy + k * hS);
-          if (tagH) {
-            ctx.font = '900 ' + (phone ? 9 : 11) + 'px ' + FONT;
-            const tw = textW(ctx, 'RACE CONTROL') + (phone ? 14 : 18), tx0 = sx + (phone ? 10 : 14), ty0 = my2 - tagH + 4;
-            ctx.fillStyle = pen ? '#ffffff' : '#111111';
-            roundRect(ctx, tx0, ty0, tw, tagH, 4); ctx.fill();
-            ctx.fillStyle = pen ? '#d40a00' : '#ffd400'; ctx.textAlign = 'center';
-            ctx.fillText('RACE CONTROL', tx0 + tw / 2, ty0 + tagH / 2 + 1);
-          }
+        // a sign: yellow (a warning) or red (a penalty) with a hazard triangle; blue (version 21: blue flags) with a
+        // waving blue flag
+        const sw = w + (phone ? 46 : 56), sx = mcx - sw / 2, pen = m.sign === 'pen', blue = m.sign === 'blue', off = phone ? 13 : 16;
+        const bg = pen ? '#d40a00' : blue ? '#1f5eff' : '#ffd400', fg = pen || blue ? '#ffffff' : '#111111';
+        ctx.fillStyle = bg;
+        roundRect(ctx, sx, my2, sw, h, 7); ctx.fill();
+        ctx.lineWidth = phone ? 2 : 3; ctx.strokeStyle = fg;
+        roundRect(ctx, sx + 4, my2 + 4, sw - 8, h - 8, 5); ctx.stroke();
+        const tx = sx + (phone ? 25 : 30), tcy = my2 + h / 2, ts = Math.min(phone ? 13 : 17, h / 2 - 6);
+        if (blue) {
+          // a little blue flag on a white pole, waving
+          const fw = ts * 2.2, fh = ts * 1.6, t = (m.age || 0) / 1000;
+          ctx.fillStyle = '#ffffff'; ctx.fillRect(tx - fw / 2, tcy - fh / 2 - 2, 2.2, fh + 6);
+          ctx.fillStyle = '#9db8ff';
+          ctx.beginPath(); ctx.moveTo(tx - fw / 2 + 2, tcy - fh / 2);
+          for (let q = 1; q <= 8; q++) { const u = q / 8; ctx.lineTo(tx - fw / 2 + 2 + u * fw, tcy - fh / 2 + Math.sin(t * 7 - u * 4) * fh * 0.1 * u); }
+          for (let q = 8; q >= 0; q--) { const u = q / 8; ctx.lineTo(tx - fw / 2 + 2 + u * fw, tcy + fh / 2 + Math.sin(t * 7 - u * 4) * fh * 0.1 * u); }
+          ctx.closePath(); ctx.fill();
         } else {
-          ctx.fillStyle = 'rgba(10,10,14,0.88)';
-          roundRect(ctx, mcx - w / 2, my2, w, h, 6); ctx.fill();
-          ctx.fillStyle = m.color || '#e10600'; ctx.fillRect(mcx - w / 2, my2, 4, h);
-          ctx.textAlign = 'center';
-          ctx.fillStyle = '#fff';
-          for (let k = 0; k < titles.length; k++) ctx.fillText(titles[k], mcx, ty + k * hT2);
-          ctx.font = wS + fS + 'px ' + FONT; ctx.fillStyle = m.subColor || '#cfd3d8';
-          for (let k = 0; k < subs.length; k++) ctx.fillText(subs[k], mcx, sy + k * hS);
-          if (cheq) {
-            // the flags: as big as the room beside the box allows (the timing tower on the left; the map, or the
-            // buttons by it, on the right); none if there is too little room
-            const half = mfit ? mroom / 2 : Math.min(W / 2 - (12 + (compact ? 150 : 214) + 8), W / 2 - (12 + (compact ? 130 : 200) + 8));
-            const gapF = phone ? 10 : 16, fw = Math.min(phone ? 46 : 74, half - w / 2 - gapF - 6), t = (m.age || 0) / 1000;
-            if (flagUnder) {
-              // under the box, at its two ends, flying in towards the middle
-              waveFlag(ctx, mcx - w / 2 + 8, my2 + h + 8, 46, 31, t, false);
-              waveFlag(ctx, mcx + w / 2 - 8, my2 + h + 8, -46, 31, t + 0.35, false);
-              below = 31 + 16;
-            } else if (fw >= 26) {
-              const fh = Math.round(fw * 0.68);
-              waveFlag(ctx, mcx - w / 2 - gapF, my2 + (h - fh) / 2 - 6, -fw, fh, t, phone);
-              waveFlag(ctx, mcx + w / 2 + gapF, my2 + (h - fh) / 2 - 6, fw, fh, t + 0.35, phone);
-            }
-            this.lastFlag = { box: [mcx - w / 2, my2, w, h], fw: flagUnder ? 46 : fw, under: flagUnder };     // (for the tests)
-          }
+          ctx.beginPath(); ctx.moveTo(tx, tcy - ts); ctx.lineTo(tx + ts * 1.1, tcy + ts * 0.85); ctx.lineTo(tx - ts * 1.1, tcy + ts * 0.85); ctx.closePath();
+          ctx.fillStyle = fg; ctx.fill();
+          ctx.fillStyle = bg; ctx.font = '900 ' + Math.round(ts * 1.15) + 'px ' + FONT; ctx.textAlign = 'center';
+          ctx.fillText('!', tx, tcy + ts * 0.25);
+        }
+        ctx.fillStyle = fg; ctx.textAlign = 'center';
+        ctx.font = wT + fT + 'px ' + FONT;
+        for (let k = 0; k < titles.length; k++) ctx.fillText(titles[k], mcx + off, ty + k * hT2);
+        ctx.font = wS + fS + 'px ' + FONT;
+        for (let k = 0; k < subs.length; k++) ctx.fillText(subs[k], mcx + off, sy + k * hS);
+        if (tagH) {
+          ctx.font = '900 ' + (phone ? 9 : 11) + 'px ' + FONT;
+          const tw = textW(ctx, 'RACE CONTROL') + (phone ? 14 : 18), tx0 = sx + (phone ? 10 : 14), ty0 = my2 - tagH + 4;
+          ctx.fillStyle = fg;
+          roundRect(ctx, tx0, ty0, tw, tagH, 4); ctx.fill();
+          ctx.fillStyle = bg; ctx.textAlign = 'center';
+          ctx.fillText('RACE CONTROL', tx0 + tw / 2, ty0 + tagH / 2 + 1);
         }
         ctx.globalAlpha = 1;
-        my2 += h + (phone ? 6 : 8) + below;
+        my2 += h + (phone ? 6 : 8);
       }
     }
     if (hud.wrongWay) {
@@ -3064,37 +3275,21 @@
       ctx.fillText('GET READY', W / 2, by2 + bh2 - 12);
     }
 
-    // ---- bottom dashboard
-    const dstyle = TL ? TL.dash : compact ? 'compact' : 'full', dc = dstyle === 'compact';
+    // ---- bottom dashboard (version 21: two glass panels; phones and narrow tablets: the slim one)
+    const dstyle = TL ? (TL.dash === 'full' ? 'full' : 'slim') : 'full';
     if (hud.speed !== undefined && dstyle === 'slim') this.drawSlimDash(hud, TL);
     else if (hud.speed !== undefined) {
-      const bw = dc ? Math.min(W - 24, 400) : 560, bh = dc ? 84 : 96;
-      const dcx = TL ? TL.dashCx : W / 2;          // with the on-screen controls: in the space between the thumbs
-      const bx = dcx - bw / 2, by = H - bh - 14;
-      // gap to the ghost, just above the dashboard
-      if (hud.delta) {
-        ctx.font = '900 26px ' + FONT;
-        const dw = textW(ctx, hud.delta.text) + 92;
-        ctx.fillStyle = 'rgba(10,10,14,0.88)';
-        roundRect(ctx, dcx - dw / 2, by - 50, dw, 40, 8); ctx.fill();
-        ctx.fillStyle = hud.delta.color; ctx.fillRect(dcx - dw / 2, by - 50, 4, 40);
-        ctx.textAlign = 'left'; ctx.font = '800 11px ' + FONT; ctx.fillStyle = '#9aa1a8';
-        ctx.fillText('GHOST', dcx - dw / 2 + 14, by - 30);
-        ctx.textAlign = 'right'; ctx.font = '900 26px ' + FONT; ctx.fillStyle = hud.delta.color;
-        ctx.fillText(hud.delta.text, dcx + dw / 2 - 14, by - 29);
+      let dcx, avail;
+      if (TL) { dcx = TL.dashCx; avail = TL.dashW + 120; }
+      else {
+        // between the controls' box (bottom left, the first seconds) and the buttons up the right-hand side
+        const rightEdge = W - 172, hintW = hud.hint ? (compact ? 230 : 290) + 24 : 12;
+        const full = (big ? 262 + 10 + 540 : 232 + 10 + 470);
+        avail = Math.min(full, Math.max(300, rightEdge - hintW - 10));
+        dcx = Math.max(W / 2, hintW + 10 + avail / 2);
+        if (dcx + avail / 2 > rightEdge) dcx = rightEdge - avail / 2;
       }
-      if (hud.tow) this.drawTow(bx + bw, by - 8, dc ? 1 : 1.12);
-      if (hud.tyre) this.drawTyrePill(bx, by - 8, dc ? 1 : 1.12, hud.tyre, !dc);
-      if (this.tilesOn) {
-        // (stored: the box and what changes only now and then are kept as a picture; the numbers that change all
-        // the time are written over it)
-        const t = performance.now(), sec = hud.sectors || [];
-        const key = [dc ? 1 : 0, bw, bh, hud.unit, hud.pit ? 1 : 0, hud.pit ? Math.floor(t / 400) % 2 : '', hud.drs,
-          hud.drs === 'avail' ? Math.floor(t / 250) % 2 + (hud.drsHint || '') : '', hud.posText, hud.lapText, sec[0], sec[1], sec[2],
-          dc ? '' : hud.last + '|' + hud.best + '|' + hud.pb + '|' + (hud.bestPurple ? 1 : 0)].join(',');
-        this.stored('dash', key, bx, by, bw, bh, function (g) { dashPanel(g, hud, bx, by, bw, bh, dc); });
-      } else dashPanel(ctx, hud, bx, by, bw, bh, dc);
-      dashLive(ctx, hud, bx, by, bw, bh, dc);
+      this.dashBox = this.drawDash21(hud, P, dcx, H, avail, big);
     }
 
     // ---- hints
@@ -3102,11 +3297,212 @@
     if (hud.hint) {
       const lines = hud.hint;
       const hh = lines.length * 17 + 14, hw2 = compact ? 230 : 290;
-      ctx.fillStyle = 'rgba(10,10,14,0.75)';
-      roundRect(ctx, 12, H - hh - 14, hw2, hh, 6); ctx.fill();
+      glassBox(ctx, 12, H - hh - 14, hw2, hh, 10);
       ctx.fillStyle = '#e9edf1';
       for (let i = 0; i < lines.length; i++) ctx.fillText(lines[i], 22, H - hh - 14 + 16 + i * 17);
     }
+  };
+
+  /* Version 21: the dashboard - two glass panels side by side at the bottom (computers and tablets). Left: speed, the
+     gear in a ring that fills with the revs, DRS and your tyres (or the pit limiter). Right: your position, the lap,
+     the cars ahead and behind with the gaps and which way they are going (a race; the best laps otherwise), this lap,
+     the last and the best, and the three sectors. dcx: the middle; avail: the width there is. */
+  const GEAR_TH = [0, 82, 122, 158, 192, 226, 262, 298, 340];
+  function dashGeo(dcx, H, avail, big) {
+    const DW0 = big ? 262 : 232, RW0 = big ? 540 : 470, GAP0 = 10, DH0 = big ? 116 : 104;
+    const k = Math.min(1, avail / (DW0 + GAP0 + RW0)), f = k * (big ? 1.12 : 1);
+    const DW = Math.round(DW0 * k), RW = Math.round(RW0 * k), GAP = Math.round(GAP0 * k), DH = Math.round(DH0 * k);
+    const x0 = Math.round(dcx - (DW + GAP + RW) / 2), y0 = Math.round(H - 14 - DH);
+    return { x: x0, y: y0, dw: DW, rw: RW, rx: x0 + DW + GAP, h: DH, f: f, w: DW + GAP + RW };
+  }
+  // the parts of the left panel that change only now and then
+  function drivePanel(ctx, hud, G, P) {
+    const f = G.f, x = G.x, y = G.y;
+    glassBox(ctx, x, y, G.dw, G.h, 12 * f);
+    ctx.textBaseline = 'middle'; ctx.textAlign = 'left';
+    ctx.font = '700 ' + (13 * f).toFixed(1) + 'px ' + FONT; ctx.fillStyle = '#a7adb4';
+    ctx.fillText((hud.unit || 'KM/H').toLowerCase(), x + 16 * f + 98 * f + 10 * f, y + 10 * f + 34 * f);
+    // the gear ring's track
+    const gcx = x + G.dw - 16 * f - 23 * f, gcy = y + 10 * f + 23 * f, gr = 21.5 * f;
+    ctx.strokeStyle = 'rgba(255,255,255,0.2)'; ctx.lineWidth = 3 * f;
+    ctx.beginPath(); ctx.arc(gcx, gcy, gr, 0, TAU); ctx.stroke();
+    // the second row: DRS and the tyres, or the pit limiter
+    const ry = y + 10 * f + 46 * f + 8 * f, rh = 28 * f, rx = x + 16 * f, rw = G.dw - 32 * f;
+    if (hud.pit) {
+      const on = Math.floor(performance.now() / 400) % 2;
+      ctx.fillStyle = on ? '#2f7bff' : '#1f5ecf'; roundRect(ctx, rx, ry, rw, rh, 8 * f); ctx.fill();
+      ctx.fillStyle = '#fff'; ctx.font = '900 ' + (13 * f).toFixed(1) + 'px ' + FONT; ctx.textAlign = 'center';
+      ctx.fillText('Pit limiter', rx + rw / 2, ry + rh / 2 + 0.5);
+      ctx.textAlign = 'left';
+      return;
+    }
+    // DRS: grey (not yet), a green ring blinking (open it: the key), solid green (open)
+    const st = hud.drs, avail = st === 'avail', open = st === 'open';
+    const lbl = open ? 'DRS open' : avail && hud.drsKey ? 'DRS · ' + hud.drsKey : 'DRS';
+    ctx.font = '900 ' + (13 * f).toFixed(1) + 'px ' + FONT;
+    const dw = Math.max(56 * f, textW(ctx, lbl) + 24 * f);
+    ctx.fillStyle = open ? P.good : avail ? alphaHex(P.good, 0.16) : 'rgba(255,255,255,0.08)';
+    roundRect(ctx, rx, ry, dw, rh, 8 * f); ctx.fill();
+    if (avail) {
+      ctx.strokeStyle = Math.floor(performance.now() / 250) % 2 ? P.good : P.goodT; ctx.lineWidth = 2 * f;
+      roundRect(ctx, rx + f, ry + f, dw - 2 * f, rh - 2 * f, 7 * f); ctx.stroke();
+    }
+    ctx.fillStyle = open ? '#04210c' : avail ? P.goodT : '#8d939b'; ctx.textAlign = 'center';
+    ctx.fillText(lbl, rx + dw / 2, ry + rh / 2 + 0.5);
+    ctx.textAlign = 'left';
+    // tyres: the compound, how worn, a bar
+    const t = hud.tyre;
+    if (t) {
+      const tx = rx + dw + 8 * f, tw = rw - dw - 8 * f;
+      if (tw > 60 * f) {
+        ctx.fillStyle = 'rgba(255,255,255,0.06)'; roundRect(ctx, tx, ry, tw, rh, 14 * f); ctx.fill();
+        drawTyreIcon(ctx, tx + 6 * f + 9 * f, ry + rh / 2, 9 * f, t.c, false);
+        ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+        ctx.font = '800 ' + (13.5 * f).toFixed(1) + 'px ' + FONT; ctx.fillStyle = '#f4f5f7';
+        if (t.w === null || t.w === undefined) {
+          const ty = F1.TYRES[t.c];
+          ctx.fillText(ty ? ty.name : '', tx + 30 * f, ry + rh / 2 + 0.5);
+        } else {
+          const pct = Math.round(t.w * 100), txt = pct + '%';
+          ctx.fillText(txt, tx + 30 * f, ry + rh / 2 + 0.5);
+          const bx2 = tx + 30 * f + textW(ctx, txt) + 8 * f, bw2 = tx + tw - 12 * f - bx2;
+          if (bw2 > 16 * f) {
+            ctx.fillStyle = 'rgba(255,255,255,0.14)'; roundRect(ctx, bx2, ry + rh / 2 - 2.5 * f, bw2, 5 * f, 2.5 * f); ctx.fill();
+            ctx.fillStyle = t.w > 0.85 ? P.bad : t.w > 0.6 ? '#ffd600' : '#f4f5f7';
+            if (t.w > 0.01) { roundRect(ctx, bx2, ry + rh / 2 - 2.5 * f, Math.max(5 * f, bw2 * Math.min(1, t.w)), 5 * f, 2.5 * f); ctx.fill(); }
+          }
+        }
+      }
+    }
+  }
+  // ... and what changes all the time: the speed, the gear and the revs
+  function driveLive(ctx, hud, G) {
+    const f = G.f, x = G.x, y = G.y;
+    ctx.textBaseline = 'middle'; ctx.textAlign = 'right'; ctx.fillStyle = '#ffffff';
+    ctx.font = 'italic 900 ' + (46 * f).toFixed(1) + 'px ' + FONT;
+    ctx.fillText(String(hud.speed), x + 16 * f + 98 * f, y + 10 * f + 25 * f);
+    const gcx = x + G.dw - 16 * f - 23 * f, gcy = y + 10 * f + 23 * f, gr = 21.5 * f;
+    const g = parseInt(hud.gear, 10);
+    if (g >= 1) {
+      const lo = GEAR_TH[g - 1], hi = GEAR_TH[g] || 340, fr = F1.clamp(((hud.kmh || 0) - lo) / (hi - lo), 0.04, 1);
+      ctx.strokeStyle = '#ffd600'; ctx.lineWidth = 3 * f; ctx.lineCap = 'round';
+      ctx.beginPath(); ctx.arc(gcx, gcy, gr, -Math.PI / 2, -Math.PI / 2 + fr * TAU); ctx.stroke();
+      ctx.lineCap = 'butt';
+    }
+    ctx.textAlign = 'center'; ctx.fillStyle = '#ffd600'; ctx.font = '900 ' + (26 * f).toFixed(1) + 'px ' + FONT;
+    ctx.fillText(String(hud.gear), gcx, gcy + 1);
+    ctx.textAlign = 'left';
+  }
+  // the right panel's columns (x: left edge of the gaps; the times on the right)
+  function raceCols(G) {
+    const f = G.f, bx = G.rx + 128 * f, bw = G.rx + G.rw - 16 * f - bx, c1w = Math.round(bw * 0.53);
+    return { bx: bx, bw: bw, c1x: bx, c1w: c1w, c2x: bx + c1w + 18 * f, c2w: bw - c1w - 18 * f, row: function (i) { return G.y + (12 + 11 + 22 * i) * f; } };
+  }
+  function racePanel(ctx, hud, G, P) {
+    const f = G.f, x = G.rx, y = G.y, C = raceCols(G), race = hud.type === 'race';
+    glassBox(ctx, x, y, G.rw, G.h, 12 * f);
+    ctx.textBaseline = 'middle'; ctx.textAlign = 'left';
+    // left: position (P13 of 16) and the lap; time trial (no one else): the lap
+    const alone = !(hud.of > 1);
+    const big = alone ? 'Lap ' + ((hud.lapsDone || 0) + 1) : hud.pos ? 'P' + hud.pos : '';
+    let fs = (alone ? 30 : 40) * f;
+    ctx.font = 'italic 900 ' + fs.toFixed(1) + 'px ' + FONT;
+    while (fs > 12 && textW(ctx, big) > 108 * f) { fs -= 1; ctx.font = 'italic 900 ' + fs.toFixed(1) + 'px ' + FONT; }
+    ctx.fillStyle = '#ffffff'; ctx.fillText(big, x + 16 * f, y + 30 * f);
+    ctx.font = '700 ' + (13 * f).toFixed(1) + 'px ' + FONT; ctx.fillStyle = '#a7adb4';
+    ctx.fillText(alone ? sentence(hud.title || '') : 'of ' + hud.of, x + 16 * f, y + 60 * f);
+    ctx.font = '800 ' + (13.5 * f).toFixed(1) + 'px ' + FONT; ctx.fillStyle = '#f4f5f7';
+    const lapLine = race && hud.laps ? (hud.fin ? 'Finished' : 'Lap ' + hud.myLap + ' of ' + hud.laps) : sentence(hud.lapText || '');
+    let lf = 13.5 * f;
+    while (lf > 8 && textW(ctx, lapLine) > 110 * f) { lf -= 0.5; ctx.font = '800 ' + lf.toFixed(1) + 'px ' + FONT; }
+    ctx.fillText(lapLine, x + 16 * f, y + 80 * f);
+    // the gaps' column: labels, team colour and code (the numbers are written live)
+    const lab = function (t, cx, cy) { ctx.font = '700 ' + (12 * f).toFixed(1) + 'px ' + FONT; ctx.fillStyle = '#a7adb4'; ctx.textAlign = 'left'; ctx.fillText(t, cx, cy); };
+    const val = function (t, rx, cy, col) { ctx.font = '700 ' + (13.5 * f).toFixed(1) + 'px ' + FONT; ctx.fillStyle = col || '#ffffff'; ctx.textAlign = 'right'; ctx.fillText(t, rx, cy); ctx.textAlign = 'left'; };
+    if (race) {
+      const G2 = hud.gaps || {};
+      [['Ahead', G2.a], ['Behind', G2.b]].forEach(function (q, i) {
+        const cy = C.row(i);
+        lab(q[0], C.c1x, cy);
+        if (q[1]) {
+          ctx.fillStyle = q[1].col; roundRect(ctx, C.c1x + 50 * f, cy - 7 * f, 4 * f, 14 * f, 2 * f); ctx.fill();
+          ctx.font = '800 ' + (14 * f).toFixed(1) + 'px ' + FONT; ctx.fillStyle = '#ffffff'; ctx.fillText(q[1].code, C.c1x + 60 * f, cy);
+        } else val('—', C.c1x + C.c1w - 18 * f, cy, '#6b7078');
+      });
+    } else {
+      lab('Best', C.c1x, C.row(0)); val(hud.best || '—', C.c1x + C.c1w, C.row(0), hud.best && hud.bestPurple ? P.bestT : hud.best ? '#ffffff' : '#6b7078');
+      lab('PB', C.c1x, C.row(1)); val(hud.pb || '—', C.c1x + C.c1w, C.row(1), hud.pb ? '#ffffff' : '#6b7078');
+    }
+    // the times' column (this lap is written live)
+    lab('This lap', C.c2x, C.row(0));
+    lab('Last', C.c2x, C.row(1)); val(hud.last || '—', C.c2x + C.c2w, C.row(1), hud.last ? '#ffffff' : '#6b7078');
+    if (race) { lab('Best', C.c2x, C.row(2)); val(hud.best || '—', C.c2x + C.c2w, C.row(2), hud.best && hud.bestPurple ? P.bestT : hud.best ? '#ffffff' : '#6b7078'); }
+    // the three sectors along the bottom
+    const sy = y + G.h - 14 * f, sw = (C.bw - 12 * f) / 3, SC = { purple: P.best, green: P.good, yellow: P.yel };
+    for (let i = 0; i < 3; i++) {
+      const sc = hud.sectors ? hud.sectors[i] : null;
+      ctx.fillStyle = sc ? SC[sc] : 'rgba(255,255,255,0.12)';
+      roundRect(ctx, C.bx + i * (sw + 6 * f), sy, sw, 5 * f, 2.5 * f); ctx.fill();
+    }
+  }
+  function raceLive(ctx, hud, G, P) {
+    const f = G.f, C = raceCols(G);
+    ctx.textBaseline = 'middle';
+    // this lap
+    const cy0 = C.row(0);
+    if (hud.cur === 'OUT LAP') { ctx.font = '700 ' + (13.5 * f).toFixed(1) + 'px ' + FONT; ctx.fillStyle = '#a7adb4'; ctx.textAlign = 'right'; ctx.fillText('Out lap', C.c2x + C.c2w, cy0); }
+    else curTime(ctx, hud, C.c2x + C.c2w, cy0, Math.round(13.5 * f), 'right');
+    ctx.textAlign = 'left';
+    if (hud.type !== 'race' || !hud.gaps) return;
+    // the gaps, and which way they are going: ▼ green = catching the car ahead; ▲ green = pulling away from the one behind
+    [hud.gaps.a, hud.gaps.b].forEach(function (g, i) {
+      if (!g) return;
+      const cy = C.row(i), right = C.c1x + C.c1w;
+      let col = '#ffffff', arrow = '';
+      if (g.trend) {
+        const good = i === 0 ? g.trend < 0 : g.trend > 0;
+        arrow = g.trend < 0 ? '▼' : '▲'; col = good ? P.goodT : P.badT;
+      }
+      ctx.font = '900 ' + (11 * f).toFixed(1) + 'px ' + FONT; ctx.textAlign = 'right';
+      if (arrow) { ctx.fillStyle = col; ctx.fillText(arrow, right, cy + 0.5); }
+      const t = g.laps ? '+' + g.laps + (g.laps > 1 ? ' laps' : ' lap') : g.gap.toFixed(1) + ' s';
+      ctx.font = '700 ' + (13.5 * f).toFixed(1) + 'px ' + FONT; ctx.fillStyle = arrow ? col : '#ffffff';
+      ctx.fillText(t, right - 16 * f, cy);
+    });
+    ctx.textAlign = 'left';
+  }
+  Renderer.prototype.drawDash21 = function (hud, P, dcx, H, avail, big) {
+    const ctx = this.ctx, G = dashGeo(dcx, H, avail, big);
+    if (this.tilesOn) {
+      // (stored: each panel and what changes only now and then kept as a picture; the numbers that change all the time
+      // are written over it)
+      const t = performance.now(), sec = hud.sectors || [], ty = hud.tyre;
+      const dk = [G.dw, G.h, G.f, hud.unit, hud.pit ? Math.floor(t / 400) % 2 : '-', hud.drs, hud.drs === 'avail' ? Math.floor(t / 250) % 2 + (hud.drsKey || '') : '',
+        ty ? ty.c + (ty.w === null || ty.w === undefined ? '' : Math.round(ty.w * 100)) : '', P.cb ? 1 : 0].join(',');
+      this.stored('dashL', dk, G.x, G.y, G.dw, G.h, function (g) { drivePanel(g, hud, G, P); });
+      const gp = hud.gaps || {};
+      const rk = [G.rw, G.h, G.f, hud.type, hud.pos, hud.of, hud.myLap, hud.laps, hud.fin ? 1 : 0, hud.lapText, hud.lapsDone, hud.title, sec[0], sec[1], sec[2],
+        hud.last, hud.best, hud.pb, hud.bestPurple ? 1 : 0, gp.a ? gp.a.code + gp.a.col : '-', gp.b ? gp.b.code + gp.b.col : '-', P.cb ? 1 : 0].join(',');
+      this.stored('dashR', rk, G.rx, G.y, G.rw, G.h, function (g) { racePanel(g, hud, G, P); });
+    } else { drivePanel(ctx, hud, G, P); racePanel(ctx, hud, G, P); }
+    driveLive(ctx, hud, G);
+    raceLive(ctx, hud, G, P);
+    // above the dashboard: the gap to the ghost (over the right panel), the slipstream (over the left one)
+    if (hud.delta) {
+      const f = G.f;
+      hud.delta.color = cbCol(hud.delta.color);
+      ctx.font = 'italic 900 ' + (22 * f).toFixed(1) + 'px ' + FONT;
+      const dw = textW(ctx, hud.delta.text) + 92 * f, dh = 36 * f, dx = G.rx + G.rw / 2 - dw / 2, dy = G.y - dh - 8 * f;
+      glassBox(ctx, dx, dy, dw, dh, 10 * f);
+      ctx.fillStyle = hud.delta.color; roundRect(ctx, dx + 10 * f, dy + 7 * f, 4 * f, dh - 14 * f, 2 * f); ctx.fill();
+      ctx.textBaseline = 'middle'; ctx.textAlign = 'left'; ctx.font = '700 ' + (12 * f).toFixed(1) + 'px ' + FONT; ctx.fillStyle = '#a7adb4';
+      ctx.fillText('Ghost', dx + 22 * f, dy + dh / 2);
+      ctx.textAlign = 'right'; ctx.font = 'italic 900 ' + (22 * f).toFixed(1) + 'px ' + FONT; ctx.fillStyle = hud.delta.color;
+      ctx.fillText(hud.delta.text, dx + dw - 14 * f, dy + dh / 2 + 1);
+      ctx.textAlign = 'left';
+    }
+    if (hud.tow) this.drawTow(G.x + G.dw, G.y - 8 * G.f, 1.05 * G.f);
+    return G;
   };
 
   /* Your tyres: a small sign on top of the dashboard's left-hand end (l = left edge, b = bottom): the compound and,
@@ -3183,11 +3579,10 @@
   /* Phones: the slim dashboard's box and what changes only now and then (sectors, unit or pit limiter, position, lap,
      the best lap when there is room) ... */
   function slimPanel(ctx, hud, bx, by, bw, bh) {
-    ctx.fillStyle = 'rgba(10,10,14,0.88)';
-    roundRect(ctx, bx, by, bw, bh, 10); ctx.fill();
+    glassBox(ctx, bx, by, bw, bh, 12);                // (version 21: the glass look)
     // the three sectors: thin bars along the top edge
     if (hud.sectors) {
-      const SC = { purple: '#a23cff', green: '#19c94a', yellow: '#ffd600' }, sw = (bw - 24 - 8) / 3;
+      const P = hudPal(), SC = { purple: P.best, green: P.good, yellow: P.yel }, sw = (bw - 24 - 8) / 3;
       for (let i = 0; i < 3; i++) {
         ctx.fillStyle = hud.sectors[i] ? SC[hud.sectors[i]] : 'rgba(255,255,255,0.1)';
         roundRect(ctx, bx + 12 + i * (sw + 4), by + 5, sw, 4, 2); ctx.fill();
@@ -3199,34 +3594,35 @@
       ctx.fillText('PIT', bx + 100, by + 22);
       ctx.fillText('LIMIT', bx + 100, by + 34);
     } else {
-      ctx.font = '700 9px ' + FONT; ctx.fillStyle = '#9aa1a8';
-      ctx.fillText(hud.unit || 'KM/H', bx + 100, by + 34);
+      ctx.font = '700 10px ' + FONT; ctx.fillStyle = '#a7adb4';
+      ctx.fillText((hud.unit || 'KM/H').toLowerCase(), bx + 102, by + 33);
     }
     // position
-    ctx.textAlign = 'right'; ctx.font = '800 21px ' + FONT; ctx.fillStyle = '#fff';
-    ctx.fillText(hud.posText || '', bx + bw - 12, by + 27);
+    ctx.textAlign = 'right'; ctx.font = 'italic 900 21px ' + FONT; ctx.fillStyle = '#fff';
+    ctx.fillText(hud.pos ? 'P' + hud.pos + (hud.of > 1 ? ' / ' + hud.of : '') : hud.posText || '', bx + bw - 12, by + 27);
     // bottom line: lap, and the best lap when there is room (races: the live gaps instead, with the numbers)
+    const lapTxt = sentence(hud.lapText || '');
     ctx.font = '700 11px ' + FONT; ctx.textAlign = 'left'; ctx.fillStyle = '#cfd3d8';
-    ctx.fillText(hud.lapText || '', bx + 12, by + 46);
-    const lapW = textW(ctx, hud.lapText || '');
-    const best = hud.best ? 'BEST ' + hud.best : hud.pb ? 'PB ' + hud.pb : '';
+    ctx.fillText(lapTxt, bx + 12, by + 46);
+    const lapW = textW(ctx, lapTxt);
+    const best = hud.best ? 'Best ' + hud.best : hud.pb ? 'PB ' + hud.pb : '';
     if (!(hud.gaps && (hud.gaps.a || hud.gaps.b)) && best) {
       ctx.font = '700 11px ' + FONT;
       const l = bx + 12 + lapW + 12, r = bx + bw - 12 - 62 - 12;
       if (r - l >= textW(ctx, best)) {
-        ctx.textAlign = 'center'; ctx.fillStyle = hud.best && hud.bestPurple ? '#c77dff' : hud.best ? '#cfd3d8' : '#9ff0b4';
+        ctx.textAlign = 'center'; ctx.fillStyle = hud.best && hud.bestPurple ? hudPal().bestT : hud.best ? '#cfd3d8' : hudPal().goodT;
         ctx.fillText(best, (l + r) / 2, by + 46);
       }
     }
   }
   /* ... and what changes all the time: gear, speed, the current lap time, the live gaps. */
   function slimLive(ctx, hud, bx, by, bw, bh) {
-    ctx.textAlign = 'center'; ctx.font = '800 24px ' + FONT; ctx.fillStyle = '#ffd600';
+    ctx.textAlign = 'center'; ctx.font = '900 24px ' + FONT; ctx.fillStyle = '#ffd600';
     ctx.fillText(String(hud.gear), bx + 22, by + 28);
-    ctx.textAlign = 'right'; ctx.font = '800 30px ' + FONT; ctx.fillStyle = '#fff';
+    ctx.textAlign = 'right'; ctx.font = 'italic 900 30px ' + FONT; ctx.fillStyle = '#fff';
     ctx.fillText(String(hud.speed), bx + 96, by + 28);
     ctx.font = '700 11px ' + FONT;
-    const lapW = textW(ctx, hud.lapText || '');
+    const lapW = textW(ctx, sentence(hud.lapText || ''));
     const curW = curTime(ctx, hud, bx + bw - 12, by + 46, 12, 'right');
     ctx.font = '700 12px ' + FONT;
     if (hud.gaps && (hud.gaps.a || hud.gaps.b)) {
@@ -3301,8 +3697,8 @@
   };
 
   /* A track's picture for the menus. T: a built track, or just its outline (F1.trackOutline). */
-  Renderer.trackPreview = function (canvas, T) {
-    const dpr = Math.min(2, window.devicePixelRatio || 1);
+  Renderer.trackPreview = function (canvas, T, o) {
+    const dpr = Math.min(2, window.devicePixelRatio || 1), lw = o && o.lw ? o.lw : 2.5, glow = o && o.lw ? o.lw * 2.2 : 6;   // (version 21: o.lw, thicker lines for a big map)
     const w = canvas.clientWidth || 160, h = canvas.clientHeight || 110;
     canvas.width = w * dpr; canvas.height = h * dpr;
     const ctx = canvas.getContext('2d');
@@ -3314,8 +3710,8 @@
     ctx.beginPath();
     for (let i = 0; i <= T.n; i += 4) { const k = i % T.n; const x = T.x[k] * sc + ox, y = T.y[k] * sc + oy; if (!i) ctx.moveTo(x, y); else ctx.lineTo(x, y); }
     ctx.closePath();
-    ctx.strokeStyle = 'rgba(0,0,0,0.5)'; ctx.lineWidth = 6; ctx.stroke();
-    ctx.strokeStyle = '#fff'; ctx.lineWidth = 2.5; ctx.stroke();
+    ctx.strokeStyle = 'rgba(0,0,0,0.5)'; ctx.lineWidth = glow; ctx.stroke();
+    ctx.strokeStyle = '#fff'; ctx.lineWidth = lw; ctx.stroke();
     // the start / finish line: a small chequered stripe across the track line, as on the map in a session.
     // Its squares are a little smaller on a small picture (a phone's track list) and a little bigger on a big one.
     const n = T.n, h0 = T.hd ? T.hd[0] : Math.atan2(T.y[2] - T.y[n - 2], T.x[2] - T.x[n - 2]);

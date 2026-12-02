@@ -14,7 +14,7 @@
   const BTN = { A: 0, B: 1, X: 2, Y: 3, LB: 4, RB: 5, LT: 6, RT: 7, VIEW: 8, MENU: 9, UP: 12, DOWN: 13, LEFT: 14, RIGHT: 15 };
   const NB = 17;
   const DEAD = 0.16;              // the stick's middle: a resting stick keeps the car straight
-  const CURVE = 1.35;             // finer steering near the middle
+  const CURVE = 1.35;             // finer steering near the middle (version 21: Settings can make it gentler or quicker)
   const TDEAD = 0.06;             // triggers: a finger resting on one is no throttle
   const MOVE = 0.55, MOVE_OFF = 0.35;     // the stick as arrows in the menus (let go below MOVE_OFF)
   const REPEAT1 = 380, REPEAT = 120;      // ms: holding a direction in the menus repeats it
@@ -22,6 +22,28 @@
     ps: { pad: 'PlayStation controller', throttle: 'R2', brake: 'L2', steer: 'Left stick', drs: '✕ / R1', reset: '△', camera: '□', pause: 'Options', ok: '✕', back: '○' },
     xbox: { pad: 'Xbox controller', throttle: 'RT', brake: 'LT', steer: 'Left stick', drs: 'A / RB', reset: 'Y', camera: 'X', pause: 'Menu', ok: 'A', back: 'B' }
   };
+  /* Version 21: the driving buttons can be changed (Settings, Driving, Controller): Settings.data.padMap =
+     { throttle, brake, drs: [..], reset, camera, pause } (button numbers); the stick's steering (padSteer 1..9) and
+     vibration (padVibrate 'on' / 'off'). */
+  const MAP0 = { throttle: BTN.RT, brake: BTN.LT, drs: [BTN.A, BTN.RB], reset: BTN.Y, camera: BTN.X, pause: BTN.MENU };
+  const ACTIONS = ['throttle', 'brake', 'drs', 'reset', 'camera', 'pause'];
+  const CAN_MAP = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11];      // (not the d-pad: it steers and picks tyres; not the home button)
+  const BNAME = {
+    xbox: ['A', 'B', 'X', 'Y', 'LB', 'RB', 'LT', 'RT', 'View', 'Menu', 'LS', 'RS', 'D-pad \u2191', 'D-pad \u2193', 'D-pad \u2190', 'D-pad \u2192', 'Home'],
+    ps: ['\u2715', '\u25CB', '\u25A1', '\u25B3', 'L1', 'R1', 'L2', 'R2', 'Create', 'Options', 'L3', 'R3', 'D-pad \u2191', 'D-pad \u2193', 'D-pad \u2190', 'D-pad \u2192', 'PS']
+  };
+  function setting(k) { const S = window.Settings && window.Settings.data; return S ? S[k] : undefined; }
+  function map() {
+    const m = setting('padMap'), out = { throttle: MAP0.throttle, brake: MAP0.brake, drs: MAP0.drs.slice(), reset: MAP0.reset, camera: MAP0.camera, pause: MAP0.pause };
+    if (m && typeof m === 'object') ACTIONS.forEach(function (a) {
+      const v = m[a];
+      if (a === 'drs') { if (Array.isArray(v) && v.length && v.every(function (x) { return CAN_MAP.indexOf(x) >= 0; })) out.drs = v.slice(0, 2); }
+      else if (CAN_MAP.indexOf(v) >= 0) out[a] = v;
+    });
+    return out;
+  }
+  let M = map();
+  function curve() { const k = Number(setting("padSteer")) || 5; return CURVE + (5 - Math.max(1, Math.min(9, k))) * 0.12; }
   const isPS = function (id) { return /054c|sony|playstation|dualsense|dualshock/i.test(id || ''); };
   const nameOf = function (id) { return isPS(id) ? NAMES.ps.pad : /xbox|xinput|045e/i.test(id || '') ? NAMES.xbox.pad : 'Controller'; };
 
@@ -33,6 +55,7 @@
   let ctx = '', layer = null, lastLayer = null;   // ctx: 'drive' | 'menu' | 'list' (a dropdown's list is open) | ''
   let dirHeld = null, dirNext = 0, dirBlock = false, stickDir = false;
   let thrWas = false, settle = 0, scrollCache = null, prevMag = 0, prevTr = 0;
+  let listen = null;              // (version 21) waiting for a button: function (button number)
   const memo = new WeakMap();     // the button you were on, for each window and page
 
   function poll() {
@@ -102,7 +125,7 @@
     const all = L.querySelectorAll(CAND), out = [];
     for (let i = 0; i < all.length; i++) {
       const el = all[i], up = el.parentElement && el.parentElement.closest(CAND);
-      if (up && L.contains(up)) continue;
+      if (up && L.contains(up) && !el.hasAttribute('data-pad')) continue;      // (version 21: data-pad - a button of its own inside a card)
       if (usable(el)) out.push(el);
     }
     return out;
@@ -111,7 +134,7 @@
     const m = memo.get(L);
     if (m && list.indexOf(m) >= 0) return m;
     const find = function (test) { for (let i = 0; i < list.length; i++) if (test(list[i])) return list[i]; return null; };
-    if (L.id === 'home') return find(function (e) { return !!e.closest('.menu'); }) || list[0];
+    if (L.id === 'home') return find(function (e) { return e.classList.contains('on') && !!e.closest('.home-tower'); }) || find(function (e) { return !!e.closest('.home-tower'); }) || list[0];
     if (L.id === 'picker') return find(function (e) { return e.classList.contains('on') && !e.classList.contains('chip'); }) || find(function (e) { return e.classList.contains('track-card') || e.classList.contains('driver-btn'); }) || list[0];
     return find(function (e) { return e.classList.contains('btn') && e.classList.contains('red'); }) || find(function (e) { return !e.classList.contains('x-btn'); }) || list[0];
   }
@@ -262,6 +285,17 @@
     }
     for (let i = 0; i < NB; i++) if (!st.b[i]) block[i] = false;
     const edge = function (b) { return st.b[b] && !prev[b] && !block[b]; };
+    // (version 21: Settings is waiting for a button to put on an action - the next press is that, and nothing else)
+    if (listen) {
+      for (let i = 0; i < NB; i++) if (edge(i)) {
+        const cb = listen; listen = null;
+        for (let j = 0; j < NB; j++) block[j] = st.b[j];
+        cb(i);
+        break;
+      }
+      for (let i = 0; i < NB; i++) prev[i] = st.b[i];
+      return;
+    }
     if (c === 'menu' || c === 'list') {
       // a window that has just opened: onto its first button, if the game has not put you on one itself
       if (settle > 0 && --settle === 0 && Pad.inUse && document.body.classList.contains('pad-nav')) {
@@ -302,9 +336,9 @@
       if (edge(BTN.X)) R.act('me');
     } else if (c === 'drive') {
       dirHeld = null;
-      if (edge(BTN.MENU)) key('Escape');
-      if (edge(BTN.Y)) Input.resetEdge = true;
-      if (edge(BTN.X) && window.GameUI) window.GameUI.camera();
+      if (edge(M.pause)) key('Escape');
+      if (edge(M.reset)) Input.resetEdge = true;
+      if (edge(M.camera) && window.GameUI) window.GameUI.camera();
       if ((edge(BTN.UP) || edge(BTN.DOWN)) && window.GameUI) window.GameUI.tyreStep(st.b[BTN.UP] ? -1 : 1);
       if (edge(BTN.A) && window.GameUI && window.GameUI.inGarage()) window.GameUI.goOut();
     }
@@ -345,25 +379,64 @@
         return d;
       }
       const x = st.lx, ax = Math.abs(x);
-      d.stick = ax < DEAD ? 0 : Math.sign(x) * Math.round(Math.pow((ax - DEAD) / (1 - DEAD), CURVE) * 1000) / 1000;
+      d.stick = ax < DEAD ? 0 : Math.sign(x) * Math.round(Math.pow((ax - DEAD) / (1 - DEAD), curve()) * 1000) / 1000;
       d.left = st.b[BTN.LEFT] && !block[BTN.LEFT];
       d.right = st.b[BTN.RIGHT] && !block[BTN.RIGHT];
-      d.throttle = trig(st.v[BTN.RT]);
-      d.brake = trig(st.v[BTN.LT]);
-      d.drs = (st.b[BTN.A] && !block[BTN.A]) || (st.b[BTN.RB] && !block[BTN.RB]);
+      d.throttle = trig(st.v[M.throttle]);
+      d.brake = trig(st.v[M.brake]);
+      d.drs = M.drs.some(function (b) { return st.b[b] && !block[b]; });
       d.on = true;
       // (when the throttle went down: your reaction time at the start of a race, see HUD.StartWatch)
       if (d.throttle > 0.3 && !thrWas) Input.thrAt = performance.now();
       thrWas = d.throttle > 0.3;
       return d;
     },
-    /* The button names of the controller in use (PlayStation or Xbox). */
-    name: function (what) { return NAMES[st.kind][what] || ''; },
+    /* The button names of the controller in use (PlayStation or Xbox), with your own buttons (version 21). */
+    name: function (what) {
+      const k = st.kind;
+      if (what === 'drs') return M.drs.map(function (b) { return BNAME[k][b]; }).join(' / ');
+      if (ACTIONS.indexOf(what) >= 0) return BNAME[k][M[what]];
+      return NAMES[k][what] || '';
+    },
+    /* Version 21, Settings: the driving buttons. */
+    ACTIONS: ACTIONS, CAN_MAP: CAN_MAP,
+    map: function () { return map(); },
+    buttonName: function (b, kind) { return BNAME[kind || st.kind][b] || '?'; },
+    /* Put a button on an action; an action that had it gets this action's old button. */
+    setButton: function (action, b) {
+      if (ACTIONS.indexOf(action) < 0 || CAN_MAP.indexOf(b) < 0) return false;
+      const m = map(), old = action === 'drs' ? m.drs[0] : m[action];
+      ACTIONS.forEach(function (a) {
+        if (a === action) return;
+        if (a === 'drs') { const i = m.drs.indexOf(b); if (i >= 0) { m.drs.splice(i, 1); if (!m.drs.length) m.drs = [old]; } }
+        else if (m[a] === b) m[a] = old;
+      });
+      if (action === 'drs') m.drs = [b]; else m[action] = b;
+      window.Settings.data.padMap = m;
+      window.Settings.save();
+      M = map();
+      return true;
+    },
+    resetButtons: function () { delete window.Settings.data.padMap; window.Settings.data.padSteer = 5; window.Settings.save(); M = map(); },
+    listen: function (cb) { listen = cb; if (pads) start(); },
+    stopListening: function () { listen = null; },
+    refresh: function () { M = map(); },
+    /* A short rumble on a controller that can (version 21: Vibration in Settings). */
+    rumble: function (ms, strength) {
+      if (!pads || !Pad.inUse || setting('padVibrate') === 'off') return;
+      let list = [];
+      try { list = navigator.getGamepads ? navigator.getGamepads() || [] : []; } catch (e) { list = []; }
+      const s = Math.max(0.05, Math.min(1, strength || 0.5));
+      for (let i = 0; i < list.length; i++) {
+        const a = list[i] && list[i].vibrationActuator;
+        if (a && a.playEffect) { try { const p = a.playEffect('dual-rumble', { startDelay: 0, duration: Math.round(ms), weakMagnitude: s * 0.7, strongMagnitude: s }); if (p && p.catch) p.catch(function () { /* not now */ }); } catch (e) { /* not supported */ } }
+      }
+    },
     kind: function () { return st.kind; },
     /* For the home screen: [button, what it does]. */
     hints: function () {
-      const n = NAMES[st.kind];
-      return [[n.throttle, 'throttle'], [n.brake, 'brake'], [n.steer, 'steer'], [n.drs, 'DRS'], [n.reset, 'reset car'], [n.camera, 'camera'], [n.pause, 'pause']];
+      const n = NAMES[st.kind], P = this;
+      return [[P.name('throttle'), 'throttle'], [P.name('brake'), 'brake'], [n.steer, 'steer'], [P.name('drs'), 'DRS'], [P.name('reset'), 'reset car'], [P.name('camera'), 'camera'], [P.name('pause'), 'pause']];
     },
     // (tests)
     _ctx: function () { return ctx; },

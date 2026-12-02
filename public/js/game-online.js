@@ -55,6 +55,9 @@
     this.serverTime = 0;
     this.timing = null;
     this.rows = {};
+    // (version 21: the race charts - places, gaps, lap times and pit stops, lap by lap; in memory only)
+    this.log = info.type === 'race' && window.RaceLog ? new window.RaceLog(function (id) { return self.entries[id] ? self.entries[id].driverId : null; },
+      this.myId !== null && this.entries[this.myId] ? this.entries[this.myId].driverId : null) : null;
     this.msgs = new window.Messages();
     this.sectors = new window.SectorTracker(this.T.id);
     this.fx = [];
@@ -219,6 +222,8 @@
     own.auto = !!(flags & 16384);                 // a pit stop: the car drives itself through the pits (the server drives)
     own.drsElig[0] = !!(flags & 8); own.drsElig[1] = !!(flags & 16);
     own.finished = !!(flags & 32);
+    own.dmg = flags & 32768 ? 1 : 0;              // (version 21: a broken front wing - the car's own physics need it too)
+    own.blue = !!(flags & 65536);
     F1.queryTrack(this.T, own.x, own.y, own.seg, Q);
     own.seg = Q.idx; own.s = Q.s; own.d = Q.d; own.dist = Q.dist;
     for (let k = 0; k < this.pending.length; k++) this.simulate(this.pending[k].inp, k + 1, t);
@@ -302,11 +307,12 @@
 
   OnlineGame.prototype.onTiming = function (t) {
     this.timing = t;
+    if (this.log && t.o && this.phase === 0) this.log.setGrid(t.o);       // (the order before the start: the grid)
     const rows = {};
     for (let i = 0; i < t.r.length; i++) {
       const a = t.r[i];
       rows[a[0]] = { laps: a[1], last: a[2] < 0 ? null : a[2], best: a[3] < 0 ? null : a[3], gap: a[4], lapStart: a[5] < 0 ? null : a[5], fin: !!(a[6] & 1), out: !!(a[6] & 2), qdone: !!(a[6] & 4),
-        pit: !!(a[6] & 8), gar: !!(a[6] & 16), dist: a[7], pen: a[8] || 0,
+        pit: !!(a[6] & 8), gar: !!(a[6] & 16), blue: !!(a[6] & 32), dmg: !!(a[6] & 64), dist: a[7], pen: a[8] || 0,
         ty: a[9] >= 0 ? F1.TYRE_KEYS[a[9]] : null, tw: (a[10] || 0) / 100, st: a[11] || 0, ps: (a[12] || 0) / 10 };
     }
     // a pit stop done: the pick was used (the next stop starts with no pick again)
@@ -330,8 +336,10 @@
     for (let i = 0; i < evs.length; i++) {
       const e = evs[i];
       if (this.startWatch) this.startWatch.event(e, this.myId);
+      if (e.k === 'dmg' && e.x !== undefined) this.fx.push([e.x, e.y, -1]);      // (version 21: bits of the broken wing)
       if (e.k === 'tl' && e.del && e.id === this.myId) this.lapDel = e.ls;        // (this lap deleted: track limits)
       if (e.k === 'sec' && e.id === this.myId) this.sectors.onSector(e, this.msgs);
+      if (e.k === 'lap' && this.log) this.log.lap(e.id, e.t, this.serverTime, this.rows[e.id] ? this.rows[e.id].st || 0 : 0);
       if (e.k === 'lap' && e.id === this.myId && !e.del) {      // (a deleted lap: all four wheels off - not kept)
         e.record = window.PB.offer(this.T.id, e.t, this.code(this.myId), e.pen ? null : e.sec);
         this.sectors.onLap(e);
@@ -357,6 +365,7 @@
     // the starting tyres are picked on the grid only: after the start the next pick is for a pit stop
     if (this.type === 'race' && this.phase >= 1 && this.gridPickSent) { this.gridPickSent = false; this.tyrePick = null; }
     const tp = this.tyrePick ? F1.TYRE_KEYS.indexOf(this.tyrePick) + 1 : 0;
+    if (this.net.socket && !this.net.socket.connected) return;       // (version 21: no connection - nothing to send or guess)
     this.net.emit('i', [this.seq, inp.throttle, inp.brake, Math.round(inp.steer * 1000), (inp.drs ? 1 : 0) | (inp.reset ? 2 : 0) | (inp.garageOut ? 4 : 0), tp]);
     this.pending.push({ seq: this.seq, inp: inp });
     this.lastInp = inp;
@@ -420,6 +429,7 @@
       v.tyreC = this.rows[id] ? this.rows[id].ty || null : null;
       v.lvl = r.flags & 512 ? 1 : r.flags & 1024 ? -1 : 0;
       v.garage = !!(r.flags & 2048);
+      v.dmg = !!(r.flags & 32768);
       if (v.garage) { v.ghost = false; garage.push(v); } else cars.push(v);
     }
     let focus = null;
@@ -432,7 +442,7 @@
       v.y = p.y + (own.y - p.y) * alpha + this.err.y;
       v.a = window.Renderer.lerpAngle(p.a, own.a, alpha) + this.err.a;
       v.vx = own.vx; v.vy = own.vy; v.delta = own.delta; v.drsOpen = own.drsOpen; v.surf = own.surf;
-      v.me = true; v.ghost = false; v.lock = false;
+      v.me = true; v.ghost = false; v.lock = false; v.dmg = !!own.dmg;
       v.tyreC = this.rows[this.myId] ? this.rows[this.myId].ty || null : null;
       v.lvl = this.T.bridge ? F1.levelAt(this.T, own.s) : 0;
       v.garage = !!own.gar;
@@ -454,6 +464,7 @@
     R.updateCamera(focus, dt, window.Settings.data.camera === 'rotate', window.Settings.data.zoom);
     for (let i = 0; i < this.fx.length; i++) {
       const f = this.fx[i];
+      if (f[2] < 0) { R.debris(f[0], f[1]); continue; }
       R.sparks(f[0], f[1], f[2]);
       if (focus) window.GameAudio.contact(f[2], Math.hypot(f[0] - focus.x, f[1] - focus.y));
       if (focus && focus.me && window.Haptics) window.Haptics.hit(f[2], Math.hypot(f[0] - focus.x, f[1] - focus.y));

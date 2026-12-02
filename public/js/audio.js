@@ -477,6 +477,7 @@
     click: function (kind) {
       this.unlock();
       if (!this.ready) return;
+      if (window.Settings && window.Settings.data && window.Settings.data.menuSounds === false) return;   // (version 21: Menu sounds off)
       if (kind === 'go') {
         this.beep(620, 0.09, 0.42, 'triangle', 0, 0);
         this.beep(930, 0.16, 0.4, 'triangle', 0, 0.07);

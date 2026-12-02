@@ -499,7 +499,10 @@
     can: typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function',
     kerbAt: 0,
     on: function () { return this.can && Settings.data.vibrate !== 'off' && document.body.classList.contains('touch'); },
-    buzz: function (p) { if (this.on()) { try { navigator.vibrate(p); } catch (e) { /* not allowed yet */ } } },
+    buzz: function (p) {
+      if (window.Pad && window.Pad.inUse) window.Pad.rumble(p, Math.min(1, 0.25 + p / 120));      // (version 21: a controller rumbles too)
+      if (this.on()) { try { navigator.vibrate(p); } catch (e) { /* not allowed yet */ } }
+    },
     // session events: lights out
     event: function (e) { if (e.k === 'lightsOut') this.buzz(90); },
     // a hit near your car (power: how hard)
@@ -523,6 +526,11 @@
     this.list.push({ text: text, sub: opts.sub, subLines: opts.subLines, color: opts.color, subColor: opts.subColor, big: opts.big, sign: opts.sign, from: opts.from, key: opts.key, until: now + (opts.dur || 3000), start: now });
     if (this.list.length > 3) this.list.shift();
     if (opts.from === 'eng' && !opts.quiet && window.GameAudio && window.GameAudio.radio) window.GameAudio.radio();
+  };
+  /* A message that no longer applies (blue flags: the car has gone past) fades out now. */
+  Messages.prototype.drop = function (key) {
+    const end = performance.now() + 400;
+    this.list.forEach(function (m) { if (m.key === key && m.until > end) m.until = end; });
   };
   Messages.prototype.active = function () {
     const now = performance.now();

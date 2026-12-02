@@ -122,7 +122,16 @@ const SCHEMA = [
      v TEXT NOT NULL,
      t DOUBLE PRECISION,
      updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-     PRIMARY KEY (user_id, k))`
+     PRIMARY KEY (user_id, k))`,
+  // version 21: the time trial leaderboards - each player's best lap on each track (and the car it was set in)
+  `CREATE TABLE IF NOT EXISTS tdgp_tt (
+     track TEXT NOT NULL,
+     user_id BIGINT NOT NULL REFERENCES tdgp_users(id) ON DELETE CASCADE,
+     ms INT NOT NULL,
+     driver TEXT NOT NULL DEFAULT '',
+     updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+     PRIMARY KEY (track, user_id))`,
+  `CREATE INDEX IF NOT EXISTS tdgp_tt_track ON tdgp_tt (track, ms)`
 ];
 /* Cloud save (version 20): the parts of a player's progress that are kept, and how big each may be. */
 const SAVE_KEY = /^(pb|tt|ach|ghost\.[a-z0-9_]{2,32}|career@[a-z0-9]{12}|starts@[a-z0-9]{12})$/;
@@ -401,6 +410,51 @@ module.exports = function setupAccounts(app, express, F1, roomOf) {
     let p = Promise.resolve();
     keys.forEach(function (k) { const d = days[k]; if (d && typeof d.s === 'number') p = p.then(function () { return keep(req.user.id, k, d.s, d.a); }); });
     p.then(function () { res.json({ ok: true }); }).catch(next);
+  });
+
+  // ---- the time trial leaderboards (version 21): your best lap on each track, signed in; impossible times refused
+  function ttKeep(user, track, t, driver) {
+    if (!F1.TRACK_DEFS[track] || !F1.ttPlausible(track, t)) return Promise.resolve(false);
+    const ms = Math.round(t * 1000), d = F1.driver(driver) ? driver : '';
+    return q('INSERT INTO tdgp_tt (track, user_id, ms, driver) VALUES ($1, $2, $3, $4) ON CONFLICT (track, user_id) DO UPDATE SET ' +
+      'ms = LEAST(tdgp_tt.ms, EXCLUDED.ms), driver = CASE WHEN EXCLUDED.ms < tdgp_tt.ms THEN EXCLUDED.driver ELSE tdgp_tt.driver END, ' +
+      'updated_at = CASE WHEN EXCLUDED.ms < tdgp_tt.ms THEN now() ELSE tdgp_tt.updated_at END', [track, user, ms, d]).then(function () { return true; });
+  }
+  /* { track, players, top: [{ r, n, t, d, me, f }] (the 10 best), me: { r, t, d } | null, friends: [...] (you and your friends) } */
+  function ttBoard(track, user) {
+    const out = { track: track, players: 0, top: [], me: null, friends: [] };
+    const fr = user ? q('SELECT b FROM tdgp_friends WHERE a = $1', [user]) : Promise.resolve({ rows: [] });
+    return fr.then(function (f) {
+      const friends = new Set(f.rows.map(function (x) { return Number(x.b); }));
+      const row = function (x, r) { const id = Number(x.user_id); return { r: r, n: x.name, t: x.ms / 1000, d: x.driver || '', me: id === user, f: friends.has(id) }; };
+      return Promise.all([
+        q('SELECT count(*)::int AS n FROM tdgp_tt WHERE track = $1', [track]),
+        q('SELECT t.user_id, t.ms, t.driver, u.name FROM tdgp_tt t JOIN tdgp_users u ON u.id = t.user_id WHERE t.track = $1 ORDER BY t.ms ASC, t.updated_at ASC LIMIT 10', [track]),
+        user ? q('SELECT t.ms, t.driver, (SELECT count(*)::int FROM tdgp_tt o WHERE o.track = $1 AND o.ms < t.ms) AS better FROM tdgp_tt t WHERE t.track = $1 AND t.user_id = $2', [track, user]) : Promise.resolve({ rows: [] }),
+        user ? q('SELECT t.user_id, t.ms, t.driver, u.name FROM tdgp_tt t JOIN tdgp_users u ON u.id = t.user_id WHERE t.track = $1 AND (t.user_id = $2 OR t.user_id IN (SELECT b FROM tdgp_friends WHERE a = $2)) ORDER BY t.ms ASC, t.updated_at ASC LIMIT ' + (MAX_FRIENDS + 1), [track, user]) : Promise.resolve({ rows: [] })
+      ]).then(function (r) {
+        out.players = r[0].rows[0].n;
+        let rank = 0, last = null;
+        out.top = r[1].rows.map(function (x, i) { if (x.ms !== last) { rank = i + 1; last = x.ms; } return row(x, rank); });
+        if (r[2].rows.length) { const x = r[2].rows[0]; out.me = { r: x.better + 1, t: x.ms / 1000, d: x.driver || '' }; }
+        let fr2 = 0, fl = null;
+        out.friends = r[3].rows.map(function (x, i) { if (x.ms !== fl) { fr2 = i + 1; fl = x.ms; } return row(x, fr2); });
+        return out;
+      });
+    });
+  }
+  api.get('/tt', function (req, res, next) {
+    const track = String(req.query.track || '');
+    if (!F1.TRACK_DEFS[track]) return res.status(400).json({ error: 'No such track' });
+    who(req).then(function (u) { return ttBoard(track, u ? u.id : null); }).then(function (b) { res.json(b); }).catch(next);
+  });
+  api.post('/tt', auth, function (req, res, next) {
+    const b = req.body || {}, track = String(b.track || '');
+    if (!F1.TRACK_DEFS[track]) return res.status(400).json({ error: 'No such track' });
+    ttKeep(req.user.id, track, Number(b.t), String(b.d || '')).then(function (ok) {
+      if (!ok) return res.status(400).json({ error: 'That lap time could not be kept' });
+      return ttBoard(track, req.user.id).then(function (x) { res.json(x); });
+    }).catch(next);
   });
 
   // ---- friends

@@ -34,7 +34,7 @@
     const entries = order.map(function (driverId, k) {
       const human = !opts.attract && driverId === opts.driverId;
       if (human) self.myId = k;
-      return { id: k, driverId: driverId, isAI: !human, name: human ? 'You' : null };
+      return { id: k, driverId: driverId, isAI: !human, name: human ? 'You' : null, pace: human && opts.myPace ? opts.myPace : undefined };
     });
     const so = {
       type: this.type, track: this.T, entries: entries, laps: opts.laps || 0,
@@ -42,11 +42,18 @@
       drafting: opts.drafting !== false, runs: this.type === 'practice' && !opts.attract && !this.tt,
       tyres: !opts.attract && !this.tt && opts.tyres === true, weather: !opts.attract && !this.tt && opts.weather === true,
       seed: (rng() * 1e9) | 0, startMode: this.tt ? 'flying' : this.type === 'practice' && !opts.attract ? 'pit' : 'grid',
-      teamPace: opts.teamPace || null              // (version 20: this weekend's team pace, when switched on)
+      teamPace: opts.teamPace || null,             // (version 20: this weekend's team pace, when switched on)
+      damage: !opts.attract && !this.tt && opts.damage === true      // (version 21: front wing damage, off unless switched on)
     };
     if (opts.session) Object.assign(so, opts.session);       // (a daily challenge sets the session up its own way)
     this.S = new F1.Session(so);
     this.me = this.myId !== null ? this.S.byId[this.myId] : null;
+    // (version 21: the race charts - places, gaps, lap times and pit stops, lap by lap; in memory only)
+    if (opts.type === 'race' && !opts.attract && window.RaceLog) {
+      const S0 = this.S;
+      this.log = new window.RaceLog(function (id) { return S0.byId[id] ? S0.byId[id].driverId : null; }, this.me ? this.me.driverId : null);
+      this.log.setGrid(S0.cars.slice().sort(function (a, b) { return (a.grid || 99) - (b.grid || 99); }).map(function (c) { return c.id; }));
+    }
     this.entries = {};
     entries.forEach(function (e) { self.entries[e.id] = e; });
     this.paused = false;
@@ -89,7 +96,7 @@
     const t1 = this.me.lapStart !== null ? this.me.lapStart : this.S.time;
     const p = this.rec.lap(t1 - lapT, t1);
     if (!p) return;
-    const g = { t: lapT, d: this.me.driverId, p: p };
+    const g = { t: lapT, d: F1.seatOf(this.me.driverId), p: p };
     window.Ghost.save(this.T.id, g);
     this.ghost = g;
     this.ghostView = null;
@@ -151,14 +158,17 @@
         continue;
       }
       if (this.startWatch) this.startWatch.event(e, this.myId);
+      if (e.k === 'dmg' && e.x !== undefined) this.fx.push([e.x, e.y, -1]);      // (version 21: bits of the broken wing)
       if (e.k === 'tl' && e.del && e.id === this.myId) this.lapDel = e.ls;        // (this lap deleted: track limits)
       if (e.k === 'sec' && e.id === this.myId) this.sectors.onSector(e, this.msgs);
+      if (e.k === 'lap' && this.log) this.log.lap(e.id, e.t, this.S.time, this.S.byId[e.id] ? this.S.byId[e.id].stops : 0);
       if (e.k === 'lap' && e.id === this.myId && !e.del) {      // (a deleted lap: all four wheels off - not kept)
         // (version 20: a lap in a daily challenge never counts as your best lap - not your best lap or sectors, nor the
         // best laps your friends see)
-        e.record = this.run ? false : window.PB.offer(this.T.id, e.t, this.me.driverId, e.pen ? null : e.sec);
+        e.record = this.run ? false : window.PB.offer(this.T.id, e.t, F1.seatOf(this.me.driverId), e.pen ? null : e.sec);
         this.sectors.onLap(e);
         if (this.tt) e.ttRank = window.TTBoard.offer(this.T.id, e.t, this.me.driverId);
+        if (this.tt && e.ttRank === 1 && !e.pen && window.Account) window.Account.ttLap(this.T.id, e.t, this.me.driverId);   // (version 21: the leaderboard)
         this.saveGhost(e.t);
       }
       window.HUD.eventMessage(this.msgs, e, this.myId, function (id) { return self.S.byId[id].driverId; }, function (id) {
@@ -241,7 +251,7 @@
     v.x = c.px + (c.x - c.px) * alpha;
     v.y = c.py + (c.y - c.py) * alpha;
     v.a = window.Renderer.lerpAngle(c.pa, c.a, alpha);
-    v.vx = c.vx; v.vy = c.vy; v.delta = c.delta; v.drsOpen = c.drsOpen; v.surf = c.surf; v.lock = c.lockFx;
+    v.vx = c.vx; v.vy = c.vy; v.delta = c.delta; v.drsOpen = c.drsOpen; v.surf = c.surf; v.lock = c.lockFx; v.dmg = !!c.dmg;
     v.tyreC = this.tyresShown() && c.tyre ? c.tyre.c : null;          // (coloured sidewalls)
     v.me = this.me === c;
     v.ghost = this.type === 'quali' && !v.me;
@@ -294,6 +304,7 @@
     R.updateCamera(camFocus, dt, this.kind === 'attract' ? true : window.Settings.data.camera === 'rotate', this.kind === 'attract' ? 'normal' : window.Settings.data.zoom);
     for (let i = 0; i < this.fx.length; i++) {
       const f = this.fx[i];
+      if (f[2] < 0) { R.debris(f[0], f[1]); continue; }
       R.sparks(f[0], f[1], f[2]);
       if (focus) window.GameAudio.contact(f[2], Math.hypot(f[0] - focus.x, f[1] - focus.y));
       if (focus && focus.me && window.Haptics) window.Haptics.hit(f[2], Math.hypot(f[0] - focus.x, f[1] - focus.y));
@@ -344,7 +355,8 @@
     for (let i = 0; i < S.cars.length; i++) {
       const c = S.cars[i];
       rows[c.id] = { laps: c.lapsDone, last: c.lastLap, best: c.bestLap, gap: c.gap, lapStart: c.lapStart, fin: c.finished, out: c.out, qdone: c.qualiDone, dist: c.raceDist, pen: c.penalty,
-        gar: !!c.gar, pit: !c.gar && (c.inPit || !!(c.pitPlan && c.pitPlan.entered)), ty: c.tyre.c, tw: c.tyre.w, st: c.stops };
+        gar: !!c.gar, pit: !c.gar && (c.inPit || !!(c.pitPlan && c.pitPlan.entered)), ty: c.tyre.c, tw: c.tyre.w, st: c.stops,
+        blue: !!c.blue, dmg: !!c.dmg };                // (version 21: blue flags for this car; a broken front wing)
     }
     // live gap to the ghost (time trial, and practice when the ghost is on)
     let delta = null;
@@ -358,7 +370,7 @@
       type: this.type, laps: S.laps, track: this.T, order: S.order, rows: rows, entries: this.entries, title: this.opts.title, delta: delta,
       gaps: this.type === 'race' ? (this.gapT || (this.gapT = new window.HUD.GapTracker())) : null,
       myId: this.myId, phase: PH[S.phase], lights: S.lights, time: S.time,
-      timeLeft: isFinite(S.timeLimit) ? Math.max(0, S.timeLimit - S.time) : -1,
+      timeLeft: isFinite(S.timeLimit) ? Math.max(0, S.timeLimit - S.time) : -1, timeTotal: isFinite(S.timeLimit) ? S.timeLimit : 0,
       fastestId: S.fastest ? S.fastest.id : null, own: this.me, msgs: this.msgs, tyres: S.tyres, tyresShow: this.tyresShown(),
       weather: S.weatherOn ? { rain: S.rain, wet: S.wet, ld: S.lineDry } : null,
       started: this.started, wrongT: this.wrongT, stuckT: this.stuckT, sectors: this.sectors.view(), lapDel: this.lapDel

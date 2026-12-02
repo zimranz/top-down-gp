@@ -8,8 +8,8 @@
   /* The winner in full (version 20): "MAX VERSTAPPEN – RED BULL RACING WINS" - name, team; the second line can break at
      the dash on a small screen (subLines). who: "Max Verstappen – Red Bull Racing" (or a code, when that is all there is). */
   function winnerMsg(who) {
-    const parts = String(who).toUpperCase().split(' \u2013 ');
-    const lines = parts.map(function (x, i) { return i < parts.length - 1 ? x + ' \u2013' : x + ' WINS'; });
+    const parts = String(who).split(' \u2013 ');
+    const lines = parts.map(function (x, i) { return i < parts.length - 1 ? x + ' \u2013' : x + ' wins'; });
     return { sub: lines.join(' '), subLines: lines };
   }
   /* Turn a session event into an on-screen message. codeOf(id) -> 'NOR' etc.; fullOf(id) -> "Lando Norris – McLaren"
@@ -54,6 +54,21 @@
     else if (e.k === 'stopDone' && e.id === myId) {
       const ty = F1.TYRES[e.tyre];
       msgs.add('PIT STOP  ' + e.t.toFixed(1) + ' s', { sub: 'New ' + (ty ? ty.name.toLowerCase() : '') + ' tyres', color: '#19c94a', from: 'eng', key: 'stop', dur: 3500 });
+    }
+    // version 21: damage (a broken front wing) and blue flags
+    else if (e.k === 'dmg' && e.id === myId) {
+      msgs.add('FRONT WING DAMAGED', { sub: e.race ? 'About a second a lap slower: box for a new nose (8 seconds more in the pits)' : 'Back to the garage for a new nose', color: '#ff5a4f', from: 'eng', key: 'dmg', dur: 6500 });
+    }
+    else if (e.k === 'nose' && e.id === myId) msgs.add('NEW NOSE FITTED', { sub: 'Front wing fixed', color: '#19c94a', from: 'eng', key: 'dmg', dur: 3500 });
+    else if (e.k === 'blue' && e.id === myId) {
+      const who = codeOf(e.by);
+      if (e.n >= 3) msgs.add('BLUE FLAG · LAST WARNING', { sub: 'Let ' + who + ' past now or get a 5-second penalty', sign: 'blue', color: '#4aa3ff', from: 'rc', key: 'blue', dur: 5200 });
+      else msgs.add(e.n === 2 ? 'BLUE FLAG · SECOND WARNING' : 'BLUE FLAG', { sub: who + ' is about to lap you: let them past', sign: 'blue', color: '#4aa3ff', from: 'rc', key: 'blue', dur: 5200 });
+    }
+    else if (e.k === 'blueEnd' && e.id === myId) { if (msgs.drop) msgs.drop('blue'); }
+    else if (e.k === 'bluePen') {
+      if (e.id === myId) msgs.add('5 SECOND PENALTY', { sub: 'Blue flags ignored: you held up a faster car', sign: 'pen', from: 'rc', key: 'blue', dur: 6000 });
+      else msgs.add('PENALTY  ' + codeOf(e.id), { sub: '5 seconds: blue flags ignored', color: '#ffd600', key: 'pen', dur: 3000 });
     }
     else if (e.k === 'drsBehind' && e.id === myId) {
       // once a minute at most: a new car in range, or the same one back in range after a while (not every lap it stays there)
@@ -178,15 +193,29 @@
     while (ib < order.length && rows[order[ib]] && rows[order[ib]].out) ib++;
     const code = function (id) { return o.entries[id] ? o.entries[id].driverId : ''; };
     const out = { a: null, b: null };
-    const show = function (k, gap, who, sign) { out[k] = { text: sign + gap.toFixed(1) + ' ' + code(who), color: '#ffffff' }; };
+    // (version 21) each with the car's code and colour, the gap in seconds (or laps) and which way it is going: the
+    // gap a second ago, so the arrow says whether you are catching the car ahead / pulling away from the one behind
+    const tr = this.trend || (this.trend = { a: null, b: null });
+    const show = function (k, gap, who, sign) {
+      const T = tr[k];
+      if (!T || T.id !== who) tr[k] = { id: who, t: t, g: gap, d: 0 };
+      else if (t - T.t >= 1) { T.d = gap - T.g; T.g = gap; T.t = t; }
+      const d = tr[k].d, e = o.entries[who];
+      out[k] = { text: sign + gap.toFixed(1) + ' ' + code(who), color: '#ffffff', code: code(who), col: e ? F1.teamUiColor(F1.teamOfDriver(e.driverId)) : '#888',
+        gap: gap, laps: 0, trend: Math.abs(d) < 0.02 ? 0 : d > 0 ? 1 : -1 };
+    };
+    const lapsOf = function (k, n, who, sign) {
+      const e = o.entries[who];
+      out[k] = { text: sign + n + (n > 1 ? ' LAPS ' : ' LAP ') + code(who), color: '#ffffff', code: code(who), col: e ? F1.teamUiColor(F1.teamOfDriver(e.driverId)) : '#888', gap: null, laps: n, trend: 0 };
+    };
     if (ia >= 0) {
       const id = order[ia], r = rows[id];
-      if (r.dist - me.dist > L) { const n = Math.floor((r.dist - me.dist) / L); out.a = { text: '+' + n + (n > 1 ? ' LAPS ' : ' LAP ') + code(id), color: '#ffffff' }; }
+      if (r.dist - me.dist > L) lapsOf('a', Math.floor((r.dist - me.dist) / L), id, '+');
       else { const ta = this.timeAt(id, me.dist); if (ta !== null) show('a', Math.max(0, t - ta), id, '+'); }
     }
     if (ib < order.length) {
       const id = order[ib], r = rows[id];
-      if (me.dist - r.dist > L) { const n = Math.floor((me.dist - r.dist) / L); out.b = { text: '\u2212' + n + (n > 1 ? ' LAPS ' : ' LAP ') + code(id), color: '#ffffff' }; }
+      if (me.dist - r.dist > L) lapsOf('b', Math.floor((me.dist - r.dist) / L), id, '\u2212');
       else { const tm = this.timeAt(o.myId, r.dist); if (tm !== null) show('b', Math.max(0, t - tm), id, '\u2212'); }
     }
     return out;
@@ -219,10 +248,15 @@
       return {
         pos: i + 1, code: e.driverId, color: F1.teamUiColor(t), info: info, tag: tag, pen: isRace && r.pen ? r.pen : 0,
         tyre: o.tyresShow && r.ty && !r.out ? r.ty : null,
-        me: Number(id) === o.myId, out: !!r.out, done: isRace ? !!r.fin : !!r.qdone, purple: !isRace && Number(id) === o.fastestId
+        me: Number(id) === o.myId, out: !!r.out, done: isRace ? !!r.fin : !!r.qdone, purple: !isRace && Number(id) === o.fastestId,
+        blue: isRace && !!r.blue && !r.out, dmg: !!r.dmg && !r.out          // (version 21: blue flags for it; a broken wing)
       };
     });
     const hud = {
+      type: o.type,                                         // (version 21: the race display's header and dash need these)
+      lapNo: isRace ? Math.min(o.laps, (leader ? leader.laps : 0) + 1) : 0, laps: o.laps || 0,
+      lapFrac: isRace && leader && o.laps ? F1.clamp((leader.dist || 0) / (T.length * o.laps), 0, 1) : o.timeTotal > 0 && o.timeLeft >= 0 ? F1.clamp(1 - o.timeLeft / o.timeTotal, 0, 1) : -1,
+      trackName: T.short || T.name,
       title: o.title || (isRace ? 'RACE' : isQuali ? 'QUALIFYING' : 'PRACTICE'),
       towerRight: isRace ? 'LAP ' + Math.min(o.laps, (leader ? leader.laps : 0) + 1) + '/' + o.laps : (T.short || T.name).toUpperCase(),
       tower: tower,
@@ -261,6 +295,9 @@
       hud.drs = own.drsOpen ? 'open' : own.drsAllowed ? 'avail' : 'off';
       const touch = window.Input.touch.active;
       hud.drsHint = touch ? 'DRS — TAP DRS' : 'DRS — PRESS ' + window.KeyBind.label('drs').toUpperCase();
+      hud.drsKey = touch ? '' : window.KeyBind.label('drs');      // (version 21: the key, on the DRS sign)
+      hud.kmh = sp;
+      hud.lapsDone = r.laps || 0;
       hud.pit = !!own.inPit;
       // your tyres: compound, and how worn (when tyre wear is on)
       if (o.tyresShow && r.ty) hud.tyre = { c: r.ty, w: o.tyres ? r.tw || 0 : null };
@@ -268,6 +305,7 @@
       if ((own.tow || 1) < 0.975 && sp > 120 && !own.inPit) towAt = performance.now();
       hud.tow = performance.now() - towAt < 450;
       hud.posText = 'P' + pos + ' / ' + order.length;
+      hud.pos = pos; hud.of = order.length; hud.myLap = Math.min(o.laps || 0, (r.laps || 0) + 1); hud.fin = !!r.fin;
       const has = function (v) { return v !== null && v !== undefined; };
       if (isRace) hud.lapText = r.fin ? 'FINISHED' : 'LAP ' + Math.min(o.laps, (r.laps || 0) + 1) + ' / ' + o.laps;
       if (isRace && o.gaps) hud.gaps = o.gaps.update(o);

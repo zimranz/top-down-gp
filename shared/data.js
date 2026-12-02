@@ -4,7 +4,7 @@
   const F1 = (root.F1 = root.F1 || {});
 
   // Game version: goes up by one with every update
-  F1.VERSION = '20.0';
+  F1.VERSION = '21.0';
   /* Names of signed-in players: no two the same, whatever the capitals (nameKey). Names with "Top-Down GP" or "Odd
      Hours" in them can't be used (only by the game's owner): capitals, spaces and punctuation don't get round it. */
   F1.nameKey = function (n) { return String(n || '').replace(/\s+/g, ' ').trim().toLowerCase(); };
@@ -68,6 +68,21 @@
   F1.TEAMS.forEach(function (t) { teamMap[t.id] = t; });
   const driverMap = {};
   F1.DRIVERS.forEach(function (d) { driverMap[d.id] = d; });
+
+  /* Version 21, career mode: who drives for which team in a career's races (seats swapped), and your own driver when you
+     race as yourself (extra: { id, name, number, team, seat: the real driver whose seat you took, country }).
+     F1.setSeats(null): the 2026 grid again. */
+  const SEAT0 = {};
+  F1.DRIVERS.forEach(function (d) { SEAT0[d.id] = d.team; });
+  F1.setSeats = function (o) {
+    for (let i = F1.DRIVERS.length - 1; i >= 0; i--) if (!SEAT0[F1.DRIVERS[i].id]) { delete driverMap[F1.DRIVERS[i].id]; F1.DRIVERS.splice(i, 1); }
+    F1.DRIVERS.forEach(function (d) { d.team = SEAT0[d.id]; });
+    if (!o) return;
+    Object.keys(o.seats || {}).forEach(function (id) { if (driverMap[id] && teamMap[o.seats[id]]) driverMap[id].team = o.seats[id]; });
+    if (o.extra && !driverMap[o.extra.id] && teamMap[o.extra.team]) { const d = Object.assign({}, o.extra); F1.DRIVERS.push(d); driverMap[d.id] = d; }
+  };
+  /* A driver id kept with a lap (best laps, ghosts): your own career driver counts as the real driver of that seat. */
+  F1.seatOf = function (id) { const d = driverMap[id]; return d && d.seat && SEAT0[d.seat] ? d.seat : id; };
 
   F1.team = function (id) { return teamMap[id]; };
   F1.driver = function (id) { return driverMap[id]; };

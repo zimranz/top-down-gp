@@ -58,6 +58,7 @@
      at least 1 place 76% of the time, 2 49%, 4 14%; against Expert, 1 44%, 2 22%, 3 8%.) */
   F1.DAILY_V18 = 334;                                     // (F1.dailyNum('2026-12-01'))
   F1.DAILY_V20 = 334;                                     // (version 20: Defend the lead starts with a restart from this day)
+  F1.DAILY_V21 = 336;                                     // (version 21: ... two by two from this day - 3 December 2026)
   F1.DAILY_CLIMB18 = { hard: [1, 2, 4], expert: [1, 2, 3] };
 
   function shuffle(a, seed) {
@@ -123,7 +124,7 @@
         const coin = r();                  // (drawn on every day, so the days before keep what they had)
         ch.grid = 6; ch.level = v18 ? 'hard' : coin < 0.5 ? 'medium' : 'hard'; ch.medals = [4, 3, 1];
       }
-      else { ch.grid = 1; ch.level = 'expert'; ch.medals = [3, 2, 1]; ch.rolling = n >= F1.DAILY_V20; }
+      else { ch.grid = 1; ch.level = 'expert'; ch.medals = [3, 2, 1]; ch.rolling = n >= F1.DAILY_V20; ch.double = n >= F1.DAILY_V21; }
     }
     return ch;
   };
@@ -171,6 +172,15 @@
     return F1.dailyFormat(ch, v, units);
   };
   /* A score that could come from playing the challenge (the board turns away anything else). */
+  /* Version 21, the time trial leaderboards: a lap time that could be real - not faster than 85 % of the Expert AI's lap
+     there (dailyref.js), or for a track with no reference, not a lap at more than 340 km/h on average. */
+  F1.ttPlausible = function (track, t) {
+    const d = F1.TRACK_DEFS && F1.TRACK_DEFS[track];
+    if (!d || typeof t !== 'number' || !isFinite(t) || t >= 3600) return false;
+    const R = F1.DAILY_REF && F1.DAILY_REF[track];
+    const ref = R && R.dry && R.dry.lap ? R.dry.lap[2] : (d.officialLength || 5000) / 80;
+    return t > ref * 0.85;
+  };
   F1.dailyPlausible = function (ch, score) {
     if (!ch || typeof score !== 'number' || !isFinite(score)) return false;
     if (ch.what === 'time') return score > ch.medals[2] * 0.85 && score < 3600;
@@ -205,7 +215,8 @@
       case 'climb': return 'You start last, at the beginning of ' + s1 + ', with the field just ahead of you. Gain as many places as you can before the end of the sector. Running into a car or cutting a corner costs a place.';
       case 'pitexit': return 'You start in your garage and the car drives itself down the pit lane. The clock starts at the pit exit and stops at the finish line. Each track-limits offence adds 5 seconds.';
       case 'race': return 'A ' + ch.laps + '-lap race against ' + (ch.cars - 1) + ' cars. You start ' + ord(ch.grid) + '.';
-      case 'defend': return ch.rolling ? 'A restart, as after a safety car: the ' + (ch.cars - 1) + ' cars in one line right behind you, all rolling. Speed up when you want, and hold on to the lead for ' + ch.laps + ' laps.'
+      case 'defend': return ch.double ? 'A restart two by two: second place right beside you and the rest in pairs behind, all rolling, DRS from the first lap. Speed up when you want, and hold on to the lead for ' + ch.laps + ' laps.'
+        : ch.rolling ? 'A restart, as after a safety car: the ' + (ch.cars - 1) + ' cars in one line right behind you, all rolling. Speed up when you want, and hold on to the lead for ' + ch.laps + ' laps.'
         : 'You start on pole with ' + (ch.cars - 1) + ' cars behind you. Hold on to the lead for ' + ch.laps + ' laps.';
       case 'trap': return 'Come out of the corner onto the fastest straight as fast as you can: the speed trap is 250 m down the straight. You start just before the corner.';
     }
