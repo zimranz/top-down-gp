@@ -134,7 +134,8 @@ const SCHEMA = [
   `CREATE INDEX IF NOT EXISTS tdgp_tt_track ON tdgp_tt (track, ms)`
 ];
 /* Cloud save (version 20): the parts of a player's progress that are kept, and how big each may be. */
-const SAVE_KEY = /^(pb|tt|ach|ghost\.[a-z0-9_]{2,32}|career@[a-z0-9]{12}|starts@[a-z0-9]{12})$/;
+// (version 22: rej - the lap times of laps put aside by the stricter track limits check, see public/js/cloud.js)
+const SAVE_KEY = /^(pb|tt|ach|rej|ghost\.[a-z0-9_]{2,32}|career@[a-z0-9]{12}|starts@[a-z0-9]{12})$/;
 const SAVE_ONE = 400 * 1024, SAVE_ALL = 8 * 1024 * 1024, SAVE_KEYS = 240;
 const NAME_INDEX = 'CREATE UNIQUE INDEX IF NOT EXISTS tdgp_users_name ON tdgp_users (lower(name))';
 
@@ -454,6 +455,23 @@ module.exports = function setupAccounts(app, express, F1, roomOf) {
     ttKeep(req.user.id, track, Number(b.t), String(b.d || '')).then(function (ok) {
       if (!ok) return res.status(400).json({ error: 'That lap time could not be kept' });
       return ttBoard(track, req.user.id).then(function (x) { res.json(x); });
+    }).catch(next);
+  });
+
+  /* Version 22: laps put aside by the stricter track limits check (in the game, public/js/backup.js) come off the
+     boards: your own entries with exactly those lap times are taken off (it can only take off your own times; your
+     next best is sent by the game). { laps: { track: [lap times in ms] } } -> { ok, tracks: [tracks taken off] } */
+  api.post('/tt/withdraw', auth, function (req, res, next) {
+    const laps = req.body && req.body.laps, tracks = [], times = [];
+    if (!laps || typeof laps !== 'object' || Array.isArray(laps)) return res.status(400).json({ error: 'Nothing to take off' });
+    Object.keys(laps).slice(0, 100).forEach(function (track) {
+      if (!F1.TRACK_DEFS[track] || !Array.isArray(laps[track])) return;
+      laps[track].slice(0, 50).forEach(function (ms) { if (Number.isInteger(ms) && ms > 0 && ms < 1e7) { tracks.push(track); times.push(ms); } });
+    });
+    if (!tracks.length) return res.json({ ok: true, tracks: [] });
+    q('DELETE FROM tdgp_tt t USING unnest($2::text[], $3::int[]) AS w(track, ms) WHERE t.user_id = $1 AND t.track = w.track AND t.ms = w.ms RETURNING t.track',
+      [req.user.id, tracks, times]).then(function (r) {
+      res.json({ ok: true, tracks: r.rows.map(function (x) { return x.track; }) });
     }).catch(next);
   });
 

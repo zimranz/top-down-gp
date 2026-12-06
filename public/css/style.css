@@ -22,7 +22,6 @@ canvas#game { position: fixed; inset: 0; display: block; }
 .logo { font-size: clamp(44px, 8vw, 92px); font-weight: 900; font-style: italic; letter-spacing: 1px; line-height: 1;
   text-shadow: 0 6px 30px rgba(0,0,0,0.6); }
 .logo span { color: var(--red); }
-.tag { margin-top: 10px; color: #d5d9de; font-weight: 600; letter-spacing: 1px; text-transform: uppercase; font-size: calc(14px * var(--tk)); }
 /* a subtle highlight on the button under the mouse */
 .keys { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px 18px; color: #c9ced3; font-size: calc(14px * var(--tk)); max-width: 640px; }
 .keys b { color: #fff; background: rgba(255,255,255,0.12); padding: 1px 7px; border-radius: 4px; margin-right: 4px; }
@@ -491,7 +490,6 @@ body.touch #msgpop { bottom: 78px; }
 @media (max-height: 520px) {
   #overlay { padding: 8px; }
   .logo { font-size: calc(36px * var(--tk)); }
-  .tag { margin-top: 4px; font-size: calc(11px * var(--tk)); }
   #soundbtn .lbl, #fsbtn .lbl, #pausebtn .lbl { display: none; }
   #soundbtn button, #fsbtn button, #pausebtn button { width: 44px; height: 44px; }
   #soundbtn, #pausebtn { right: 10px; bottom: 10px; }
@@ -558,7 +556,6 @@ body.touch #msgpop { bottom: 78px; }
 @media (max-height: 760px) and (min-height: 521px) {
   #overlay { padding: 14px 24px; }
   .logo { font-size: min(clamp(44px, 8vw, 92px), 11vh); }
-  .tag { margin-top: 6px; }
 }
 /* version 19: the home screen fits from 900 px tall down, tighter below 740 px and again below 640 px, so the keys
    show without scrolling in a laptop's browser. Only the home screen changes (#overlay.at-home: the other menus keep
@@ -566,18 +563,15 @@ body.touch #msgpop { bottom: 78px; }
 @media (max-height: 900px) and (min-height: 761px) and (min-width: 561px) {
   #overlay.at-home { padding-top: 14px; padding-bottom: 14px; }
   .logo { font-size: min(clamp(44px, 8vw, 92px), 11vh); }
-  .tag { margin-top: 6px; }
 }
 @media (max-height: 740px) and (min-height: 521px) and (min-width: 561px) {
   #overlay.at-home { padding-top: 8px; padding-bottom: 8px; }
   .logo { font-size: min(clamp(44px, 8vw, 92px), 9.5vh); }
-  .tag { margin-top: 3px; font-size: calc(13px * var(--tk)); }
   .keys { gap: 5px 18px; }
 }
 @media (max-height: 640px) and (min-height: 521px) and (min-width: 561px) {
   #overlay.at-home { padding-top: 6px; padding-bottom: 6px; }
   .logo { font-size: min(clamp(44px, 8vw, 92px), 8.5vh); }
-  .tag { margin-top: 2px; font-size: calc(12px * var(--tk)); }
   .keys { gap: 4px 16px; font-size: calc(13px * var(--tk)); }
 }
 
@@ -953,7 +947,7 @@ body.touch .tp-title { font-size: calc(13px * var(--tk)); }
 .dbox .medals { display: flex; gap: 8px; margin: 10px 0; }
 .dbox .medals .m { flex: 1; text-align: center; border-radius: 10px; padding: 8px 4px; font-weight: 800; font-size: calc(13px * var(--tk)); min-width: 0; }
 .dbox .medals .m span { display: block; letter-spacing: 1px; }
-.dbox .medals .m b { display: block; font-size: calc(19px * var(--tk)); font-style: italic; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dbox .medals .m b { display: block; font-size: calc(19px * var(--tk)); font-style: italic; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding-right: 0.18em; }
 .m.m1 { background: rgba(205,127,50,0.16); border: 1px solid rgba(205,127,50,0.55); }
 .m.m2 { background: rgba(200,200,210,0.12); border: 1px solid rgba(200,200,210,0.5); }
 .m.m3 { background: rgba(255,214,0,0.12); border: 1px solid rgba(255,214,0,0.55); }
@@ -1137,7 +1131,7 @@ body.pad-nav .dd-btn:focus, body.pad-nav .x-btn:focus { outline-offset: 1px; }
 #rp .rp-arr { flex: none; width: 40px; height: 40px; box-sizing: border-box; border-radius: 10px; border: 1px solid rgba(255,255,255,0.25); background: rgba(255,255,255,0.07);
   display: flex; align-items: center; justify-content: center; }
 #rp .rp-who { flex: 1; min-width: 0; border-left: 4px solid var(--tc, #fff); padding-left: 8px; line-height: 1.15; }
-#rp .rp-who b { display: block; font-size: calc(16px * var(--tk)); font-weight: 900; font-style: italic; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#rp .rp-who b { display: block; font-size: calc(16px * var(--tk)); font-weight: 900; font-style: italic; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding-right: 0.18em; }
 #rp .rp-who span { font-size: calc(12px * var(--tk)); color: #cfd3d8; font-weight: 600; }
 #rp .rp-foot { display: flex; justify-content: space-between; align-items: center; margin-top: 8px; min-height: 22px; font-size: calc(11px * var(--tk)); color: #9aa1a8; font-weight: 600; }
 #rp .rp-foot span { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-right: 4px; }

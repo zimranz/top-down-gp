@@ -212,7 +212,7 @@
       case 'wetlap': return 'One flying lap in the rain. The lap only counts if it is clean: no track-limits offences.';
       case 'sector': return 'A flying run through ' + s1 + ' only. The clock starts and stops at the sector lines.';
       case 'sectors2': return 'A flying run through ' + s1 + ' and ' + s2 + '. The clock starts and stops at the sector lines.';
-      case 'climb': return 'You start last, at the beginning of ' + s1 + ', with the field just ahead of you. Gain as many places as you can before the end of the sector. Running into a car or cutting a corner costs a place.';
+      case 'climb': return 'You start last, at the beginning of ' + s1 + ', with the field just ahead of you. Gain as many places as you can before the end of the sector. Running into a car or cutting a corner costs a place, and a place gained off the track must be given back or it won\u2019t count.';
       case 'pitexit': return 'You start in your garage and the car drives itself down the pit lane. The clock starts at the pit exit and stops at the finish line. Each track-limits offence adds 5 seconds.';
       case 'race': return 'A ' + ch.laps + '-lap race against ' + (ch.cars - 1) + ' cars. You start ' + ord(ch.grid) + '.';
       case 'defend': return ch.double ? 'A restart two by two: second place right beside you and the rest in pairs behind, all rolling, DRS from the first lap. Speed up when you want, and hold on to the lead for ' + ch.laps + ' laps.'

@@ -8,7 +8,6 @@
   Input.init();
   const GameAudio = window.GameAudio;
   document.querySelectorAll('#version, .ver-t').forEach(function (v) { v.textContent = 'Version ' + F1.VERSION; });
-  $('home-tag').textContent = 'The 2026 grid on ' + Object.keys(F1.TRACK_DEFS).length + ' circuits';
   document.querySelectorAll('.cal-note').forEach(function (n) { n.textContent = 'Click the tracks in the order you want to race them (2 to ' + Object.keys(F1.TRACK_DEFS).length + ' races).'; });
   GameAudio.load();
   syncSoundUI();
@@ -117,7 +116,10 @@
   /* Version 21: a slider's filled part (the team colour up to the knob). */
   function rangeFill(r) { const lo = Number(r.min) || 0, hi = Number(r.max) || 100; r.style.setProperty('--p', ((Number(r.value) - lo) / ((hi - lo) || 1) * 100) + '%'); }
   document.addEventListener('input', function (e) { if (e.target && e.target.type === 'range') rangeFill(e.target); }, true);
+  // (version 22: the pages outside Career - the 2026 grid there, whatever way you came from a career)
+  const NO_SEATS = { home: 1, practice: 1, tt: 1, daily: 1, career: 1, gp: 1, champ: 1, online: 1, lobby: 1 };
   function show(id) {
+    if (id && NO_SEATS[id]) window.CareerMode.clear();
     // (version 20: the replay closes for any page; it is let go for any page but the race's podium and results)
     if (id && replay) endReplay(false);
     if (id && id !== 'results' && id !== 'podium') { window.Replay.drop(); if (lastResults) lastResults.chart = null; }   // (version 21: the race charts go too)
@@ -583,7 +585,8 @@
       });
       if (cal.length > shown) list.appendChild(el('div', 'citem more', '+' + (cal.length - shown) + ' more'));
     }
-    const note = el('p', 'cnote', 'Points for the top 10: 25, 18, 15, 12, 10, 8, 6, 4, 2, 1. The same rivals race you all season.');
+    const note = el('p', 'cnote', 'Points for the top 10: 25, 18, 15, 12, 10, 8, 6, 4, 2, 1.');
+    note.append(el('br'), document.createTextNode('The same rivals race you all season.'));
     const change = el('button', 'btn small' + (cal.length ? '' : ' red'), cal.length ? 'Change tracks' : 'Choose the tracks');
     change.type = 'button';
     const y26 = el('button', 'btn small', '2026 calendar');
@@ -601,7 +604,6 @@
     const box = $(pre + '-driverpick'), d = F1.driver(driverId) || F1.DRIVERS[0], team = F1.team(d.team);
     box.innerHTML = '';
     box.style.setProperty('--team', teamColor(team));
-    setAccent(d.id);                        // (version 21: the menus take the colour of your team)
     const cv = el('canvas', 'pcar'), info = el('div', 'pinfo'), top = el('span', 'dteam');
     top.append(el('span', 'num', '#' + d.number + ' '), document.createTextNode(team.name));
     info.append(top, el('b', null, d.name));
@@ -609,7 +611,7 @@
     btn.type = 'button';
     box.append(cv, info, btn);
     requestAnimationFrame(function () { Renderer.carPreview(cv, team); });
-    const open = function () { openDriverPicker({ title: title, selected: d.id, onPick: function (id) { onPick(id); setAccent(id, true); showDriverPick(pre, id, onPick, title); } }); };
+    const open = function () { openDriverPicker({ title: title, selected: d.id, onPick: function (id) { onPick(id); showDriverPick(pre, id, onPick, title); } }); };
     box.onclick = open;
     box.onkeydown = function (e) { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); open(); } };
   }
@@ -1056,6 +1058,7 @@
   }
   function startRound(c) {
     if (c.done) return;
+    if (!c.career) window.CareerMode.clear();             // (version 22: your own championship on the 2026 grid)
     newWeekend(Object.assign({ track: c.calendar[c.rounds.length] }, c.opts), c.aiDrivers.slice(), c);
   }
   /* (version 21: a career's season is saved with the career) */
@@ -1293,6 +1296,7 @@
   document.querySelectorAll('[data-go]').forEach(function (b) {
     b.addEventListener('click', function () {
       const go = b.dataset.go;
+      if (go !== 'cmode') window.CareerMode.clear();      // (version 22: a career's seats never reach another mode's setup)
       if (go === 'daily') openDaily();
       else if (go === 'practice') openPractice();
       else if (go === 'gp') openGp();
@@ -1325,20 +1329,23 @@
     if (mode === 'practice') Last.set('practice', { track: game.T.id, best: game.me && game.me.bestLap ? game.me.bestLap : null });
     else if (mode === 'tt') Last.set('tt', { track: game.T.id });
   }
-  /* The accent of the menus: your team's colour, with black or white writing on it (whichever reads better). */
+  /* Black or white writing on a colour, whichever reads better. */
   function inkOn(hex) {
     const n = parseInt(String(hex).replace('#', ''), 16);
     const lin = function (c) { c /= 255; return c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4); };
     const L = 0.2126 * lin((n >> 16) & 255) + 0.7152 * lin((n >> 8) & 255) + 0.0722 * lin(n & 255);
     return (L + 0.05) / 0.05 >= 1.05 / (L + 0.05) ? '#101114' : '#ffffff';
   }
-  function setAccent(driverId, keep) {
-    const d = F1.driver(driverId) || F1.driver('NOR'), col = teamColor(F1.team(d.team));
+  /* Version 22: the colour of the menus is red for everyone, or a team's colour chosen in Settings, View (Menu colour);
+     only those, no colour picker. (Version 21 took your driver's team colour by itself.) */
+  const MENU_COLOURS = [{ id: 'red', name: 'Red', col: '#E10600' }].concat(F1.TEAMS.map(function (t) { return { id: t.id, name: t.name, col: t.ui }; }));
+  function menuColour() { const id = Settings.data.menuColour; return MENU_COLOURS.find(function (c) { return c.id === id; }) || MENU_COLOURS[0]; }
+  function applyMenuColour() {
+    const col = menuColour().col;
     document.documentElement.style.setProperty('--team', col);
     document.documentElement.style.setProperty('--team-ink', inkOn(col));
-    if (keep && Settings.data.accent !== d.id) { Settings.data.accent = d.id; Settings.save(); }
   }
-  setAccent(Settings.data.accent || 'NOR');
+  applyMenuColour();
   /* Colour-blind colours (version 21): the home screen's button and the View tab's switch. */
   function setColourBlind(on) {
     Settings.data.cb = !!on;
@@ -1363,9 +1370,7 @@
 
   const Home = {
     sel: 'gp',
-    art: 0,                // which of the two picture layers is showing
-    ART: { career: 'career', champ: 'champ', gp: 'gp', tt: 'tt', practice: 'practice', online: 'online', daily: 'gp', cont: 'champ', rejoin: 'online' },
-    /* What the picture says for a mode: [title, what it is, your last time (HTML), button] */
+    /* What the home screen says for a mode: [title, what it is, your last time (HTML), button] */
     text: function (k) {
       const n = Object.keys(F1.TRACK_DEFS).length, C = Career.total(), name = function (id) { return esc(F1.TRACK_DEFS[id].name); };
       if (k === 'gp') {
@@ -1416,7 +1421,7 @@
     },
     rows: function () { return Array.prototype.slice.call(document.querySelectorAll('#home-tower .row')); },
     row: function (k) { return document.querySelector('#home-tower .row[data-hero="' + k + '"]'); },
-    /* Point at a mode: it lights up, and its picture fades in over the one before. */
+    /* Point at a mode: it lights up, and its words fade in (version 22: no pictures; the live race is behind). */
     pick: function (k, first) {
       const r = Home.row(k);
       if (!r || r.classList.contains('hidden')) k = 'gp';
@@ -1429,17 +1434,6 @@
       $('hero-i').innerHTML = t[2];
       $('hero-go').textContent = t[3];
       if (!changed) return;
-      const layers = document.querySelectorAll('#home-hero .art'), url = 'art/home-' + Home.ART[k] + '.jpg';
-      const cur = layers[Home.art], next = layers[1 - Home.art];
-      if (cur.dataset.url === url && !first) return;
-      Home.art = 1 - Home.art;
-      next.classList.add('cut'); next.classList.remove('on');
-      next.style.backgroundImage = 'url("' + url + '")';
-      next.dataset.url = url;
-      void next.offsetWidth;                          // (start from the beginning: not zoomed in, not showing)
-      next.classList.remove('cut');
-      next.classList.add('on');
-      cur.classList.remove('on');
       const cap = $('home-cap');
       cap.classList.remove('swap'); void cap.offsetWidth; cap.classList.add('swap');
     },
@@ -1451,8 +1445,7 @@
       let seen = false;
       try { seen = !!window.localStorage.getItem('topdowngp.careerSeen'); } catch (e) { /* ignore */ }
       $('home-career-new').classList.toggle('hidden', seen);
-      setAccent(Settings.data.accent || 'NOR');
-      Home.pick(Home.sel, !document.querySelector('#home-hero .art.on'));
+      Home.pick(Home.sel);
     },
     go: function () {
       const k = Home.sel;
@@ -1467,7 +1460,7 @@
   });
   // (version 21: Career mode, see careermode.js)
   window.CareerMode.init({ show: show, standings: standings, showStandings: showStandings, startRound: startRound, fsGate: fsGate, segInit: segInit,
-    setAccent: setAccent, inkOn: inkOn, openDriverPicker: openDriverPicker, confirm: askConfirm });
+    inkOn: inkOn, openDriverPicker: openDriverPicker, confirm: askConfirm });
   $('home-cont').addEventListener('click', function () { Home.sel = 'cont'; Home.go(); });
   $('hero-go').addEventListener('click', Home.go);
   // the arrow keys move up and down the tower
@@ -1541,9 +1534,12 @@
       box.appendChild(c);
       return c;
     };
-    const mins = Math.floor(d.time / 60);
-    if (mins >= 60) tile('Time played', Math.floor(mins / 60), 'h ' + (mins % 60) + ' min', false, 'played');
-    else tile('Time played', mins, 'min', false, 'played');
+    // (version 22: to the second, and exactly the sum of the tracks' times, so the tracks' pop-ups add up to it)
+    const secs = Object.keys(d.tracks).reduce(function (a, id) { return a + Math.floor(d.tracks[id].time || 0); }, 0);
+    const ph = Math.floor(secs / 3600), pm = Math.floor(secs / 60) % 60, ps = secs % 60;
+    if (ph) tile('Time played', ph, 'h ' + pm + ' min ' + ps + ' s', false, 'played');
+    else if (pm) tile('Time played', pm, 'min ' + ps + ' s', false, 'played');
+    else tile('Time played', ps, 's', false, 'played');
     tile('Races', d.races);
     tile('Wins', d.wins, null, d.wins > 0);
     tile('Podiums', d.podiums);
@@ -1552,26 +1548,27 @@
     tile('Championships', d.titles, d.seasons ? 'of ' + d.seasons : null, d.titles > 0);
     tile('Achievements', nGot, 'of ' + Ach.LIST.length, false, 'ach-tile').addEventListener('click', function () { showCareerTab('ach'); });
     box.lastChild.title = 'See your achievements';
-    const since = new Date(d.since).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
-    $('career-note').textContent = 'Time played: ' + window.fmtPlayed(d.time) + '. ' + (d.races
-      ? d.points + (d.points === 1 ? ' point and ' : ' points and ') + d.laps + (d.laps === 1 ? ' racing lap so far' : ' racing laps so far') + (d.online.races ? ' · online: ' + d.online.races + (d.online.races === 1 ? ' race, ' : ' races, ') + d.online.wins + (d.online.wins === 1 ? ' win' : ' wins') : '') + ' · counting since ' + since + '.'
-      : 'races, wins and championships are counted in every mode (Grand Prix, Championship and online).');
     careerTracks(d);
     renderAchievements(got);
     showCareerTab(tab || 'stats');
     show('career');
+    // (version 22) the time played stays on one line: a little smaller when it would not fit (many hours, bigger text)
+    requestAnimationFrame(function () {
+      const n = box.querySelector('.stat-card.played .num');
+      if (!n) return;
+      n.style.fontSize = '';
+      const base = parseFloat(getComputedStyle(n).fontSize);
+      for (let f = 0.94; n.scrollWidth > n.clientWidth + 1 && f > 0.55; f -= 0.06) n.style.fontSize = (base * f).toFixed(1) + 'px';
+    });
   }
   /* Version 21: your tracks as cards (the map, your best lap, races, wins, podiums and best finish), sorted three ways. */
-  let trkSort = 'raced';
+  let trkSort = 'cal';                   // (version 22: Calendar first, then Most raced; no A to Z)
   function careerTracks(d) {
     const ids = Object.keys(F1.TRACK_DEFS), cal = ids.slice();
     const tk = function (id) { return d.tracks[id] || { races: 0, wins: 0, podiums: 0, best: 0, time: 0 }; };
     const driven = ids.filter(function (id) { const t = tk(id); return t.races > 0 || t.time >= 60 || !!window.PB.get(id); });
-    $('trk-n').textContent = driven.length + ' of ' + ids.length + ' driven';
-    $('trk-bar').style.width = (driven.length / ids.length * 100) + '%';
     segInit($('trk-sort'), trkSort, function (v) { trkSort = v; careerTracks(d); });
-    if (trkSort === 'az') ids.sort(function (a, b) { return F1.TRACK_DEFS[a].name.localeCompare(F1.TRACK_DEFS[b].name); });
-    else if (trkSort === 'raced') ids.sort(function (a, b) { const A = tk(a), B = tk(b); return (B.races - A.races) || (B.time - A.time) || (cal.indexOf(a) - cal.indexOf(b)); });
+    if (trkSort === 'raced') ids.sort(function (a, b) { const A = tk(a), B = tk(b); return (B.races - A.races) || (B.time - A.time) || (cal.indexOf(a) - cal.indexOf(b)); });
     const box = $('career-tracks');
     box.innerHTML = '';
     ids.forEach(function (id) {
@@ -1598,7 +1595,7 @@
       });
       if (t.best) row.appendChild(el('span', 'trk-chip p' + Math.min(4, t.best), 'Best P' + t.best));
       card.append(top, row);
-      if (t.time >= 60) card.title = window.fmtPlayed(t.time) + ' played here';
+      if (t.time >= 1) card.title = window.fmtPlayed(t.time) + ' played here';
       box.appendChild(card);
       requestAnimationFrame(function () { Renderer.trackPreview(cv, O, { lw: 3 }); });
     });
@@ -1856,6 +1853,20 @@
     // (version 21: bigger text, colour-blind colours, menu sounds)
     segInit($('set-textsize'), d.textSize === 'big' ? 'big' : 'normal', function (v) { d.textSize = v; Settings.save(); applyTextSize(); fitSetPages(); });
     segInit($('set-cb'), d.cb ? 'on' : 'off', function (v) { setColourBlind(v === 'on'); });
+    // (version 22) Menu colour: red, or one of the team colours
+    const drawMenuColours = function () {
+      const box = $('set-mc'), cur = menuColour();
+      box.innerHTML = '';
+      MENU_COLOURS.forEach(function (c) {
+        const b = el('button', 'mc' + (c.id === cur.id ? ' on' : ''));
+        b.type = 'button'; b.title = c.name; b.style.setProperty('--c', c.col);
+        b.setAttribute('role', 'radio'); b.setAttribute('aria-checked', c.id === cur.id ? 'true' : 'false'); b.setAttribute('aria-label', c.name);
+        b.addEventListener('click', function () { d.menuColour = c.id; Settings.save(); applyMenuColour(); drawMenuColours(); });
+        box.appendChild(b);
+      });
+      $('set-mc-name').textContent = cur.name;
+    };
+    drawMenuColours();
     $('set-menusnd').checked = d.menuSounds !== false;
     $('set-menusnd').onchange = function () { d.menuSounds = this.checked; Settings.save(); };
     $('set-labels').checked = !!d.labels;
@@ -2032,7 +2043,7 @@
     $('pause').classList.remove('hidden');
     if (game && game.kind === 'local') { game.paused = true; game.cancelResume(); }
     $('pause-restart').style.display = mode === 'practice' || mode === 'gp' || mode === 'tt' || mode === 'daily' ? '' : 'none';
-    $('pause-restart').textContent = mode === 'gp' ? 'Restart this session' : mode === 'tt' ? 'Restart time trial' : mode === 'daily' ? 'Start a new attempt' : 'Restart practice';
+    $('pause-restart-t').textContent = mode === 'gp' ? 'Restart this session' : mode === 'tt' ? 'Restart time trial' : mode === 'daily' ? 'Start a new attempt' : 'Restart practice';
     // end practice or qualifying early (online: the host ends it for everyone)
     const live = game && (game.kind === 'online' ? !game.ended && game.phase !== 3 : game.S && game.S.phase !== 'done');
     const canEnd = live && (game.type === 'practice' || game.type === 'quali') &&
@@ -2040,16 +2051,8 @@
     $('pause-end').style.display = canEnd ? '' : 'none';
     $('pause-end').textContent = game && game.type === 'quali' ? 'End qualifying now' : 'End session now';
     updatePauseBtn();
-    // (version 21: where you are - the track, the lap and your place)
-    let note = '';
-    if (mode === 'online') note = 'The session keeps running while this menu is open.';
-    else if (game && game.kind === 'local' && game.S && game.T) {
-      const S = game.S, me = game.me, name = game.T.name;
-      if (S.type === 'race' && me && S.laps) note = name + ', lap ' + Math.max(1, Math.min(S.laps, (me.lapsDone || 0) + 1)) + ' of ' + S.laps + (me.out ? '' : ', running P' + me.pos);
-      else if (S.type === 'quali') note = name + ', qualifying' + (me && me.bestLap ? ', P' + me.pos : '');
-      else note = name + (mode === 'tt' ? ', time trial' : mode === 'daily' ? ', daily challenge' : ', practice');
-    }
-    $('pause-note').textContent = note;
+    // (version 22: nothing above Resume, except online: the session keeps running there)
+    $('pause-note').textContent = mode === 'online' ? 'The session keeps running while this menu is open.' : '';
     $('pause-quit').textContent = mode === 'online' ? 'Leave the room' : mode === 'tt' ? 'Quit time trial' : mode === 'daily' ? 'Quit this attempt' : 'Quit to menu';
     Input.active = false;
   }
@@ -2195,6 +2198,11 @@
     // C: camera distance (close / normal / far) while driving
     if (e.code === 'KeyC' && !e.repeat && tg !== 'INPUT' && tg !== 'SELECT') {
       if (cycleCamera()) return;
+    }
+    // (version 22) the pause menu's keys: S = Settings, R = restart (straight away, like the button)
+    if ((e.code === 'KeyS' || e.code === 'KeyR') && !e.repeat && !typing && pauseOpen() && $('settings').classList.contains('hidden') && $('confirm').classList.contains('hidden')) {
+      if (e.code === 'KeyS') { $('pause-settings').click(); return; }
+      if ($('pause-restart').style.display !== 'none') { $('pause-restart').click(); return; }
     }
     if (e.code !== 'Escape' && e.code !== 'KeyP') return;
     const tag = e.target && e.target.tagName;
@@ -3124,16 +3132,19 @@
      - phones and tablets: many late pictures for about 6 seconds → Low graphics for the rest of the visit;
      - computers: only when the browser draws without the graphics chip and the game can't keep up, a slightly softer
        picture (sharpness 2 → 1.5) for the rest of the visit. Never Low by itself; High is always the full picture.
+     - version 22, computers in the rain: the game can't keep up while it rains or the track is wet → lighter rain
+       (spray, falling drops and puddles as in Low graphics; the rest of the picture as it was) for the rest of the
+       visit. First, before the softer picture.
      After a session that wasn't smooth, a tip in the menu, once, when the cause is one you can change. */
-  const perf = { t: 0, slow: 0, since: 0, autoLite: false, autoSoft: false };
+  const perf = { t: 0, slow: 0, since: 0, autoLite: false, autoSoft: false, autoRain: false };
   const sess = { t: 0, late: 0, work: 0, frames: 0, race: false };
   applyGraphics();
   /* The Graphics setting: Low = lighter graphics always; High = never; Auto = full, lighter by itself when needed. */
   function applyGraphics() {
     const g = Settings.data.graphics;
     if (g === 'light') R.setLite(true);
-    else if (g === 'sharp') { R.setLite(false); R.setSoft(false); }
-    else { if (!perf.autoLite) R.setLite(false); R.setSoft(perf.autoSoft); }
+    else if (g === 'sharp') { R.setLite(false); R.setSoft(false); R.setRainLite(false); }
+    else { if (!perf.autoLite) R.setLite(false); R.setSoft(perf.autoSoft); R.setRainLite(perf.autoRain); }
   }
   function watchFrames(raw, driving, work) {
     if (!driving || document.hidden) { perf.t = 0; perf.slow = 0; perf.since = 0; return; }
@@ -3144,7 +3155,9 @@
     if (raw > Math.max(0.022, (pace.beat || 1 / 60) * 1.5)) sess.late += raw;
     if (game && game.type === 'race') sess.race = true;
     const touch = document.body.classList.contains('touch');
-    if (Settings.data.graphics !== 'auto' || (touch ? R.lite : perf.autoSoft || graphicsChip() !== false)) { perf.t = 0; perf.slow = 0; return; }
+    const rainy = !touch && !perf.autoRain && (R.wetNow > 0.08 || R.rainNow > 0.1);       // (version 22)
+    const soft = !touch && !perf.autoSoft && graphicsChip() === false;
+    if (Settings.data.graphics !== 'auto' || (touch ? R.lite : !rainy && !soft)) { perf.t = 0; perf.slow = 0; return; }
     perf.t += raw;
     if (raw > 0.022) perf.slow += raw;
     if (perf.t < 6) return;                            // (about 6 seconds of steady trouble, not a brief stutter)
@@ -3152,7 +3165,8 @@
       if (touch) {
         R.setLite(true); perf.autoLite = true;
         toast('Graphics switched to Low to keep the game smooth (Settings → Graphics)', 6000);
-      } else { perf.autoSoft = true; R.setSoft(true); }
+      } else if (rainy) { perf.autoRain = true; R.setRainLite(true); }
+      else { perf.autoSoft = true; R.setSoft(true); }
     }
     perf.t = 0; perf.slow = 0;
   }
@@ -3328,7 +3342,8 @@
   };
   let menuOdd = false;
   /* Time played: counted while a session is on screen and running (not in the menus or results, not in the pause menu
-     or its 3-2-1, not behind the loading card, not while this tab is hidden), for each track. Added to your career
+     or its 3-2-1, not behind the loading card, not in the garage - version 22 - and not while this tab is hidden), for
+     each track. Added to your career
      every 20 seconds, when a session ends and when the page is hidden or closed. */
   const PlayTime = {
     per: {}, n: 0,
@@ -3371,7 +3386,7 @@
     if (!replay && window.Replay.has() && window.Replay.owner() !== game) window.Replay.drop();
     GameAudio.setActive(audioOn);
     if (audioOn && game.T) {
-      if (!document.hidden && !LC.on && raw > 0 && raw < 1) PlayTime.add(game.T.id, raw);
+      if (!document.hidden && !LC.on && garShown === null && raw > 0 && raw < 1) PlayTime.add(game.T.id, raw);     // (version 22: not in the garage)
       // (it rained in this session: for the Rain master achievement)
       const rain = game.kind === 'online' ? game.wxT && game.wxT.rain : game.S && game.S.rain;
       if (rain > 0.08) game.rainSeen = true;
@@ -3394,15 +3409,15 @@
   /* What's new (version 20): once after each update, on the home screen, for players who had played before (a new
      player just starts). The lines are this version's main changes. */
   const WHATS_NEW = [
-    '<b>Career mode:</b> start at the back of the grid and earn a seat at a top team',
-    '<b>A new look</b> for the menus and the race screen',
-    '<b>More detailed cars,</b> rain lights and flying gravel',
-    '<b>Smarter AI</b> that races cleaner',
-    '<b>Race charts</b> after every race',
-    '<b>Leaderboards</b> for every track in Time Trial',
-    '<b>Damage and blue flags</b>',
-    '<b>Controller settings:</b> change any button',
-    '<b>Colour-blind mode, bigger text</b> and install the game as an app'
+    '<b>Career:</b> race as one of your team\'s two drivers, or as yourself',
+    '<b>Stricter track limits:</b> cutting across a hairpin counts now, and your best laps are checked again',
+    '<b>Daily challenges:</b> give back places you gain off the track',
+    '<b>Pit stops</b> always happen in your box',
+    '<b>Time played</b> to the second, and the tracks add up to the total',
+    '<b>Menu colour:</b> red, or your favourite team\'s (Settings → View)',
+    '<b>A cleaner home screen</b> with the race behind it',
+    '<b>The timing tower</b> slides when places change',
+    '<b>Smoother in the rain</b> on Auto graphics'
   ];
   function whatsNew() {
     const KEY = 'topdowngp.seenVersion';
@@ -3425,7 +3440,8 @@
   $('wn-ok').addEventListener('click', function () { $('whatsnew').classList.add('hidden'); });
 
   // version 18: the one-time check of your saved laps for the track limits rule (a few seconds after the game opens);
-  // version 19: then, once, the laps it put aside are checked again with the gentler rule, and those that pass come back
+  // version 19: then, once, the laps it put aside are checked again with the gentler rule, and those that pass come back;
+  // version 22: then, once, your best laps with a replay are checked with the stricter rule (backup.js Check22)
   setTimeout(function () {
     window.LapCheck18.run(function (r) {
       if (r) {
@@ -3440,7 +3456,16 @@
           if (window.TTBoard) window.TTBoard.data = null;
           toast('Track limits are gentler now: ' + back + (back === 1 ? ' of your laps is' : ' of your laps are') + ' back');
         }
-        if (r || back) window.Account.pushStats(true);
+        window.LapCheck22.run(function (r22) {
+          const cut = r22 ? r22.cut : 0;
+          if (cut) {
+            window.PB.load();
+            if (window.TTBoard) window.TTBoard.data = null;
+            toast('Track limits are stricter now: ' + cut + (cut === 1 ? ' of your best laps broke them and was' : ' of your best laps broke them and were') + ' put aside (kept in your backups)');
+            if (window.Cloud && window.Cloud.on()) window.Cloud.sync('check');      // (off the leaderboards, and on your other devices)
+          }
+          if (r || back || cut) window.Account.pushStats(true);
+        });
       });
     });
   }, 4000);

@@ -101,9 +101,11 @@
     return {
       type: race ? 'race' : 'practice', track: ch.track, driverId: driverId, grid: grid, aiLevel: ch.level || 'medium', laps: race ? ch.laps : 0,
       title: 'DAILY CHALLENGE', daily: ch, start: race && !ch.rolling ? { kind: 'daily' } : null,     // (a restart: no start to time)
-      // (version 19: no deleted laps and no giving places back here - a cut that gains time costs 5 seconds, see step)
+      // (version 19: no deleted laps here - a cut that gains time costs 5 seconds, see step. Version 22: places gained
+      //  off the track are given back in the challenges with other cars - the race rule in a race, and in Climb the
+      //  field the places not given back don't count, see places)
       session: { tyres: false, weather: ch.wet, wplan: ch.wet ? [{ t0: -2000, t1: 1e7, peak: F1.DAILY_RAIN }] : null, runs: false, collisions: true,
-        delLaps: false, giveBack: false,
+        delLaps: false, giveBack: race || ch.type === 'climb', gbPlaces: ch.type === 'climb',
         drafting: true, contactEvents: ch.type === 'climb', seed: ch.seed,
         startMode: ch.type === 'lap' || ch.type === 'wetlap' ? 'flying' : ch.type === 'pitexit' ? 'pit' : ch.rolling ? 'rolling' : 'grid',
         rollDouble: !!ch.double }                      // (version 21: Defend the lead - the restart two by two)
@@ -144,8 +146,10 @@
     this.G = P.G; this.B = P.B; this.gates = P.others;
   };
   /* Places gained so far: how many of the others are behind you now, less one for every car you ran into. */
-  // (version 20: a corner cut costs a place too, like running into a car)
-  DailyRun.prototype.places = function () { return F1.dailyPlaces(this, this.hits + this.cuts); };
+  // (version 20: a corner cut costs a place too, like running into a car; version 22: and places gained off the
+  //  track that you haven't given back don't count)
+  DailyRun.prototype.places = function () { return F1.dailyPlaces(this, this.hits + this.cuts + this.owed()); };
+  DailyRun.prototype.owed = function () { const g = this.me.gb; return g && g.ids ? g.ids.length : 0; };
   DailyRun.prototype.step = function (evs) {
     if (this.state === 'done') return;
     const S = this.S, me = this.me, ch = this.ch, myId = this.g.myId;
@@ -201,7 +205,8 @@
   DailyRun.prototype.end = function (score, why) {
     if (this.state === 'done') return;
     this.state = 'done';
-    this.result = { score: score, why: why || null, medal: score === null ? 0 : F1.dailyMedal(this.ch, score), cuts: this.cuts, hits: this.hits };
+    this.result = { score: score, why: why || null, medal: score === null ? 0 : F1.dailyMedal(this.ch, score), cuts: this.cuts, hits: this.hits,
+      owed: this.ch.type === 'climb' ? this.owed() : 0 };
     this.paint();
     const g = this.g;
     if (g.S.type !== 'race' && g.S.phase !== 'done') {
@@ -223,7 +228,8 @@
       const p = this.gates ? this.places() : 0;
       big = (p > 0 ? '+' : '') + p + (Math.abs(p) === 1 ? ' place' : ' places');
       small = (this.hits ? this.hits + (this.hits === 1 ? ' car hit (-1) \u00b7 ' : ' cars hit (-' + this.hits + ') \u00b7 ') : '') +
-        (this.cuts ? this.cuts + (this.cuts === 1 ? ' corner cut (-1) \u00b7 ' : ' corners cut (-' + this.cuts + ') \u00b7 ') : '') + this.toGo() + ' to the end of sector ' + (ch.sector + 1);
+        (this.cuts ? this.cuts + (this.cuts === 1 ? ' corner cut (-1) \u00b7 ' : ' corners cut (-' + this.cuts + ') \u00b7 ') : '') +
+        (this.owed() ? this.owed() + (this.owed() === 1 ? ' place to give back (-1) \u00b7 ' : ' places to give back (-' + this.owed() + ') \u00b7 ') : '') + this.toGo() + ' to the end of sector ' + (ch.sector + 1);
     } else if (ch.type === 'trap') {
       big = Math.round(Math.hypot(me.vx, me.vy) * 3.6 / (units() === 'mph' ? 1.609344 : 1)) + (units() === 'mph' ? ' mph' : ' km/h');
       small = this.cuts ? 'Track limits!' : 'Speed trap in ' + this.toGo();
@@ -384,6 +390,7 @@
       const lines = [];
       if (r && r.score !== null && ch.type === 'climb' && r.hits) lines.push(r.hits + (r.hits === 1 ? ' car hit cost a place' : ' car hits cost ' + r.hits + ' places'));
       if (r && r.score !== null && ch.type === 'climb' && r.cuts) lines.push(r.cuts + (r.cuts === 1 ? ' corner cut cost a place' : ' corner cuts cost ' + r.cuts + ' places'));
+      if (r && r.score !== null && ch.type === 'climb' && r.owed) lines.push(r.owed === 1 ? 'A place gained off the track was not given back: it did not count' : r.owed + ' places gained off the track were not given back: they did not count');
       if (r && r.score !== null && (ch.type === 'lap' || ch.type === 'sector' || ch.type === 'sectors2' || ch.type === 'pitexit') && r.cuts) lines.push('Includes ' + 5 * r.cuts + ' s for track limits');
       if (r && r.score !== null && m < 3) {
         lines.push('Next: ' + F1.DAILY_MEDALS[m + 1] + ' for ' + (ch.what === 'pos' ? F1.dailyTarget(ch, m) : F1.dailyTarget(ch, m, units())));

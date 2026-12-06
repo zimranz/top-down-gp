@@ -556,7 +556,7 @@
       started: this.started, wrongT: this.wrongT, stuckT: this.stuckT, sectors: this.sectors.view(), lapDel: this.lapDel
     });
     hud.conn = this.connStatus(now, window.innerWidth < 820 || !!(window.TouchUI.L && window.TouchUI.L.phone));
-    if (this.resumeT > 0) { hud.resume = Math.ceil(this.resumeT); hud.hint = null; }
+    if (this.resumeT > 0) hud.resume = Math.ceil(this.resumeT);
     return hud;
   };
 

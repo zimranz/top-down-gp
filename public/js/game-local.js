@@ -284,7 +284,7 @@
         ghost: true, replay: true, me: false, delta: 0, drsOpen: false, surf: 0 });
       if (window.ghostAt(g, t, gv)) cars.unshift(gv);
     }
-    const frame = { track: T, cars: cars, garage: garage, labels: window.Settings.data.labels,
+    const frame = { track: T, cars: cars, garage: garage, labels: this.kind !== 'attract' && window.Settings.data.labels,     // (version 22: none behind the menus)
       lights: S.phase === 'countdown' ? S.lights : 0, pitRed: S.phase === 'countdown' && this.type === 'race',
       weather: S.weatherOn ? { rain: S.rain, wet: S.wet, ld: S.lineDry } : null };
     // behind the menus the picture turns with the track, not with the car (a car pulling out of its grid slot or changing
@@ -375,7 +375,7 @@
       weather: S.weatherOn ? { rain: S.rain, wet: S.wet, ld: S.lineDry } : null,
       started: this.started, wrongT: this.wrongT, stuckT: this.stuckT, sectors: this.sectors.view(), lapDel: this.lapDel
     });
-    if (this.resumeT > 0) { hud.resume = Math.ceil(this.resumeT); hud.hint = null; }
+    if (this.resumeT > 0) hud.resume = Math.ceil(this.resumeT);
     if (this.run && this.run.boxBottom > 0) hud.msgTop = this.run.boxBottom;      // (the daily challenge box at the top)
     return hud;
   };

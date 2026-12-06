@@ -99,7 +99,10 @@
       if (e.id === myId) {
         const who = e.ids.map(codeOf);
         const what = who.length === 1 ? 'GIVE THE PLACE BACK TO ' + who[0] : 'GIVE ' + who.length + ' PLACES BACK';
-        msgs.add(what + ' \u2014 ' + e.left + ' s', { sub: (who.length > 1 ? 'Let ' + who.join(' and ') + ' past' : 'Let them past') + ': you gained ' + (who.length > 1 ? 'places' : 'the place') + ' off the track (or ' + (10 + 5 * (who.length - 1)) + ' s penalty)', sign: 'warn', from: 'rc', key: 'gb', dur: 5200 });
+        // (version 22: Climb the field has no time limit and no penalty - a place not given back just doesn't count)
+        const noClock = e.left === null || e.left === undefined;
+        msgs.add(what + (noClock ? '' : ' \u2014 ' + e.left + ' s'), { sub: (who.length > 1 ? 'Let ' + who.join(' and ') + ' past' : 'Let them past') + ': you gained ' + (who.length > 1 ? 'places' : 'the place') + ' off the track (or ' +
+          (noClock ? (who.length > 1 ? 'they won\u2019t count' : 'it won\u2019t count') : (10 + 5 * (who.length - 1)) + ' s penalty') + ')', sign: 'warn', from: 'rc', key: 'gb', dur: 5200 });
       }
     }
     else if (e.k === 'gbDone' && e.id === myId) msgs.add('POSITION GIVEN BACK', { sub: 'No penalty', color: '#19c94a', from: 'rc', key: 'gb', dur: 3500 });
@@ -322,7 +325,6 @@
       hud.pb = pb ? F1.fmtLap(pb.t) : null;
       hud.sectors = o.sectors || null;
       hud.wrongWay = o.wrongT > 1.2;
-      if (!touch && performance.now() - o.started < 12000 && (o.phase === 0 || o.type === 'practice')) hud.hint = window.controlsHint();
       if (o.stuckT > 3 || o.wrongT > 4) {
         hud.stuck = true;
         hud.msgs = hud.msgs.concat([{ text: 'STUCK?', sub: touch ? 'Tap the reset button (↺) to put the car back on track' : 'Press R to put the car back on track', color: '#ffd600' }]);

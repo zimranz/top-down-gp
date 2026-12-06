@@ -1246,7 +1246,7 @@
         vt = Math.max(vt, F1.speedProfile(T, S.aiLevel + '!late', c.tg, dAI)[iv] * ai.pace);
     }
     // a place gained with all four wheels off the track: lift and let that car back past (F1's rule, as players must)
-    if (c.gb && c.gb.ids.length && race) {
+    if (c.gb && c.gb.ids.length && (race || S.gbPlaces)) {
       const o = S.byId[c.gb.ids[0]];
       if (o && c.raceDist - o.raceDist > -5 && c.raceDist - o.raceDist < 250) vt = Math.min(vt, vFree * 0.82);
     }
@@ -1365,8 +1365,12 @@
      came back on further round having driven a clearly shorter way than the track allows, or quicker than is
      possible on the track. Running wide and losing time, spinning or the pit roads never count. (Version 21: a reset
      while off the track ends the trip there and then, and it is judged like any other: a reset no longer hides a cut.
-     The car goes back onto the track where it is, so the reset itself gains nothing.) */
-  const TL_TYRE = 0.95, TL_MORE = 0.95, TL_TOUCH = 0.5;    // (the tyres' outsides are 0.95 m from the car's centre)
+     The car goes back onto the track where it is, so the reset itself gains nothing.) Version 22: stricter - a quarter
+     of the car's width further out (was half), more than 0.35 s off (was 0.5 s), and a way at least 1 m + 2% shorter
+     than the track allows (was 2 m + 4%); a spin is the car sliding (its nose well away from where it is going), not
+     the car pointing across the track, so cutting straight across a hairpin counts like any other cut. */
+  const TL_TYRE = 0.95, TL_MORE = 0.475, TL_TOUCH = 0.35;  // (the tyres' outsides are 0.95 m from the car's centre)
+  const TL_SLIDE = 0.8;                                    // (version 22: sliding = nose this far (rad) from the way it goes)
   function tlEdge(T, i) { return T.hw + (T.kerb[i] ? T.kerbW : 0) + TL_TYRE; }
   // length of the track-limit line on one side between two points along the track
   function tlLegal(T, s0, s1, side) {
@@ -1531,7 +1535,7 @@
     pl.waitT = blocked && sp < 0.6 ? (pl.waitT || 0) + F1.DT : 0;
     // knocked sideways (or round) in the narrow pit lane and not getting anywhere: put straight on the lane again
     const hdErr = Math.abs(F1.wrapAngle(c.a - T.hd[c.seg]));
-    pl.stuckT = !c.pitStop && sp < 1 && !blocked && (v > 1 || hdErr > 1.6) ? (pl.stuckT || 0) + F1.DT : 0;
+    pl.stuckT = !c.pitStop && !c.boxPush && sp < 1 && !blocked && (v > 1 || hdErr > 1.6) ? (pl.stuckT || 0) + F1.DT : 0;
     if (pl.stuckT > 2.5) {
       const p = F1.trackPoint(T, P.s0 + u, dAt(u));
       c.x = p.x; c.y = p.y; c.a = p.h; c.vx = 0; c.vy = 0; c.w = 0; c.slide = false;
@@ -1588,6 +1592,7 @@
     // The daily challenges have neither (their own rules: daily.js)
     this.delLaps = opts.delLaps !== false;
     this.giveBack = opts.giveBack !== false;
+    this.gbPlaces = opts.gbPlaces === true;      // (version 22: Climb the field - places gained off the track, no time penalty)
     const ref = F1.refLapTime(T);
     this.refLap = ref;
     // the weather: rain showers over the session (from the seed), how hard it rains, how wet the track is
@@ -1658,6 +1663,7 @@
       c.tyreNext = null;                               // a player's pick for the next set (pit stop or garage)
       c.tg = 1; c.load = 0;                            // grip from the tyres now; how hard they are working
       c.stops = 0; c.tyreHist = ['S']; c.pitStop = null; c.pitDone = false; c.usedWet = false; c.strat = null; c.tyreMsg = 0;
+      c.boxPush = null;                                // (version 22: being wheeled into its box)
       if (c.isAI) c.ai = F1.newAI(c, lvl, self.rng);
       // (version 20: team pace on - the AI's pace for this weekend; your own car is never touched)
       if (c.isAI && opts.teamPace && opts.teamPace[e.driverId] > 0) c.ai.pace *= opts.teamPace[e.driverId];
@@ -1894,7 +1900,7 @@
       }
       c.dirty = this.collisions ? F1.dirtyAir(c, cars, L) : 1;
       c.tow = this.drafting ? F1.slipstream(c, cars, L) : 1;
-      c.locked = this.phase === 'countdown' || !!c.pitStop;      // (held still while the tyres are changed)
+      c.locked = this.phase === 'countdown' || !!c.pitStop || !!c.boxPush;      // (held still while the tyres are changed, or wheeled into the box)
       if (c.isAI || c.held) c.input = c.pitPlan && c.pitPlan.entered ? aiPitDrive(c, this) : c.held && this.type !== 'race' ? HOLD_STOP : F1.aiDrive(c, this);
       else if (c.pitPlan && c.pitPlan.entered) c.input = aiPitDrive(c, this);   // a player's pit stop: the car drives itself
       else if (inputs && inputs[c.id]) c.input = inputs[c.id];
@@ -1998,13 +2004,20 @@
           } else pl.missed = (pl.missed || 0) + 1;      // could not get across in time: next lap
         }
       } else if (pl.entered) {
+        if (c.boxPush) { this.boxPushStep(c); return; }
         const u = pi.u(c.s), sp = Math.hypot(c.vx, c.vy);
-        // stopped at the box (or close to it behind a car that is not moving)
-        const atBox = sp < 0.6 && ((u - pl.stopU > -3 && u - pl.stopU < 9) || (pl.waitT > 2 && Math.abs(u - pl.stopU) < 14));
+        // stopped at the box (or close to it behind a car that is not moving). Version 22: a race stop also has to be
+        // IN the box, on its line - a car that came in fast used to stop in the fast lane beside its box (or just past
+        // it) and have its tyres changed there; now the mechanics wheel it into the box first (boxPush)
+        const lane = Math.abs(c.d - Pt.side * Pt.boxOff), race = pl.why === 'stop', boxed = !race || lane < 1.6;
+        const atBox = sp < 0.6 && boxed && ((u - pl.stopU > -3 && u - pl.stopU < (race ? 4.5 : 9)) || (pl.waitT > 2 && Math.abs(u - pl.stopU) < 14));
+        pl.stillT = pl.stage === 'in' && sp < 0.6 ? (pl.stillT || 0) + dt : 0;
         if (pl.stage === 'in' && atBox) {
           if (pl.why === 'garage') { c.pitPlan = null; garageMove(this, c, 'in'); }
           else { pl.stage = 'box'; this.startPitStop(c, (!c.isAI && c.tyreNext) || pl.tyre || this.defaultTyre(c)); }
-        } else if (pl.stage === 'in' && pl.why === 'stop' && pl.waitT > 6) {
+        } else if (pl.stage === 'in' && pl.why === 'stop' && !pl.waitT && pl.stillT > 0.5 && u - pl.stopU > -14 && u - pl.stopU < 40 && this.boxFree(c)) {
+          this.boxPushStart(c);
+        } else if (pl.stage === 'in' && pl.why === 'stop' && pl.waitT > 6 && lane < 2.6) {
           // held up behind a car in the box for a long time: the tyres are changed where it stands
           pl.stage = 'box'; this.startPitStop(c, (!c.isAI && c.tyreNext) || pl.tyre || this.defaultTyre(c));
         } else if (pl.stage === 'in' && pl.waitT > 12 && pl.why === 'garage') {
@@ -2111,6 +2124,33 @@
     }
   };
 
+  /* Version 22: a car stopped beside its box or just past it (it came into the pit lane too fast to make the box) is
+     wheeled into the box by its mechanics, then its stop starts. */
+  Session.prototype.boxFree = function (c) {
+    const G = F1.garageSpots(this.track, c);
+    for (let i = 0; i < this.cars.length; i++) {
+      const o = this.cars[i];
+      if (o !== c && !o.out && !o.gar && Math.hypot(o.x - G.box.x, o.y - G.box.y) < 6) return false;
+    }
+    return true;
+  };
+  Session.prototype.boxPushStart = function (c) {
+    const G = F1.garageSpots(this.track, c), dist = Math.hypot(G.box.x - c.x, G.box.y - c.y);
+    c.boxPush = { t0: this.time, dur: clamp(0.8 + dist / 6, 1, 4), from: { x: c.x, y: c.y, a: c.a }, to: { x: G.box.x, y: G.box.y, a: G.box.h } };
+    c.vx = 0; c.vy = 0; c.w = 0; c.slide = false;
+  };
+  Session.prototype.boxPushStep = function (c) {
+    const B = c.boxPush, t = Math.min(1, (this.time - B.t0) / B.dur), e = smooth01(t);
+    c.x = B.from.x + (B.to.x - B.from.x) * e; c.y = B.from.y + (B.to.y - B.from.y) * e;
+    c.a = B.from.a + F1.wrapAngle(B.to.a - B.from.a) * e;
+    c.vx = 0; c.vy = 0; c.w = 0;
+    F1.queryTrack(this.track, c.x, c.y, c.seg, Q2);
+    c.seg = Q2.idx; c.s = Q2.s; c.d = Q2.d; c.dist = Q2.dist;
+    if (t < 1) return;
+    c.boxPush = null;
+    const pl = c.pitPlan;
+    if (pl) { pl.stage = 'box'; this.startPitStop(c, (!c.isAI && c.tyreNext) || pl.tyre || this.defaultTyre(c)); }
+  };
   /* A pit stop in a race: the car stands in its box while the tyres are changed (about 2.5 s; now and then a slow one). */
   Session.prototype.startPitStop = function (c, k) {
     let dur = 2.2 + this.rng() * 0.6;
@@ -2313,7 +2353,7 @@
     for (let z = 0; z < T.drs.length; z++) if (passed(ps, ns, T.drs[z].detect, L)) this.onDetection(c, z);
     c.raceDist = (c.lineCount - 1) * L + c.s;
     this.trackLimits(c, dt);
-    if (this.type === 'race' && c.gb) this.giveBackCheck(c);
+    if ((this.type === 'race' || this.gbPlaces) && c.gb) this.giveBackCheck(c);
     // in trouble: off the track, pointing the wrong way or far slower than normal there (passing it is no overtake)
     if (this.type === 'race') {
       const prof = F1.speedProfile(T, 'medium');
@@ -2342,13 +2382,14 @@
       if (!c.tlOff) {
         c.tlOff = true; c.tlSide = side; c.tlS = c.s; c.tlDist = c.raceDist; c.tlT0 = this.time; c.tlPath = 0; c.tlBad = false; c.tlMax = 0;
         c.tlLap = c.lapStart;                                          // (the lap it happened on)
-        if (this.type === 'race' && this.giveBack) this.giveBackStart(c);
+        if ((this.type === 'race' || this.gbPlaces) && this.giveBack) this.giveBackStart(c);
       }
       c.offAt = this.time;                                             // (off: for the give-back rule of the others)
       c.tlPath += Math.hypot(c.vx, c.vy) * dt;
       if (beyond > c.tlMax) c.tlMax = beyond;
       // the pit entry and exit roads, a spin or a reset are not corner cutting
-      if (pitRoad(T, c, side) || side !== c.tlSide || Math.abs(F1.wrapAngle(c.a - T.hd[c.seg])) > 1.2 || this.time - c.tlT0 > 40) c.tlBad = true;
+      const vv = Math.hypot(c.vx, c.vy), slide = vv > 3 && Math.abs(F1.wrapAngle(c.a - Math.atan2(c.vy, c.vx))) > TL_SLIDE;
+      if (pitRoad(T, c, side) || side !== c.tlSide || slide || this.time - c.tlT0 > 40) c.tlBad = true;
       return;
     }
     if (!c.tlOff) return;
@@ -2359,13 +2400,13 @@
   Session.prototype.tlJudge = function (c) {
     const T = this.track;
     const clear = !c.tlBad && c.tlMax > TL_MORE && this.time - c.tlT0 > TL_TOUCH;
-    if (this.type === 'race' && this.giveBack && c.gbOff) this.giveBackEnd(c, clear);
+    if ((this.type === 'race' || this.gbPlaces) && this.giveBack && c.gbOff) this.giveBackEnd(c, clear);
     if (!clear) return;
     const prog = c.raceDist - c.tlDist;
     if (prog < 12) return;
     // a cut: a clearly shorter way than the track allows, or quicker than is possible on the track
     const legal = tlLegal(T, c.tlS, c.s, c.tlSide);
-    const shorter = c.tlPath < legal - (2 + 0.04 * legal);
+    const shorter = c.tlPath < legal - (1 + 0.02 * legal);
     const quicker = prog >= 30 && this.time - c.tlT0 < tlRefTime(T, c.tlS, c.s);
     if (shorter || quicker) this.cutCorner(c);
   };
@@ -2379,7 +2420,7 @@
       const prog = rd - off.rd0;
       if (prog < 12) return false;
       const legal = tlLegal(T, off.s0, s1, off.side);
-      return off.path < legal - (2 + 0.04 * legal) || (prog >= 30 && t1 - off.t0 < tlRefTime(T, off.s0, s1));
+      return off.path < legal - (1 + 0.02 * legal) || (prog >= 30 && t1 - off.t0 < tlRefTime(T, off.s0, s1));
     };
     for (let k = 0; k < n; k++) {
       const x = p[3 * k], y = p[3 * k + 1], a = p[3 * k + 2];
@@ -2392,7 +2433,9 @@
         if (!off) off = { side: side, s0: Q.s, rd0: rd, t0: k * dt, path: 0, max: 0, bad: false };
         else off.path += Math.hypot(x - p[3 * k - 3], y - p[3 * k - 2]);
         if (beyond > off.max) off.max = beyond;
-        if (pitRoad(T, c, side) || side !== off.side || Math.abs(F1.wrapAngle(a - T.hd[Q.idx])) > 1.2 || k * dt - off.t0 > 40) off.bad = true;
+        // (a spin: the car's nose well away from the way it moved since the last point)
+        const mx = k ? x - p[3 * k - 3] : 0, my = k ? y - p[3 * k - 2] : 0, slide = Math.hypot(mx, my) > 0.15 && Math.abs(F1.wrapAngle(a - Math.atan2(my, mx))) > TL_SLIDE;
+        if (pitRoad(T, c, side) || side !== off.side || slide || k * dt - off.t0 > 40) off.bad = true;
       } else if (off) {
         if (judge(Q.s, k * dt)) return true;
         off = null;
@@ -2404,7 +2447,9 @@
   /* Gaining places on a clear trip off the track (F1's rule; version 19: see tlJudge): give them back within 20
      seconds, or a time penalty: 10 s, and 5 s more for each extra place. Not counted: a car that pitted, went off or
      spun itself, a car that is out, or when you were pushed off (contact just before). The AI gives places back too
-     (see aiDrive). Not in the daily challenges. */
+     (see aiDrive). Version 22: in the daily challenges with other cars too - the race rule in a race, and in Climb the
+     field (gbPlaces, a practice session) the same tracking with no time limit and no penalty: the challenge doesn't
+     count the places not given back (public/js/daily.js). */
   const GB_TIME = 20, GB_PEN = 10, GB_EXTRA = 5;
   Session.prototype.giveBackStart = function (c) {
     c.gbOff = true; c.gbT0 = this.time;
@@ -2431,7 +2476,7 @@
     if (!gained.length) return;
     const ids = (c.gb ? c.gb.ids : []).concat(gained.filter(function (id) { return !c.gb || c.gb.ids.indexOf(id) < 0; }));
     c.gb = { ids: ids, until: this.time + GB_TIME, told: this.time };
-    this.events.push({ k: 'gb', id: c.id, ids: ids.slice(), left: GB_TIME });
+    this.events.push({ k: 'gb', id: c.id, ids: ids.slice(), left: this.gbPlaces ? null : GB_TIME });
   };
   // each step (races): places given back, or the time is up
   Session.prototype.giveBackCheck = function (c) {
@@ -2440,8 +2485,8 @@
     const self = this;
     g.ids = g.ids.filter(function (id) { const o = self.byId[id]; return o && !o.out && !o.finished && !o.inPit && o.raceDist <= c.raceDist; });
     if (!g.ids.length) { c.gb = null; this.events.push({ k: 'gbDone', id: c.id }); return; }
-    if (this.time >= g.until || c.finished) { this.giveBackPenalty(c); return; }
-    if (this.time - g.told >= 5) { g.told = this.time; this.events.push({ k: 'gb', id: c.id, ids: g.ids.slice(), left: Math.max(1, Math.round(g.until - this.time)) }); }
+    if (!this.gbPlaces && (this.time >= g.until || c.finished)) { this.giveBackPenalty(c); return; }
+    if (this.time - g.told >= 5) { g.told = this.time; this.events.push({ k: 'gb', id: c.id, ids: g.ids.slice(), left: this.gbPlaces ? null : Math.max(1, Math.round(g.until - this.time)) }); }
   };
   Session.prototype.giveBackPenalty = function (c) {
     const g = c.gb, n = g.ids.length, pen = GB_PEN + GB_EXTRA * (n - 1);

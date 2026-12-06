@@ -5,7 +5,7 @@
    F1's rule now - a lap with all four wheels off the track doesn't count. Each saved ghost (the replay of your best
    lap) is checked; a lap with all four wheels off is taken out. A best lap with no replay to prove it (from a race,
    qualifying or online) and your other time trial laps are taken out too. Nothing is thrown away: what is taken out
-   is kept aside (topdowngp.aside), and goes into your backups. */
+   is kept aside (topdowngp.aside), and goes into your backups. Version 22: the stricter rule's check (Check22). */
 (function () {
   'use strict';
   const F1 = window.F1;
@@ -207,7 +207,78 @@
     }
   };
 
+  /* Version 22: the track limits are stricter (sim.js trackLimits: a quarter of the car's width further out, 0.35 s,
+     a way 1 m + 2% shorter, and straight across a hairpin counts now). Once on each device: the best lap on each track
+     that has a replay (its ghost) is checked with the new rule. A lap that fails is put aside (topdowngp.aside.v22,
+     kept in your backups): its ghost, your best lap if it is that lap, and that lap in your time trial list. The
+     track has no best lap until a clean one. Laps without a replay (races, qualifying, online) stay as they are.
+     Its lap time goes on the list of laps put aside (topdowngp.rejected: { track: [lap times in ms] }), which goes
+     with your cloud save so the lap can't come back from another device, and the lap comes off the time trial
+     leaderboards (cloud.js). onEnd(report: { tracks, cut }, or null if done before) */
+  const FLAG22 = 'topdowngp.v22check', REJ = 'topdowngp.rejected';
+  const msOf = function (t) { return Math.round(t * 1000); };
+  const Check22 = {
+    done: function () { try { return !!LS.getItem(FLAG22); } catch (e) { return true; } },
+    run: function (onEnd, gap) {
+      if (this.done()) { if (onEnd) onEnd(null); return; }
+      const ids = [];
+      for (let i = 0; i < LS.length; i++) { const k = LS.key(i); if (k && k.indexOf('topdowngp.ghost.') === 0 && F1.TRACK_DEFS[k.slice(16)]) ids.push(k.slice(16)); }
+      ids.sort();
+      const report = { tracks: ids.length, cut: 0 };
+      let i = 0;
+      const step = function () {
+        if (i >= ids.length) {
+          try { LS.setItem(FLAG22, String(Date.now())); } catch (e) { /* ignore */ }
+          if (onEnd) onEnd(report);
+          return;
+        }
+        const id = ids[i++];
+        try { if (Check22.track(id)) report.cut++; } catch (e) { /* (a broken entry: left as it is) */ }
+        setTimeout(step, gap === undefined ? 120 : gap);
+      };
+      step();
+    },
+    // one track's saved replay: true if its lap broke the new rule and was put aside
+    track: function (id) {
+      const g = load('topdowngp.ghost.' + id, null);
+      if (!(g && g.t > 0 && g.p && g.p.length >= 6)) return false;
+      const built = F1.trackBuilt(id), keepB = Object.keys(F1.TRACK_DEFS).filter(function (k) { return F1.trackBuilt(k); });
+      const cut = F1.replayCut(F1.getTrack(id), g);
+      if (!built) F1.forgetTracks(keepB);
+      return cut ? this.putAside(id, msOf(g.t)) : false;
+    },
+    /* The lap of ms milliseconds on a track goes on the list of laps put aside, and every copy of it here is put aside:
+       the ghost, the best lap, the time trial laps of that time. Also for a lap put aside on another device (cloud.js).
+       True if something here was put aside. */
+    putAside: function (id, ms) {
+      const same = function (x) { return !!(x && x.t > 0 && msOf(x.t) === ms); };
+      const rej = load(REJ, {}), r = Array.isArray(rej[id]) ? rej[id] : (rej[id] = []);
+      if (r.indexOf(ms) < 0) { r.push(ms); r.sort(function (a, b) { return a - b; }); if (r.length > 50) r.splice(0, r.length - 50); store(REJ, rej); }
+      const g = load('topdowngp.ghost.' + id, null), pb = load('topdowngp.pb', {}), tt = load('topdowngp.tt', {});
+      const out = { ms: ms, at: Date.now() };
+      if (g && same(g)) out.ghost = g;
+      if (same(pb[id])) out.pb = pb[id];
+      const l = Array.isArray(tt[id]) ? tt[id] : [], gone = l.filter(same);
+      if (gone.length) out.tt = gone;
+      if (!out.ghost && !out.pb && !out.tt) return false;
+      // (kept first, then taken out: nothing is lost if this browser's storage is full)
+      const aside = load('topdowngp.aside', {}), v22 = aside.v22 || (aside.v22 = {});
+      (Array.isArray(v22[id]) ? v22[id] : (v22[id] = [])).push(out);
+      if (out.ghost) LS.removeItem('topdowngp.ghost.' + id);              // (room for it in the laps put aside)
+      if (!store('topdowngp.aside', aside)) { if (out.ghost) store('topdowngp.ghost.' + id, g); return false; }
+      if (out.pb) { delete pb[id]; store('topdowngp.pb', pb); }
+      if (out.tt) { const left = l.filter(function (x) { return !same(x); }); if (left.length) tt[id] = left; else delete tt[id]; store('topdowngp.tt', tt); }
+      // (what the game has in memory too: a lap set meanwhile doesn't write the old one back)
+      if (window.PB) window.PB.load();
+      if (window.TTBoard) window.TTBoard.data = null;
+      return true;
+    },
+    /* The list of laps put aside: { track: [ms] } */
+    rejected: function () { return load(REJ, {}); }
+  };
+
   window.Backup = Backup;
   window.LapCheck18 = Cleanup;
   window.LapBack19 = Back19;
+  window.LapCheck22 = Check22;
 })();

@@ -213,10 +213,10 @@
     word: function (t) { return t === null ? 'Jump start' : t < 0.2 ? 'Lightning' : t < 0.25 ? 'Great' : t < 0.35 ? 'Good' : 'Slow'; }
   };
 
-  /* "12 h 14 min", "43 min" (time played) */
+  /* "5 h 31 min 23 s", "42 min 17 s", "45 s" (time played; version 22: to the second, nothing rounded up) */
   function fmtPlayed(s) {
-    const m = Math.floor((s || 0) / 60);
-    return m < 60 ? m + ' min' : Math.floor(m / 60) + ' h ' + (m % 60) + ' min';
+    const t = Math.floor(s || 0), h = Math.floor(t / 3600), m = Math.floor(t / 60) % 60, sec = t % 60;
+    return h ? h + ' h ' + m + ' min ' + sec + ' s' : m ? m + ' min ' + sec + ' s' : sec + ' s';
   }
 
   // ------------------------------------------------------------- achievements (this browser)
@@ -550,21 +550,6 @@
     return String(g);
   }
 
-  function controlsHint() {
-    const pad = function (t, n) { while (t.length < n) t += ' '; return t; };
-    const P = window.Pad;
-    if (P && P.inUse) return [
-      pad(P.name('throttle') + '  throttle', 22) + P.name('brake') + '  brake / reverse',
-      pad(P.name('steer') + '  steer', 22) + P.name('drs') + '  DRS',
-      pad(P.name('reset') + '  reset car', 22) + P.name('pause') + '  pause'
-    ];
-    return [
-      pad(KeyBind.label('accel') + '  throttle', 22) + KeyBind.label('brake') + '  brake / reverse',
-      pad(KeyBind.steerLabel() + '  steer', 22) + KeyBind.label('drs') + '  DRS',
-      pad('R  reset car', 22) + 'Esc / P  pause'
-    ];
-  }
-
   window.Settings = Settings;
   window.Haptics = Haptics;
   window.PB = PB;
@@ -576,5 +561,4 @@
   window.fmtPlayed = fmtPlayed;
   window.Messages = Messages;
   window.gearFor = gearFor;
-  window.controlsHint = controlsHint;
 })();

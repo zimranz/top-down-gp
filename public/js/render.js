@@ -121,6 +121,9 @@
     this.lite = !!on;
     this.resize();
   };
+  /* Version 22: lighter rain (the spray, the falling drops and the puddles as in Low graphics, the rest of the picture
+     as it is): Auto graphics on a computer that can't keep up in the rain (main.js watchFrames). */
+  Renderer.prototype.setRainLite = function (on) { this.rainLite = !!on; };
   /* A slightly softer picture (sharpness 1.5 at most, not 2): Auto graphics on a computer that draws without its
      graphics chip and can't keep up. */
   Renderer.prototype.setSoft = function (on) {
@@ -831,6 +834,7 @@
     const vr = Math.hypot(this.w, this.h) / 2 / cam.z + 8;
     const vis = G.chunks.filter(function (ch) { return Math.hypot(ch.cx - vc[0], ch.cy - vc[1]) < ch.r + vr; });
     const wx = frame.weather, wet = wx ? wx.wet : 0, rain = wx ? wx.rain : 0, ld = wx ? wx.ld : 0;
+    this.wetNow = wet; this.rainNow = rain;           // (version 22: the smoothness watch's rain check, main.js)
 
     // the ground, the scenery, the track and the pit lane: laid down from the stored tiles when they are on (a dry
     // track, and the graphics chip drawing the page: without it, laying down large turned pictures is slower than
@@ -863,7 +867,7 @@
         ctx.restore();
       }
       // heavy rain: standing water near the edges
-      if (wet > 0.55 && !this.lite) this.drawPuddles(ctx, vis, Math.min(1, (wet - 0.55) / 0.35), rain, night, dt, vc, vr);
+      if (wet > 0.55 && !this.lite && !this.rainLite) this.drawPuddles(ctx, vis, Math.min(1, (wet - 0.55) / 0.35), rain, night, dt, vc, vr);
     } else {
       // trees and city blocks: the shapes for the visible 100 m squares are put together only when that set of
       // squares changes (every few seconds), not every frame
@@ -1022,7 +1026,7 @@
     this.paintOnTrack(ctx, G, T, vis, merge, o.cull);
 
     // heavy rain: standing water near the edges (not in the tiles: it comes and goes)
-    if (!o.tile && wet > 0.55 && !this.lite) this.drawPuddles(ctx, vis, Math.min(1, (wet - 0.55) / 0.35), o.rain, night, o.dt, o.vc, o.vr);
+    if (!o.tile && wet > 0.55 && !this.lite && !this.rainLite) this.drawPuddles(ctx, vis, Math.min(1, (wet - 0.55) / 0.35), o.rain, night, o.dt, o.vc, o.vr);
   };
 
   /* What lies on the tarmac: the banking, the kerbs, the white lines, the walls of the narrow sections, the start
@@ -1573,7 +1577,7 @@
   };
   Renderer.prototype.drawSpray = function (ctx, cars, wet, vc, vr, night) {
     const now = performance.now() / 1000, LIFE = 0.4, TR = this.trails || (this.trails = {}), seen = {};
-    const lite = this.lite, V = this.veilSprites(), step = lite ? 2.6 : 1.3;
+    const lite = this.lite || this.rainLite, V = this.veilSprites(), step = lite ? 2.6 : 1.3;
     const M = ctx.getTransform();                 // (each piece is placed from this directly: no saving and restoring)
     const tint = night ? 0.72 : 1;
     for (let i = 0; i < cars.length; i++) {
@@ -1717,18 +1721,20 @@
   };
   Renderer.prototype.drawPuddles = function (ctx, vis, a, rain, night, dt, vc, vr) {
     const rip = this.ripples || (this.ripples = []), live = [];
-    ctx.save();
+    // (version 22: each pool placed from the transform worked out here, as the spray is - no saving and restoring)
+    const M = ctx.getTransform(), ga = ctx.globalAlpha;
     ctx.globalAlpha = a;
     for (const ch of vis) {
       for (const p of ch.pudL) {
         if (Math.abs(p.x - vc[0]) > vr + 8 || Math.abs(p.y - vc[1]) > vr + 8) continue;
         live.push(p);
-        ctx.save(); ctx.translate(p.x, p.y); ctx.rotate(p.a);
+        const cs = Math.cos(p.a), sn = Math.sin(p.a);
+        ctx.setTransform(M.a * cs + M.c * sn, M.b * cs + M.d * sn, M.c * cs - M.a * sn, M.d * cs - M.b * sn, M.a * p.x + M.c * p.y + M.e, M.b * p.x + M.d * p.y + M.f);
         ctx.drawImage(this.puddleSprite(p.v, night), -p.l, -p.w, 2 * p.l, 2 * p.w);
-        ctx.restore();
       }
     }
-    ctx.restore();
+    ctx.setTransform(M);
+    ctx.globalAlpha = ga;
     // rain drops landing in them: small rings that spread and fade
     const st = Math.min(0.05, dt || 0);
     if (rain > 0.05 && live.length && st > 0) {
@@ -1769,7 +1775,7 @@
       ctx.fillStyle = 'rgba(' + r + ',' + g + ',' + b + ',' + shade.toFixed(3) + ')'; ctx.fillRect(0, 0, W, H);
     }
     const now = performance.now() / 1000, mv = Math.min(dt, 0.05);
-    const want = rain < 0.02 ? 0 : Math.round(area * (rain < 0.5 ? 50 + 320 * rain : 140 + 340 * rain) * (this.lite ? 0.5 : 1));
+    const want = rain < 0.02 ? 0 : Math.round(area * (rain < 0.5 ? 50 + 320 * rain : 140 + 340 * rain) * (this.lite || this.rainLite ? 0.5 : 1));
     const P = this.rainP;
     // gusts: the angle sways slowly
     const ang = 0.3 + 0.08 * Math.sin(now * 0.7) + 0.04 * Math.sin(now * 2.3);
@@ -1797,7 +1803,7 @@
     for (let q = 0; q < 3; q++) { ctx.strokeStyle = 'rgba(215,226,244,' + AL[q] + ')'; ctx.stroke(paths[q]); }
     ctx.lineCap = 'butt';
     // splashes: little rings where drops land (fading as they grow: three shades, one stroke each)
-    if (!this.lite) {
+    if (!this.lite && !this.rainLite) {
       const S = this.splash, now = performance.now() / 1000, life = 0.32;
       let add = rain * area * 110 * mv;
       while (add > 0) { if (add >= 1 || Math.random() < add) S.push({ x: Math.random() * W, y: Math.random() * H, t: now }); add -= 1; }
@@ -2856,17 +2862,51 @@
     glassBox(ctx, x0, y0, tw, full, 12 * k);
     towerHead(ctx, hud, x0, y0, tw, k);
     let y = y0 + hh;
+    const tgt = [], now = performance.now(), SL = towerSlide(hud, rows);
     for (let i = 0; i < rows.length; i++) {
-      towerRow(ctx, rows[i], i, x0 + 6, y, tw - 12, rh, compact, P);
-      y += rh;
+      tgt[i] = y; y += rh;
       if (cut && i === 0) { towerCut(ctx, x0, y, tw); y += 7; }
     }
+    // (version 22) each driver's row eases from where it was to its new place; a row on the move gets a solid
+    // background, and the one gaining a place is drawn last, so it passes over the other cleanly
+    const moving = [];
+    for (let i = 0; i < rows.length; i++) {
+      const r = rows[i], s = SL[r.code] || (SL[r.code] = { y: tgt[i], t: now });
+      const dt = Math.min(0.1, Math.max(0, (now - s.t) / 1000)); s.t = now;
+      s.y += (tgt[i] - s.y) * Math.min(1, dt * 11);
+      if (Math.abs(tgt[i] - s.y) < 0.25) s.y = tgt[i];
+      if (s.y === tgt[i]) towerRow(ctx, r, i, x0 + 6, s.y, tw - 12, rh, compact, P);
+      else moving.push([s.y > tgt[i] ? 1 : 0, r, i, s.y]);
+    }
+    moving.sort(function (a, b) { return a[0] - b[0]; });
+    moving.forEach(function (m) {
+      ctx.fillStyle = 'rgba(20,21,27,0.97)'; roundRect(ctx, x0 + 4, m[3] + 1, tw - 8, rh - 2, 5 * k); ctx.fill();
+      towerRow(ctx, m[1], m[2], x0 + 6, m[3], tw - 12, rh, compact, P);
+    });
     return y + 6;
+  }
+  /* (version 22) where each driver's tower row is drawn now (it slides to its place), for this session: a new
+     session (another title, track or number of rows) starts afresh */
+  function towerSlide(hud, rows) {
+    const key = (hud.title || '') + '|' + (hud.trackName || '') + '|' + rows.length;
+    if (towerSlide.key !== key) { towerSlide.key = key; towerSlide.sl = {}; }
+    return towerSlide.sl;
   }
   /* The stored timing tower (with the stored tiles): the tower is kept as a picture, and only a row whose words or
      colours have changed (a new gap, an overtake) is painted again; each frame lays down the one picture instead of
      well over a hundred boxes, words and tyre rings. Returns where the tower ends. */
   Renderer.prototype.drawTowerStored = function (ctx, hud, rows, cut, rh, tw, compact, x0, y0, P) {
+    // (version 22) while rows slide to their new places the tower is drawn directly (towerDirect eases them); the
+    // stored picture is painted again once they have stopped. Otherwise: remember where every row stands.
+    const SL = towerSlide(hud, rows), tnow = performance.now(), ord = rows.map(function (r) { return r.code; }).join(',');
+    if (this.towerOrd !== undefined && ord !== this.towerOrd) this.towerSlideUntil = tnow + 700;
+    this.towerOrd = ord;
+    if (tnow < (this.towerSlideUntil || 0)) {
+      if (this.towerC) { this.towerC.rows = []; this.towerC.head = null; }
+      return towerDirect(ctx, hud, rows, cut, rh, tw, compact, x0, y0, P);
+    }
+    { let yy = y0 + TOWER_HEAD * (rh / 24);
+      for (let i = 0; i < rows.length; i++) { SL[rows[i].code] = { y: yy, t: tnow }; yy += rh; if (cut && i === 0) yy += 7; } }
     const dpr = this.dpr, n = rows.length, k = rh / 24, hh = TOWER_HEAD * k;
     const full = hh + n * rh + 6 + (cut ? 7 : 0);
     const lay = [tw, rh, n, cut ? 1 : 0, compact ? 1 : 0, dpr, tileEpoch, P.cb ? 1 : 0].join(',');
@@ -2915,7 +2955,15 @@
     return y0 + y + 6;
   };
 
-  function curTime(ctx, hud, x, y, size, align) {
+  /* (version 22) a deleted lap: the DELETED tag in the place of "This lap", so it never runs into anything */
+  function delTag(ctx, x, y, f) {
+    ctx.font = '800 ' + (11 * f).toFixed(1) + 'px ' + FONT; ctx.textAlign = 'left';
+    const t = 'DELETED', w = textW(ctx, t) + 12 * f, h = 18 * f;
+    ctx.fillStyle = 'rgba(255,154,60,0.18)'; roundRect(ctx, x, y - h / 2, w, h, 4 * f); ctx.fill();
+    ctx.fillStyle = '#ff9a3c'; ctx.fillText(t, x + 6 * f, y + 0.5);
+  }
+  // this lap's time; deleted: grey and struck out, with the DELETED tag beside it (noTag: the tag is drawn elsewhere)
+  function curTime(ctx, hud, x, y, size, align, noTag) {
     const t = hud.cur || '--:--.---';
     ctx.font = '700 ' + size + 'px ' + FONT; ctx.textAlign = align;
     const w = textW(ctx, t);
@@ -2923,6 +2971,7 @@
     const x0 = align === 'right' ? x - w : x;
     ctx.fillStyle = '#8b9098'; ctx.fillText(t, x, y);
     ctx.fillRect(x0 - 1, y - Math.max(1, size / 12), w + 2, Math.max(1.5, size / 9));
+    if (noTag) return w;
     ctx.font = '800 ' + Math.round(size * 0.72) + 'px ' + FONT; ctx.fillStyle = '#ff9a3c';
     const tag = 'DELETED', tw = textW(ctx, tag);
     ctx.textAlign = 'left';
@@ -3282,25 +3331,16 @@
       let dcx, avail;
       if (TL) { dcx = TL.dashCx; avail = TL.dashW + 120; }
       else {
-        // between the controls' box (bottom left, the first seconds) and the buttons up the right-hand side
-        const rightEdge = W - 172, hintW = hud.hint ? (compact ? 230 : 290) + 24 : 12;
+        // (in the middle, clear of the buttons up the right-hand side)
+        const rightEdge = W - 172, left = 12;
         const full = (big ? 262 + 10 + 540 : 232 + 10 + 470);
-        avail = Math.min(full, Math.max(300, rightEdge - hintW - 10));
-        dcx = Math.max(W / 2, hintW + 10 + avail / 2);
+        avail = Math.min(full, Math.max(300, rightEdge - left - 10));
+        dcx = Math.max(W / 2, left + 10 + avail / 2);
         if (dcx + avail / 2 > rightEdge) dcx = rightEdge - avail / 2;
       }
       this.dashBox = this.drawDash21(hud, P, dcx, H, avail, big);
     }
 
-    // ---- hints
-    ctx.textAlign = 'left'; ctx.font = '600 12px ' + FONT;
-    if (hud.hint) {
-      const lines = hud.hint;
-      const hh = lines.length * 17 + 14, hw2 = compact ? 230 : 290;
-      glassBox(ctx, 12, H - hh - 14, hw2, hh, 10);
-      ctx.fillStyle = '#e9edf1';
-      for (let i = 0; i < lines.length; i++) ctx.fillText(lines[i], 22, H - hh - 14 + 16 + i * 17);
-    }
   };
 
   /* Version 21: the dashboard - two glass panels side by side at the bottom (computers and tablets). Left: speed, the
@@ -3434,7 +3474,7 @@
       lab('PB', C.c1x, C.row(1)); val(hud.pb || '—', C.c1x + C.c1w, C.row(1), hud.pb ? '#ffffff' : '#6b7078');
     }
     // the times' column (this lap is written live)
-    lab('This lap', C.c2x, C.row(0));
+    if (hud.curDel) delTag(ctx, C.c2x, C.row(0), f); else lab('This lap', C.c2x, C.row(0));
     lab('Last', C.c2x, C.row(1)); val(hud.last || '—', C.c2x + C.c2w, C.row(1), hud.last ? '#ffffff' : '#6b7078');
     if (race) { lab('Best', C.c2x, C.row(2)); val(hud.best || '—', C.c2x + C.c2w, C.row(2), hud.best && hud.bestPurple ? P.bestT : hud.best ? '#ffffff' : '#6b7078'); }
     // the three sectors along the bottom
@@ -3451,7 +3491,7 @@
     // this lap
     const cy0 = C.row(0);
     if (hud.cur === 'OUT LAP') { ctx.font = '700 ' + (13.5 * f).toFixed(1) + 'px ' + FONT; ctx.fillStyle = '#a7adb4'; ctx.textAlign = 'right'; ctx.fillText('Out lap', C.c2x + C.c2w, cy0); }
-    else curTime(ctx, hud, C.c2x + C.c2w, cy0, Math.round(13.5 * f), 'right');
+    else curTime(ctx, hud, C.c2x + C.c2w, cy0, Math.round(13.5 * f), 'right', true);
     ctx.textAlign = 'left';
     if (hud.type !== 'race' || !hud.gaps) return;
     // the gaps, and which way they are going: ▼ green = catching the car ahead; ▲ green = pulling away from the one behind
@@ -3482,7 +3522,7 @@
       this.stored('dashL', dk, G.x, G.y, G.dw, G.h, function (g) { drivePanel(g, hud, G, P); });
       const gp = hud.gaps || {};
       const rk = [G.rw, G.h, G.f, hud.type, hud.pos, hud.of, hud.myLap, hud.laps, hud.fin ? 1 : 0, hud.lapText, hud.lapsDone, hud.title, sec[0], sec[1], sec[2],
-        hud.last, hud.best, hud.pb, hud.bestPurple ? 1 : 0, gp.a ? gp.a.code + gp.a.col : '-', gp.b ? gp.b.code + gp.b.col : '-', P.cb ? 1 : 0].join(',');
+        hud.last, hud.best, hud.pb, hud.bestPurple ? 1 : 0, hud.curDel ? 1 : 0, gp.a ? gp.a.code + gp.a.col : '-', gp.b ? gp.b.code + gp.b.col : '-', P.cb ? 1 : 0].join(',');
       this.stored('dashR', rk, G.rx, G.y, G.rw, G.h, function (g) { racePanel(g, hud, G, P); });
     } else { drivePanel(ctx, hud, G, P); racePanel(ctx, hud, G, P); }
     driveLive(ctx, hud, G);

@@ -578,7 +578,7 @@
     cs.id = 'acct-cloud';
     box.appendChild(cs);
     cloudLine();
-    const two = el('div', 'acct-two');
+    const two = el('div', 'acct-two acct-id');
     const lab = el('label', 'acct-name');
     lab.appendChild(el('span', null, 'Your name'));
     const inp = el('input'); inp.maxLength = 16; inp.value = name; inp.id = 'acct-name'; inp.autocomplete = 'off';
@@ -618,9 +618,10 @@
     b.className = (b.className.replace(/\b(in|out|wait)\b/g, '') + (st === 'off' ? '' : ' ' + st)).replace(/\s+/g, ' ').trim();
     const t = $('home-acct-t');
     t.textContent = '';
-    // (version 21: just your name, with a green dot)
-    if (st === 'in') t.textContent = Account.me.name;
-    else if (st === 'out') t.textContent = 'Sign in';
+    // (version 22: Version 20's words again - "Signed in as Odd Hours · Google" / "Not signed in · Sign in")
+    const w = function (x) { const e = document.createElement('span'); e.className = 'w'; e.textContent = x; return e; };
+    if (st === 'in') t.append(w('Signed in as'), ' ' + Account.me.name + ' ', w('\u00b7 Google'));
+    else if (st === 'out') t.append(w('Not signed in \u00b7'), ' Sign in');
     else t.textContent = 'Connecting\u2026';
     b.setAttribute('aria-label', st === 'in' ? 'Signed in as ' + Account.me.name + ' with Google: open your account' : st === 'out' ? 'Not signed in: sign in with Google' : 'Connecting to the game server');
   };

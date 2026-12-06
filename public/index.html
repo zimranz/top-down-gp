@@ -25,12 +25,9 @@
   <div id="overlay" class="at-home">
     <!-- HOME -->
     <section id="home" class="screen active">
-      <!-- (version 21) the big picture on the right: the mode you point at, fading in over the one before -->
-      <div class="home-hero" id="home-hero" aria-hidden="true"><div class="art"></div><div class="art"></div><div class="shade"></div></div>
       <header class="home-top">
         <div class="home-brand">
           <div class="logo">TOP-DOWN <span>GP</span></div>
-          <div class="tag" id="home-tag">The 2026 grid on 38 circuits</div>
           <div class="ph-ver"><span class="ver-t"></span> · <a href="/privacy" target="_blank" rel="noopener">Privacy</a></div>
         </div>
         <div class="home-tools">
@@ -174,11 +171,9 @@
         <div class="career-stats" id="career-stats"></div>
         <div class="trk-head">
           <h3>Tracks</h3>
-          <div class="seg trk-sort" id="trk-sort"><button type="button" data-v="raced">Most raced</button><button type="button" data-v="az">A to Z</button><button type="button" data-v="cal">Calendar</button></div>
-          <span class="trk-n" id="trk-n"></span><span class="trk-bar"><i id="trk-bar"></i></span>
+          <div class="seg trk-sort" id="trk-sort"><button type="button" data-v="cal">Calendar</button><button type="button" data-v="raced">Most raced</button></div>
         </div>
         <div class="trk-grid" id="career-tracks"></div>
-        <p class="tt-note" id="career-note"></p>
       </div>
       <div class="results-wrap career-wrap hidden" id="career-page-ach" role="tabpanel" aria-labelledby="career-tab-ach">
         <div class="ach-top"><span class="ach-count" id="ach-count"></span><div class="ach-total"><i id="ach-total-bar"></i></div></div>
@@ -313,7 +308,8 @@
           </div>
           <div class="cm-opt" id="cm-real" role="radio" tabindex="0" aria-checked="false">
             <div class="cm-opt-h"><span class="cm-radio"></span><b>Race as a real driver</b></div>
-            <p id="cm-real-p">Pick any driver from the grid. They start from the back too.</p>
+            <p id="cm-real-p"></p>
+            <div class="cm-two" id="cm-two"></div>
           </div>
         </div>
         <div class="cm-col">
@@ -519,9 +515,9 @@
       <h2>Paused</h2>
       <p class="muted" id="pause-note"></p>
       <button class="btn red big" id="pause-resume">Resume<kbd class="key-only" aria-hidden="true">P</kbd></button>
-      <button class="btn" data-act="settings">Settings</button>
+      <button class="btn" data-act="settings" id="pause-settings">Settings<kbd class="key-only" aria-hidden="true">S</kbd></button>
       <button class="btn touch-only" id="pause-fs">Full screen</button>
-      <button class="btn" id="pause-restart">Restart</button>
+      <button class="btn" id="pause-restart"><span id="pause-restart-t">Restart</span><kbd class="key-only" aria-hidden="true">R</kbd></button>
       <button class="btn" id="pause-end">End session now</button>
       <button class="btn ghost" id="pause-quit">Quit to menu</button>
     </div>
@@ -532,9 +528,30 @@
   <div id="whatsnew" class="modal hidden">
     <div class="modal-box wn-box" role="dialog" aria-labelledby="wn-title">
       <div class="wn-tag">What's new</div>
-      <h2 id="wn-title">Version 21.0</h2>
+      <h2 id="wn-title">Version 22.0</h2>
       <ul id="wn-list"></ul>
       <button class="btn red big" id="wn-ok">Got it</button>
+    </div>
+  </div>
+  <!-- version 22, Career: choose your driver (a career from before Version 22, or a move to another team) -->
+  <div id="cmc" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="cmc-title">
+    <div class="modal-box cmc-box">
+      <h2 id="cmc-title">Choose your driver</h2>
+      <p class="cmc-lead" id="cmc-lead"></p>
+      <div class="cmc-opts">
+        <div class="cm-opt" id="cmc-d0" role="radio" tabindex="0" aria-checked="false"><div class="cm-opt-h"><span class="cm-radio"></span><i></i><b></b></div></div>
+        <div class="cm-opt" id="cmc-d1" role="radio" tabindex="0" aria-checked="false"><div class="cm-opt-h"><span class="cm-radio"></span><i></i><b></b></div></div>
+        <div class="cm-opt" id="cmc-self">
+          <div class="cm-opt-h" id="cmc-self-h" role="radio" tabindex="0" aria-checked="false"><span class="cm-radio"></span><b>Your own name</b></div>
+          <div class="cm-me">
+            <label class="cm-f">Name<input type="text" id="cmc-name" maxlength="16" autocomplete="off"></label>
+            <label class="cm-f">Number<input type="text" id="cmc-number" maxlength="2" inputmode="numeric" autocomplete="off"></label>
+            <label class="cm-f">Country<select id="cmc-country"></select></label>
+          </div>
+        </div>
+      </div>
+      <button class="btn red big" id="cmc-go" type="button">Continue career</button>
+      <button class="btn ghost hidden" id="cmc-back" type="button">Back to the offers</button>
     </div>
   </div>
   <div id="confirm" class="modal hidden">
@@ -678,6 +695,8 @@
             <div class="sf"><div class="sf-h">Text size<em class="new">New</em></div><div class="seg" id="set-textsize"><button data-v="normal">Normal</button><button data-v="big">Bigger</button></div></div>
             <div class="sf"><div class="sf-h">Colour-blind<em class="new">New</em></div><div class="seg" id="set-cb"><button data-v="off">Off</button><button data-v="on">On</button></div></div>
           </div>
+          <div class="sf mc-row"><div class="sf-h">Menu colour<em class="new">New</em><span class="sf-note" id="set-mc-name">Red</span></div>
+            <div class="mc-sw" id="set-mc" role="radiogroup" aria-label="Menu colour"></div></div>
           <label class="tog"><input type="checkbox" id="set-labels"><span class="t"><b>Driver names above cars</b></span></label>
           <label class="tog"><input type="checkbox" id="set-ghost"><span class="t"><b>Ghost car of your best lap</b><span>In practice sessions</span></span></label>
         </div>

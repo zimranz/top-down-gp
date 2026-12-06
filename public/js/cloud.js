@@ -6,7 +6,10 @@
    the 10 quickest time trial laps, the earliest date of each achievement. Career numbers and race starts are kept for
    each device on its own and added together where they are shown, so nothing counts twice.
    When: as the game opens (signed in), right after signing in, after each session, and when the page is put away.
-   The merging is done here; the server only keeps the parts (accounts.js, /api/save). */
+   The merging is done here; the server only keeps the parts (accounts.js, /api/save).
+   Version 22: the laps put aside by the stricter track limits check (backup.js Check22) are listed (rej: { track:
+   [lap times in ms] }); the list goes with the save, and a lap on it never comes back from another device: any copy of
+   it here is put aside too, and it comes off the time trial leaderboards. */
 (function () {
   'use strict';
   const F1 = window.F1;
@@ -14,6 +17,7 @@
   const DEV = 'topdowngp.device';            // this device's own name for its career (random, kept in backups too)
   const OTHER = 'topdowngp.cloud';           // the other devices' careers and race starts, as the server last had them
   const SENT = 'topdowngp.cloudSent';        // what this device last saw on the server (a fingerprint of each part)
+  const REJ = 'topdowngp.rejected';          // (version 22) the laps put aside by the stricter track limits check
   const get = function (k) { try { return LS.getItem(k); } catch (e) { return null; } };
   const put = function (k, v) { try { if (v === null) LS.removeItem(k); else LS.setItem(k, v); return true; } catch (e) { return false; } };
   const parse = function (s) { try { const o = JSON.parse(s); return o && typeof o === 'object' ? o : null; } catch (e) { return null; } };
@@ -76,6 +80,33 @@
     return JSON.stringify(x === undefined ? null : x);
   }
   const same = function (x, y) { return canon(x) === canon(y); };
+  // version 22: the laps put aside (rej), both copies together; is the lap of t seconds on a track one of them?
+  function mergeRej(a, b) {
+    const out = {};
+    [a, b].forEach(function (o) {
+      Object.keys(o || {}).forEach(function (id) {
+        if (!F1.TRACK_DEFS[id] || !Array.isArray(o[id])) return;
+        o[id].forEach(function (ms) {
+          if (!(Number.isInteger(ms) && ms > 0)) return;
+          const l = out[id] || (out[id] = []);
+          if (l.indexOf(ms) < 0) l.push(ms);
+        });
+      });
+    });
+    Object.keys(out).forEach(function (id) { out[id].sort(function (p, q) { return p - q; }); if (out[id].length > 50) out[id] = out[id].slice(-50); });
+    return out;
+  }
+  const isRej = function (rej, id, t) { return !!(rej[id] && t > 0 && rej[id].indexOf(Math.round(t * 1000)) >= 0); };
+  function dropRej(o, rej, list) {
+    const out = {};
+    Object.keys(o || {}).forEach(function (id) {
+      if (!list) { if (!(o[id] && isRej(rej, id, o[id].t))) out[id] = o[id]; return; }
+      if (!Array.isArray(o[id])) return;
+      const l = o[id].filter(function (x) { return !(x && isRej(rej, id, x.t)); });
+      if (l.length) out[id] = l;
+    });
+    return out;
+  }
 
   const Cloud = {
     busy: null, again: false, lastAt: 0, error: null,
@@ -93,10 +124,11 @@
       const self = this, A = window.Account;
       this.busy = A.api('GET', '/save').then(function (j) {
         const cloud = j && j.keys && typeof j.keys === 'object' ? j.keys : {}, gt = j && j.ghosts && typeof j.ghosts === 'object' ? j.ghosts : {};
-        // ghosts: only the quicker ones are fetched (the server says each one's lap time)
+        // ghosts: only the quicker ones are fetched (the server says each one's lap time), never a lap put aside
+        const rej = mergeRej(parse(get(REJ)), parse(cloud.rej));
         const want = Object.keys(gt).filter(function (id) {
           const g = parse(get('topdowngp.ghost.' + id));
-          return F1.TRACK_DEFS[id] && gt[id] > 0 && !(g && g.t > 0 && g.t <= gt[id]);
+          return F1.TRACK_DEFS[id] && gt[id] > 0 && !isRej(rej, id, gt[id]) && !(g && g.t > 0 && g.t <= gt[id]);
         });
         const fetch = want.length ? A.api('GET', '/save?ghost=' + want.join(',')) : Promise.resolve({ keys: {} });
         return fetch.then(function (g) { Object.assign(cloud, (g && g.keys) || {}); return self.merge(cloud, gt, why); });
@@ -107,6 +139,18 @@
           Object.keys(up).forEach(function (k) { sent[k] = print(up[k]); });
           put(SENT, JSON.stringify(sent));
         });
+      }).then(function () {
+        // version 22: the laps put aside come off the time trial leaderboards (once a visit, and again if the list
+        // grows); your next best time trial lap on those tracks goes up instead
+        const rej = parse(get(REJ)) || {}, fp = A.token + '|' + print(JSON.stringify(rej));
+        if (!Object.keys(rej).length || self.offSent === fp) return null;
+        return A.api('POST', '/tt/withdraw', { laps: rej }).then(function (w) {
+          self.offSent = fp;
+          ((w && w.tracks) || []).forEach(function (id) {
+            const b = window.TTBoard && F1.TRACK_DEFS[id] ? window.TTBoard.list(id)[0] : null;
+            if (b && A.ttLap) A.ttLap(id, b.t, F1.seatOf(b.d));
+          });
+        }, function () { /* (tried again with the next save) */ });
       }).then(function () {
         self.lastAt = Date.now(); self.error = null;
         if (A.hooks.cloud) A.hooks.cloud();
@@ -125,24 +169,30 @@
     merge: function (cloud, gt, why) {
       const up = {}, dev = device(), sent = parse(get(SENT)) || {};
       let brought = 0;
+      // version 22: the laps put aside on any device - a copy of one here is put aside too (backup.js), and none comes
+      // back from the server
+      const rejL = parse(get(REJ)) || {}, rejC = parse(cloud.rej) || {}, rej = mergeRej(rejL, rejC);
+      if (!same(rej, mergeRej(rejL, {}))) put(REJ, JSON.stringify(rej));
+      if (window.LapCheck22) Object.keys(rej).forEach(function (id) { rej[id].forEach(function (ms) { if (window.LapCheck22.putAside(id, ms)) brought++; }); });
+      if (!same(rej, mergeRej(rejC, {}))) up.rej = JSON.stringify(rej);
       // best laps: the quicker on each track
-      const pbL = parse(get('topdowngp.pb')) || {}, pbC = parse(cloud.pb) || {};
+      const pbL = parse(get('topdowngp.pb')) || {}, pbCraw = parse(cloud.pb) || {}, pbC = dropRej(pbCraw, rej);
       const pb = mergePB(pbL, pbC);
       if (!same(pb, pbL)) { put('topdowngp.pb', JSON.stringify(pb)); brought++; if (window.PB) window.PB.load(); }
-      if (!same(pb, pbC)) up.pb = JSON.stringify(pb);
+      if (!same(pb, pbCraw)) up.pb = JSON.stringify(pb);
       // ghosts: the quicker lap on each track (gt: the lap time of each ghost on the server)
       Object.keys(F1.TRACK_DEFS).forEach(function (id) {
         const k = 'topdowngp.ghost.' + id, ck = 'ghost.' + id;
-        const gL = parse(get(k)), gC = parse(cloud[ck]), tC = gt[id] > 0 ? gt[id] : null;
-        const okL = gL && gL.t > 0 && Array.isArray(gL.p), okC = gC && gC.t > 0 && Array.isArray(gC.p);
+        const gL = parse(get(k)), gC = parse(cloud[ck]), tC = gt[id] > 0 && !isRej(rej, id, gt[id]) ? gt[id] : null;
+        const okL = gL && gL.t > 0 && Array.isArray(gL.p), okC = gC && gC.t > 0 && Array.isArray(gC.p) && !isRej(rej, id, gC.t);
         if (okC && (!okL || gC.t < gL.t)) { if (put(k, cloud[ck])) brought++; }
-        else if (okL && (tC === null || gL.t < tC)) up[ck] = get(k);
+        else if (okL && (tC === null || gL.t < tC)) up[ck] = get(k);      // (and in place of a lap put aside)
       });
       // time trial: the 10 quickest laps on each track
-      const ttL = parse(get('topdowngp.tt')) || {}, ttC = parse(cloud.tt) || {};
+      const ttL = parse(get('topdowngp.tt')) || {}, ttCraw = parse(cloud.tt) || {}, ttC = dropRej(ttCraw, rej, true);
       const tt = mergeTT(ttL, ttC);
       if (!same(tt, mergeTT(ttL, {}))) { put('topdowngp.tt', JSON.stringify(tt)); brought++; if (window.TTBoard) window.TTBoard.data = null; }
-      if (!same(tt, mergeTT(ttC, {}))) up.tt = JSON.stringify(tt);
+      if (!same(tt, mergeTT(ttCraw, {}))) up.tt = JSON.stringify(tt);
       // achievements: the earliest date of each
       const aL = parse(get('topdowngp.ach')) || {}, aC = parse(cloud.ach) || {};
       const ach = mergeAch(aL, aC);
