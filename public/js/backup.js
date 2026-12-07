@@ -210,8 +210,10 @@
   /* Version 22: the track limits are stricter (sim.js trackLimits: a quarter of the car's width further out, 0.35 s,
      a way 1 m + 2% shorter, and straight across a hairpin counts now). Once on each device: the best lap on each track
      that has a replay (its ghost) is checked with the new rule. A lap that fails is put aside (topdowngp.aside.v22,
-     kept in your backups): its ghost, your best lap if it is that lap, and that lap in your time trial list. The
-     track has no best lap until a clean one. Laps without a replay (races, qualifying, online) stay as they are.
+     kept in your backups): its ghost, your best lap if it is that lap, and that lap in your time trial list; version
+     22.1: and the track's other time trial laps from before (no replay, so they can't be checked - the Time Trial
+     page kept showing one). The track has no best lap until a clean one. Elsewhere, laps without a replay (races,
+     qualifying, online) stay as they are.
      Its lap time goes on the list of laps put aside (topdowngp.rejected: { track: [lap times in ms] }), which goes
      with your cloud save so the lap can't come back from another device, and the lap comes off the time trial
      leaderboards (cloud.js). onEnd(report: { tracks, cut }, or null if done before) */
@@ -245,7 +247,21 @@
       const built = F1.trackBuilt(id), keepB = Object.keys(F1.TRACK_DEFS).filter(function (k) { return F1.trackBuilt(k); });
       const cut = F1.replayCut(F1.getTrack(id), g);
       if (!built) F1.forgetTracks(keepB);
-      return cut ? this.putAside(id, msOf(g.t)) : false;
+      if (!cut) return false;
+      const done = this.putAside(id, msOf(g.t));
+      // (version 22.1: and the track's older time trial laps - they have no replay, so they can't be checked: the Time
+      // Trial page showed one of them while the best lap was gone everywhere else)
+      if (done) this.oldTT(id, Date.now());
+      return done;
+    },
+    /* Version 22.1: every time trial lap on a track set before a moment (the check) is put aside too (as putAside).
+       The number put aside. */
+    oldTT: function (id, before) {
+      const tt = load('topdowngp.tt', {}), l = Array.isArray(tt[id]) ? tt[id] : [], self = this;
+      const old = l.filter(function (x) { return x && x.t > 0 && !((x.at || 0) > before); }).map(function (x) { return msOf(x.t); });
+      let n = 0;
+      old.forEach(function (ms) { if (self.putAside(id, ms)) n++; });
+      return n;
     },
     /* The lap of ms milliseconds on a track goes on the list of laps put aside, and every copy of it here is put aside:
        the ghost, the best lap, the time trial laps of that time. Also for a lap put aside on another device (cloud.js).
@@ -276,9 +292,34 @@
     /* The list of laps put aside: { track: [ms] } */
     rejected: function () { return load(REJ, {}); }
   };
+  /* Version 22.1, once on a device that ran 22.0's check: on each track whose best lap that check put aside, the time
+     trial laps from before it are put aside too (22.0 left them: no replay, so not checked - and the Time Trial page
+     showed one while the best lap was gone from practice and from Stats > Friends). Laps set since stay.
+     onEnd(number of laps put aside, or null if done before) */
+  const FLAG22TT = 'topdowngp.v22tt';
+  const CheckTT = {
+    done: function () { try { return !!LS.getItem(FLAG22TT); } catch (e) { return true; } },
+    run: function (onEnd) {
+      if (this.done()) { if (onEnd) onEnd(null); return; }
+      let n = 0;
+      try {
+        const v22 = (load('topdowngp.aside', {}).v22) || {}, flag = Number(LS.getItem(FLAG22)) || 0;
+        Object.keys(v22).forEach(function (id) {
+          if (!F1.TRACK_DEFS[id] || !Array.isArray(v22[id]) || !v22[id].length) return;
+          // (from before the moment this device put that track's best lap aside)
+          const at = v22[id].reduce(function (m, x) { return x && x.at > 0 ? Math.min(m, x.at) : m; }, Infinity);
+          const before = at < Infinity ? at : flag > 1.5e12 ? flag : Date.now();
+          n += Check22.oldTT(id, before);
+        });
+      } catch (e) { /* (a broken entry: left as it is) */ }
+      try { LS.setItem(FLAG22TT, String(Date.now())); } catch (e) { /* ignore */ }
+      if (onEnd) onEnd(n);
+    }
+  };
 
   window.Backup = Backup;
   window.LapCheck18 = Cleanup;
   window.LapBack19 = Back19;
   window.LapCheck22 = Check22;
+  window.LapCheckTT = CheckTT;
 })();

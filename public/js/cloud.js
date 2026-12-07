@@ -173,7 +173,17 @@
       // back from the server
       const rejL = parse(get(REJ)) || {}, rejC = parse(cloud.rej) || {}, rej = mergeRej(rejL, rejC);
       if (!same(rej, mergeRej(rejL, {}))) put(REJ, JSON.stringify(rej));
-      if (window.LapCheck22) Object.keys(rej).forEach(function (id) { rej[id].forEach(function (ms) { if (window.LapCheck22.putAside(id, ms)) brought++; }); });
+      // (only the laps on the list that are here: each track's ghost read once)
+      if (window.LapCheck22) {
+        const pbH = parse(get('topdowngp.pb')) || {}, ttH = parse(get('topdowngp.tt')) || {};
+        Object.keys(rej).forEach(function (id) {
+          const g = parse(get('topdowngp.ghost.' + id)), here = [];
+          [g, pbH[id]].concat(Array.isArray(ttH[id]) ? ttH[id] : []).forEach(function (x) {
+            if (x && x.t > 0 && isRej(rej, id, x.t)) { const ms = Math.round(x.t * 1000); if (here.indexOf(ms) < 0) here.push(ms); }
+          });
+          here.forEach(function (ms) { if (window.LapCheck22.putAside(id, ms)) brought++; });
+        });
+      }
       if (!same(rej, mergeRej(rejC, {}))) up.rej = JSON.stringify(rej);
       // best laps: the quicker on each track
       const pbL = parse(get('topdowngp.pb')) || {}, pbCraw = parse(cloud.pb) || {}, pbC = dropRej(pbCraw, rej);

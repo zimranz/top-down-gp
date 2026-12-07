@@ -1392,8 +1392,10 @@
       }
       if (k === 'practice') {
         const l = Last.get('practice');
+        // (version 22.1: not a lap the track limits check put aside)
+        const rej = window.LapCheck22 && l && l.best ? (window.LapCheck22.rejected()[l.track] || []) : [], best = l && l.best && rej.indexOf(Math.round(l.best * 1000)) < 0 ? l.best : null;
         return ['Practice', 'Learn a track at your own pace, on your own or with AI cars.',
-          l ? 'Last practice: <em>' + name(l.track) + '</em>' + (l.best ? ', best lap <em>' + F1.fmtLap(l.best) + '</em>' : '') : 'Any of the ' + n + ' circuits, as long as you like', 'Choose a track'];
+          l ? 'Last practice: <em>' + name(l.track) + '</em>' + (best ? ', best lap <em>' + F1.fmtLap(best) + '</em>' : '') : 'Any of the ' + n + ' circuits, as long as you like', 'Choose a track'];
       }
       if (k === 'career') {
         const ct = window.CareerMode.homeText();
@@ -3426,7 +3428,8 @@
       seen = window.localStorage.getItem(KEY);
       for (let i = 0; i < window.localStorage.length; i++) { const k = window.localStorage.key(i); if (k && /^topdowngp\.((pb|career|tt|daily|ach|starts)$|ghost\.)/.test(k)) { played = true; break; } }
     } catch (e) { return; }
-    if (seen === F1.VERSION) return;
+    // (version 22.1: once a version - a fix to it, 22.0 to 22.1, doesn't show the same card again)
+    if (seen === F1.VERSION || (seen && seen.split('.')[0] === F1.VERSION.split('.')[0])) return;
     if (params.get('debug') === '1' && params.get('whatsnew') !== '1') return;      // (the tests: only when asked for)
     const done = function () { try { window.localStorage.setItem(KEY, F1.VERSION); } catch (e) { /* ignore */ } };
     if (!played) { done(); return; }
@@ -3462,9 +3465,17 @@
             window.PB.load();
             if (window.TTBoard) window.TTBoard.data = null;
             toast('Track limits are stricter now: ' + cut + (cut === 1 ? ' of your best laps broke them and was' : ' of your best laps broke them and were') + ' put aside (kept in your backups)');
-            if (window.Cloud && window.Cloud.on()) window.Cloud.sync('check');      // (off the leaderboards, and on your other devices)
           }
-          if (r || back || cut) window.Account.pushStats(true);
+          // version 22.1: then, once, the older time trial laps on those tracks (22.0 left them)
+          window.LapCheckTT.run(function (tt) {
+            if (tt && !cut) {
+              window.PB.load();
+              if (window.TTBoard) window.TTBoard.data = null;
+              toast('Track limits: ' + tt + (tt === 1 ? ' older time trial lap was' : ' older time trial laps were') + ' put aside too, on the tracks whose best lap broke the stricter rule (kept in your backups)', 6000);
+            }
+            if ((cut || tt) && window.Cloud && window.Cloud.on()) window.Cloud.sync('check');      // (off the leaderboards, and on your other devices)
+            if (r || back || cut || tt) window.Account.pushStats(true);
+          });
         });
       });
     });

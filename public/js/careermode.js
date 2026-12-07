@@ -454,6 +454,7 @@
         if (kk.c.done) showOffers(kk); else showHub(kk);
       } });
   }
+  let boxEsc = null;
   /* The box: o = { team, lead, back (a move: "Back to the offers"), pick: { id } | { self: true } (chosen first),
      me: { name, number, country } (your own name's details), done(choice: { id } | { self, name, number, country }) } */
   function chooseBox(o) {
@@ -478,9 +479,12 @@
     if (!sel.options.length) window.Flags.list.slice().sort().forEach(function (c) { const op = el('option', null, c); op.value = c; sel.appendChild(op); });
     $('cmc-name').value = o.me.name; $('cmc-number').value = String(o.me.number);
     sel.value = window.Flags.list.indexOf(o.me.country) >= 0 ? o.me.country : 'Great Britain';
-    const close = function () { box.classList.add('hidden'); document.removeEventListener('keydown', esc, true); };
+    const close = function () { box.classList.add('hidden'); document.removeEventListener('keydown', esc, true); if (boxEsc === esc) boxEsc = null; };
     const back = function () { close(); if (o.back) return; api.show('home'); };
     const esc = function (e) { if (e.key === 'Escape' && !box.classList.contains('hidden') && $('namefix').classList.contains('hidden')) { e.preventDefault(); e.stopPropagation(); back(); } };
+    // (one Escape key handler at a time, if the box is opened again while it is up)
+    if (boxEsc) document.removeEventListener('keydown', boxEsc, true);
+    boxEsc = esc;
     document.addEventListener('keydown', esc, true);
     [rows[0], rows[1], $('cmc-self-h')].forEach(function (b) { b.onkeydown = function (e) { if ((e.key === 'Enter' || e.key === ' ') && e.target === b) { e.preventDefault(); b.click(); } }; });
     $('cmc-back').classList.toggle('hidden', !o.back);

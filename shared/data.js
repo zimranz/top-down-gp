@@ -4,7 +4,7 @@
   const F1 = (root.F1 = root.F1 || {});
 
   // Game version: goes up by one with every update
-  F1.VERSION = '22.0';
+  F1.VERSION = '22.1';
   /* Names of signed-in players: no two the same, whatever the capitals (nameKey). Names with "Top-Down GP" or "Odd
      Hours" in them can't be used (only by the game's owner): capitals, spaces and punctuation don't get round it. */
   F1.nameKey = function (n) { return String(n || '').replace(/\s+/g, ' ').trim().toLowerCase(); };
