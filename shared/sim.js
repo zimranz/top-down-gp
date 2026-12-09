@@ -859,6 +859,7 @@
 
     // ---- traffic: who is alongside, who is ahead in our path, who is behind
     let lo = -99, hi = 99, loV = 0, hiV = 0;        // limits set by cars alongside (leave a car's width), their speed
+    let loS = 99, hiS = 99;                          // (version 24) and how far ahead of us that car is (behind: < 0)
     let lead = null, leadGap = Infinity, leadV = 0, yieldV = Infinity;
     let chased = false, rejoinBlocked = false, rejoinEdge = false, carComing = false;
     let atk = null, atkDS = -Infinity, atkV = 0;           // the nearest car close behind (for defending)
@@ -901,8 +902,8 @@
         if ((dS > -5.2 || (wasAlong && dS > -8.5)) && dS < 7.5 && (dD > 0.5 || dD < -0.5)) {
           ai.along[o.id] = now;
           const sep = myExt + halfWidthOnTrack(o, T) + 0.6;
-          if (dD > 0) { const lim = o.d - sep; if (lim < hi) { hi = lim; hiV = ov; } }
-          else { const lim = o.d + sep; if (lim > lo) { lo = lim; loV = ov; } }
+          if (dD > 0) { const lim = o.d - sep; if (lim < hi) { hi = lim; hiV = ov; hiS = dS; } }
+          else { const lim = o.d + sep; if (lim > lo) { lo = lim; loV = ov; loS = dS; } }
           // too close and mostly behind it: back off and let it go (the car behind gives way)
           if (dS > 1 && Math.abs(dD) < sep - 0.2) { const yv = ov - 1.5; if (yv < yieldV) yieldV = yv; }
           continue;
@@ -917,7 +918,7 @@
           const keep = myExt + oExt + 0.9, touch = myExt + oExt + 0.2, dAway = Math.abs(dD);
           const tReach = gap > 0 ? gap / Math.max(0.5, cv) : 0;
           if (dAway >= touch || tReach >= (touch - dAway) / 3 + 0.25) {
-            if (o.d > 0) { const lim = o.d - keep; if (lim < hi) hi = lim; } else { const lim = o.d + keep; if (lim > lo) lo = lim; }
+            if (o.d > 0) { const lim = o.d - keep; if (lim < hi) { hi = lim; hiS = dS; } } else { const lim = o.d + keep; if (lim > lo) { lo = lim; loS = dS; } }
             continue;
           }
         }
@@ -1169,12 +1170,14 @@
     if (lo > hi) lo = hi = (lo + hi) / 2;               // squeezed between two cars: hold the middle
     if (latT < lo) latT = lo; else if (latT > hi) latT = hi;
     // squeezed towards the edge by a car alongside: up to the kerb, no further - lift and drop in behind it instead of
-    // being pushed onto the grass (version 21; it was up to 1.6 m past the edge)
+    // being pushed onto the grass (version 21; it was up to 1.6 m past the edge). Version 24: only behind a car that is
+    // ahead of us. A car mostly behind us gives way itself (yieldV, above); when we lifted for it as well, the two
+    // waited for each other and crawled - in Baku's narrow old town the whole field queued up behind them for minutes.
     let squeezeV = Infinity;
     if (lo > edge || hi < -edge) {
       const fromLo = lo > edge, kerbS = T.kerb[i] ? T.kerbW : 0;
       edge = Math.min(Math.max(lo, -hi), hwE < T.hw - 0.05 ? hwE - 0.3 : T.hw + kerbS - 0.9);
-      squeezeV = (fromLo ? loV : hiV) - 2;
+      if ((fromLo ? loS : hiS) > 0) squeezeV = (fromLo ? loV : hiV) - 2;
     }
     // off the track with a car coming (version 21): run on beside the track, just off its edge (ready to come back on),
     // until it has gone past; with one a little further back, come back on along the edge and stay there for a moment
@@ -1348,7 +1351,15 @@
     inp.drs = c.drsAllowed;
 
     // ---- get unstuck (but wait for a gap if cars are coming)
-    if (sp < 1.5) ai.stuck += F1.DT; else ai.stuck = 0;
+    // (version 24: also when the car has hardly got anywhere for 3 seconds - one creeping along, or rocking against a
+    //  wall with its wheels turned into it, kept moving a little, so it never counted as stopped and stayed there)
+    let pg = ai.prog;
+    if (!pg || now - pg.at > 0.25 || c.locked || (S.phase !== 'running' && S.phase !== 'finishing')) pg = ai.prog = { s: c.s, t: now, at: now };
+    pg.at = now;
+    let moved = c.s - pg.s;
+    if (moved < -L / 2) moved += L; else if (moved > L / 2) moved -= L;
+    if (moved > 4) { pg.s = c.s; pg.t = now; }
+    if (sp < 1.5 || now - pg.t > 3) ai.stuck += F1.DT; else ai.stuck = 0;
     if (F1.isWrongWay(c, T) || (Math.abs(F1.wrapAngle(c.a - T.hd[c.seg])) > 2.2 && sp < 10)) ai.backward += F1.DT; else ai.backward = 0;
     if (ai.stuck > 3.0 || ai.backward > 2.5) {
       if (carComing && ai.wait < 6) ai.wait += F1.DT;
@@ -1564,6 +1575,7 @@
   function newRun(S, c) {
     const x = S.rng();
     c.run = { n: 0, goal: 1 + (x < 0.35 ? 1 : x < 0.75 ? 2 : 3) };     // out lap, 1-3 fast laps, in lap
+    if (S.aiOut !== null) c.run.goal = 4 + Math.floor(x * 4);          // (version 24, a set number on track: longer runs)
     const y = S.rng();
     const lw = S.lineWet();
     c.runTyre = (lw > 0.12 ? F1.wetTyre(lw) : null) || (y < 0.45 ? 'S' : y < 0.85 ? 'M' : 'H');   // a new set for each run
@@ -1582,6 +1594,9 @@
     this.damage = !!opts.damage;                                    // (version 21: off unless turned on - see F1.DAMAGE)
     // practice: AI cars do runs of a few laps and go back to their garages in between
     this.runs = opts.type === 'practice' && opts.runs === true && !!T.pit;
+    // (version 24, Time Trial & Practice: this many AI cars on track all session, the rest of the field in the garages -
+    //  no busy and quiet spells; null: practice as before, in a Grand Prix weekend)
+    this.aiOut = this.runs && opts.aiOut > 0 ? Math.floor(opts.aiOut) : null;
     this.runMin = 5; this.runMinAt = -99; this.runRelease = -99;
     this.rng = mulberry32(opts.seed || 1234567);
     // tyres: with wear on they wear out, and a race of 3 laps or more needs at least one pit stop
@@ -1869,9 +1884,30 @@
     return T._fly;
   };
   Session.prototype.placeFlying = function () {
-    const T = this.track, fs = F1.flyingStart(T), idx = fs.idx;
+    const T = this.track, fs = F1.flyingStart(T), idx = fs.idx, L = T.length;
+    // (version 24, Time Trial & Practice with AI cars: they are placed as in practice - out on track, or in their
+    //  garages - kept clear of your flying start, and you start on the flying lap)
+    const withAI = this.runs && this.cars.some(function (c) { return c.isAI; });
+    if (withAI) {
+      this.placeForPitStart();
+      const s0 = idx * T.ds;
+      for (let i = 0; i < this.cars.length; i++) {
+        const c = this.cars[i];
+        if (!c.isAI || c.gar) continue;
+        let d = c.s - s0; if (d < -L / 2) d += L; else if (d > L / 2) d -= L;
+        if (Math.abs(d) < 120) {
+          const j = F1.idxAt(T, F1.wrapS(s0 + (d >= 0 ? 160 : -160), L)), v = Math.hypot(c.vx, c.vy);
+          c.x = c.px = T.rlX[j]; c.y = c.py = T.rlY[j]; c.a = c.pa = T.hd[j];
+          c.vx = Math.cos(c.a) * v; c.vy = Math.sin(c.a) * v;
+          F1.queryTrack(T, c.x, c.y, -1, Q);
+          c.seg = Q.idx; c.s = Q.s; c.d = Q.d; c.dist = Q.dist; c.prevS = c.s; c.raceDist = c.s;
+        }
+      }
+    }
     for (let i = 0; i < this.cars.length; i++) {
       const c = this.cars[i], v = fs.v;
+      if (withAI && c.isAI) continue;
+      c.gar = null;
       c.x = T.rlX[idx]; c.y = T.rlY[idx]; c.a = T.hd[idx];
       c.vx = Math.cos(c.a) * v; c.vy = Math.sin(c.a) * v;
       c.px = c.x; c.py = c.y; c.pa = c.a;
@@ -2220,6 +2256,7 @@
   /* How many AI cars should be out on track now (see runShare). */
   Session.prototype.runTarget = function () {
     const ais = this.cars.filter(function (c) { return c.isAI && !c.out; }), n = ais.length;
+    if (this.aiOut !== null) return Math.min(n, this.aiOut);          // (version 24: always the number you chose)
     if (n <= 4) return n;
     let f;
     if (this.laps > 0) f = Math.min(1, this.time / ((this.laps + 1.6) * this.refLap * 1.02));
@@ -2242,11 +2279,11 @@
     const isOut = function (c) { return !c.gar ? !(c.pitPlan && c.pitPlan.why === 'garage' && c.pitPlan.stage === 'in') : c.gar.k === 'out'; };
     const out = ais.filter(isOut);
     const short = this.laps > 0;
-    if (out.length < target && this.time - this.runRelease > (short ? 2.5 : 4)) {
+    if (out.length < target && this.time - this.runRelease > (this.aiOut !== null ? 1.5 : short ? 2.5 : 4)) {
       let best = null;
       ais.forEach(function (c) {
         if (!c.gar || c.gar.k !== 'park') return;
-        if (c.gDwell === undefined) c.gDwell = short ? 18 + self.rng() * 30 : 35 + self.rng() * 70;
+        if (c.gDwell === undefined) c.gDwell = self.aiOut !== null ? 3 + self.rng() * 6 : short ? 18 + self.rng() * 30 : 35 + self.rng() * 70;
         if (self.time - c.gar.at < c.gDwell) return;
         if (!best || c.gar.at < best.gar.at) best = c;
       });
@@ -2561,12 +2598,16 @@
     c.lapOff = false;
   };
 
-  /* A sector of a timed lap is done (n = 0, 1, 2). Players get an event; 'best' = the fastest by anyone so far. */
+  /* A sector of a timed lap is done (n = 0, 1, 2). Players get an event; 'best' = the fastest by anyone so far.
+     Version 24 (sector colours as in F1, see hud.js SectorTracker): also 'prev', the fastest anyone had done in that
+     sector before this one (null: nobody yet), and 'off' on a lap already deleted for track limits. */
   Session.prototype.onSector = function (c, n, t) {
     c.secT[n] = t;
-    const best = !c.lapOff && (this.secBest[n] === null || t < this.secBest[n]);
+    const prev = this.secBest[n];
+    const best = !c.lapOff && (prev === null || t < prev);
     if (best) this.secBest[n] = t;
-    if (!c.isAI) this.events.push({ k: 'sec', id: c.id, n: n, t: Math.round(t * 1000) / 1000, best: best && this.cars.length > 1 });
+    if (!c.isAI) this.events.push({ k: 'sec', id: c.id, n: n, t: Math.round(t * 1000) / 1000, best: best && this.cars.length > 1,
+      prev: prev === null ? null : Math.round(prev * 1000) / 1000, off: !!c.lapOff });
   };
 
   Session.prototype.recordLap = function (c, lt, pen) {
@@ -2611,7 +2652,11 @@
       this.events.push({ k: 'chequered', id: c.id });
     }
     if (!c.isAI) this.lastHumanFinish = t;
-    this.events.push({ k: 'finish', id: c.id, pos: c.finishPos });
+    // (version 24) the place it is classified in, laps first: a lapped car that crosses the line before cars on the lead
+    // lap is not ahead of them (it was the order of crossing the line)
+    let pos = 1;
+    for (let i = 0; i < this.cars.length; i++) { const o = this.cars[i]; if (o !== c && raceCmp(o, c) < 0) pos++; }
+    this.events.push({ k: 'finish', id: c.id, pos: pos });
   };
 
   Session.prototype.onDetection = function (c, z) {
@@ -2624,17 +2669,27 @@
     this.detLast[z] = { id: c.id, t: this.time };
   };
 
+  /* The running order of a race. Drivers who left: behind everyone still running, the later they left the higher they
+     are placed. Version 24, at the flag: laps first, as in F1 - a car still running then finishes with one lap more than
+     it has done now, so a lapped car that has crossed the line is not ahead of the cars on the lead lap still on their
+     way to it (it was the order of crossing the line: a lapped car right behind the winner was shown second). */
+  function raceCmp(a, b) {
+    if (a.out !== b.out) return a.out ? 1 : -1;
+    if (a.out && b.out && (a.outAt || 0) !== (b.outAt || 0)) return (b.outAt || 0) - (a.outAt || 0);
+    if (a.finished || b.finished) {
+      const la = a.finished ? a.lapsDone : a.lapsDone + 1, lb = b.finished ? b.lapsDone : b.lapsDone + 1;
+      if (la !== lb) return lb - la;
+      if (a.finished && b.finished) return a.finishPos - b.finishPos;
+      if (a.finished !== b.finished) return a.finished ? -1 : 1;
+    }
+    return b.raceDist - a.raceDist;
+  }
+  F1.raceCmp = raceCmp;
+
   Session.prototype.updateOrder = function () {
     const arr = this.cars.slice();
     if (this.type === 'race') {
-      arr.sort(function (a, b) {
-        if (a.out !== b.out) return a.out ? 1 : -1;
-        // drivers who left: behind everyone still running, the later they left the higher they are placed
-        if (a.out && b.out && (a.outAt || 0) !== (b.outAt || 0)) return (b.outAt || 0) - (a.outAt || 0);
-        if (a.finished && b.finished) return a.finishPos - b.finishPos;
-        if (a.finished !== b.finished) return a.finished ? -1 : 1;
-        return b.raceDist - a.raceDist;
-      });
+      arr.sort(raceCmp);
     } else {
       arr.sort(function (a, b) {
         const da = a.out && !a.parked, db = b.out && !b.parked;

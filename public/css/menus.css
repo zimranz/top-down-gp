@@ -77,7 +77,7 @@
 .home-tower .row.on::after { content: '\25B8'; font-size: calc(18px * var(--tk)); line-height: 1; }
 .home-tower .row:focus-visible { outline: 2px solid #fff; outline-offset: 1px; }
 .home-tower hr { border: 0; height: 1px; background: var(--edge); margin: 5px 4px; flex: none; }
-.home-tower .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: auto; padding-top: 4px; flex: none; }
+.home-tower .pair { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 8px; margin-top: auto; padding-top: 4px; flex: none; }
 .home-tower .pair button { height: 40px; border-radius: 8px; background: rgba(255,255,255,0.07); border: 1px solid rgba(255,255,255,0.12); font-size: calc(15px * var(--tk)); font-weight: 700;
   position: relative; display: inline-flex; align-items: center; justify-content: center; gap: 6px; }
 .home-tower .pair button:hover { background: rgba(255,255,255,0.13); border-color: rgba(255,255,255,0.3); }
@@ -96,12 +96,11 @@
 .home-cap.swap { animation: capIn .28s ease-out both; }
 @keyframes capIn { from { opacity: 0; } to { opacity: 1; } }
 
-/* bottom: the version, and the keys under the words */
+/* bottom: the version (version 24: the keys are in Settings, Controls) */
 .home-foot { flex: none; display: flex; align-items: center; min-height: 20px; }
 .home-foot .ver { flex: none; width: calc(var(--capL) - 40px); font-size: calc(14px * var(--tk)); font-weight: 700; color: #c4c9ce; white-space: nowrap; }
 .home-foot .ver a { color: #c4c9ce; text-decoration: underline; text-underline-offset: 2px; }
 .home-foot .ver a:hover { color: #fff; }
-#home .keys { flex: 1; justify-content: flex-start; max-width: 720px; font-size: calc(13.5px * var(--tk)); gap: 6px 16px; opacity: 0.85; }
 
 /* the sound and full screen buttons of the race stay hidden on the home screen (it has its own) */
 @media (prefers-reduced-motion: reduce) {
@@ -161,7 +160,7 @@
   .home-top { flex-direction: column; align-items: flex-start; height: auto; gap: 10px; }
   #home .logo { font-size: calc(32px * var(--tk)); }
   .home-tower { width: 100%; }
-  .home-cap, .home-foot .keys { display: none; }
+  .home-cap { display: none; }
   .home-foot .ver { width: auto; }
 }
 
@@ -297,6 +296,32 @@ label.tog .t > span { font-size: calc(12.5px * var(--tk)); font-weight: 600; col
 .lb-foot { display: flex; justify-content: space-between; gap: 12px; font-size: calc(13.5px * var(--tk)); font-weight: 600; color: var(--muted); margin-top: 8px; }
 .lb-foot b { color: #fff; }
 
+/* (version 24) Time Trial & Practice: the track and your driver, the session, and the leaderboard side by side on a
+   wide screen; on a narrower one the leaderboard goes under the session */
+.setup21.ttp .setup { grid-template-columns: 384px minmax(0, 1fr) minmax(0, 1fr); }
+.ttp .ttp-start { display: flex; }
+.ttp .ttp-start button { flex: 1; }
+.ttp .opp-row { grid-template-columns: minmax(0, 1fr); }
+.ttp .seg.levels { display: flex; }
+.ttp .seg.levels button { flex: 1; padding: 0 2px; }
+.ttp .lb-head { flex-wrap: wrap; row-gap: 8px; }
+.ttp .lb-tabs { width: 100%; display: flex; }
+.ttp .lb-tabs button { flex: 1; padding: 7px 6px; }
+.ttp-note { margin: 8px 0 0; font-size: calc(13px * var(--tk)); font-weight: 600; color: var(--muted); line-height: 1.4; }
+@media (max-width: 1150px) {
+  .setup21.ttp .setup { grid-template-columns: 340px minmax(0, 1fr); grid-template-rows: auto auto; align-content: start; }
+  .setup21.ttp .setup-opts { min-height: auto; }
+  .setup21.ttp .setup-picks { grid-row: span 2; align-self: start; }
+  .setup21.ttp .pick.trk { flex: none; height: 420px; }
+  .setup21.ttp .ttp-lbcol { grid-column: 2; min-height: 320px; }
+}
+@media (max-width: 860px) {
+  .setup21.ttp .setup { grid-template-columns: minmax(0, 1fr); }
+  .setup21.ttp .setup-picks { grid-row: auto; align-self: stretch; }
+  .setup21.ttp .pick.trk { height: auto; }
+  .setup21.ttp .ttp-lbcol { grid-column: auto; min-height: 340px; }
+}
+
 /* narrow windows: one column, the start button at the bottom (as before) */
 @media (max-width: 860px) {
   .setup21 { height: auto; }
@@ -330,6 +355,10 @@ label.tog .t > span { font-size: calc(12.5px * var(--tk)); font-weight: 600; col
   .setup21 .set-box h3 { font-size: calc(15px * var(--tk)); margin-bottom: 5px; }
   .opp-row { grid-template-columns: minmax(0, 1fr); gap: 8px; }
   .setup21 .champ-continue { margin: 10px 12px 0; }
+  .setup21.ttp .setup { grid-template-columns: 290px minmax(0, 1fr); grid-template-rows: auto auto; align-content: start; }
+  .setup21.ttp .setup-picks { grid-row: span 2; align-self: start; }
+  .setup21.ttp .pick.trk { height: auto; }
+  .setup21.ttp .ttp-lbcol { grid-column: 2; min-height: 300px; }
 }
 
 /* ------------------------------------------------------------------ windows over the page: pause, what's new, questions */
@@ -418,8 +447,6 @@ body.touch .pause-box .btn kbd { display: none; }
   border: 1px solid rgba(255,255,255,0.14); border-radius: 8px; background: rgba(0,0,0,0.28); }
 .acct-fc .acct-code { font-size: calc(17px * var(--tk)); letter-spacing: 1px; white-space: nowrap; padding-right: 0.15em; }
 .acct-fc .acct-row .btn { height: 30px; padding: 0 12px; border-radius: 7px; flex: none; font-size: calc(13.5px * var(--tk)); }
-.acct-progress { margin-top: 0; padding-top: 0; border-top: 0; display: flex; flex-direction: column; gap: 10px; }
-.acct-h { margin: 0; font-size: calc(14.5px * var(--tk)); font-weight: 700; color: #fff; letter-spacing: 0; text-transform: none; }
 .acct-pv a { color: #dfe3e7; text-decoration: underline; text-underline-offset: 2px; }
 .acct-del { align-self: flex-start; margin-top: 2px; }
 .acct-pv { margin-top: -6px !important; }
@@ -915,7 +942,7 @@ body.cb .lb-row .lb-t.best { color: #a855f7; }
 .pad-steer .sl-row { display: flex; align-items: center; gap: 12px; } .pad-steer .sl-row input { flex: 1; min-width: 0; } .pad-steer .sl-row b { color: #fff; margin: 0; font-weight: 800; }
 .slider b { color: #fff; }
 /* (the other menus' small headings and labels in sentence case too) */
-.dbox h3, .pk-head, .ach-head, .st-chart h3, .msg-group h4, .weekend-bar .wk-title, #namefix .nf-or, .acct-h, .dh-name, .vs .l, .track-card .night-badge {
+.dbox h3, .pk-head, .ach-head, .st-chart h3, .msg-group h4, .weekend-bar .wk-title, #namefix .nf-or, .dh-name, .vs .l, .track-card .night-badge {
   text-transform: none; letter-spacing: 0; }
 .dbox h3, .pk-head, .ach-head, .st-chart h3 { font-size: calc(15.5px * var(--tk)); font-weight: 800; font-style: italic; color: #fff; }
 .daily-title, #busy-text, .rot-box b { text-transform: none; }
@@ -971,3 +998,87 @@ table.results th { text-transform: none; letter-spacing: 0; font-size: calc(13px
 /* Statistics: time played to the second, on one line (main.js makes it a little smaller when it would not fit) */
 #career .career-stats .stat-card.played .num { white-space: nowrap; }
 #career .career-stats .stat-card.played .num small { font-size: 0.43em; }
+
+/* ------------------------------------------------------------------ version 24 */
+/* Settings: the Controls button, beside the close button */
+.settings-box .modal-head .set-ctl { margin-left: auto; margin-right: 10px; height: 40px; padding: 0 14px; display: inline-flex; align-items: center; gap: 8px; flex: none; }
+.set-ctl svg { width: 18px; height: 18px; flex: none; }
+/* (an upright phone: the title and the close button on top, Controls under the title - the three don't fit in a row) */
+@media (max-width: 460px) {
+  .settings-box .modal-head { flex-wrap: wrap; row-gap: 8px; }
+  .settings-box .modal-head h2 { flex: 1 0 calc(100% - 64px); }
+  .settings-box .modal-head .x-btn { order: 2; }
+  .settings-box .modal-head .set-ctl { order: 3; margin: 0; }
+}
+/* the Controls window: the keyboard's, a phone's or tablet's, or a controller's (it opens on the device you play on) */
+#ctl { z-index: 22; }                       /* (over Settings, which opens it) */
+.ctl-box { width: min(740px, 94vw); padding: 0 24px 22px; gap: 0; max-height: 94vh; overflow: auto; box-sizing: border-box; overscroll-behavior: contain; }
+.ctl-head { padding: 18px 0 12px; display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.ctl-head h2 { margin: 0; }
+.ctl-head .x-btn { width: 44px; height: 44px; }
+.ctl-seg { margin-bottom: 16px; flex: none; }
+.ctl-seg button { flex: 1; }
+.kc { display: inline-flex; align-items: center; justify-content: center; min-width: 40px; height: 40px; padding: 0 11px; border-radius: 8px; box-sizing: border-box;
+  background: linear-gradient(#2c2e35, #212329); border: 1px solid rgba(255,255,255,0.14); box-shadow: inset 0 -3px 0 rgba(0,0,0,0.5);
+  font-weight: 800; font-size: calc(15px * var(--tk)); color: #fff; line-height: 1; white-space: nowrap; }
+.kc.sm { min-width: 34px; height: 34px; font-size: calc(14px * var(--tk)); padding: 0 9px; }
+.kc.none { color: #6d737a; background: rgba(255,255,255,0.03); box-shadow: none; border-style: dashed; }
+.ctl-kb { display: grid; grid-template-columns: auto minmax(240px, 1fr); gap: 10px 28px; align-items: center; }
+.ctl-drive { display: flex; align-items: center; gap: 14px; padding: 12px 16px 10px; border-radius: 12px; background: rgba(255,255,255,0.035); border: 1px solid rgba(255,255,255,0.07); }
+.ctl-cl { display: grid; grid-template-columns: repeat(3, minmax(44px, max-content)); gap: 5px; justify-items: center; }
+.ctl-cl .kc { min-width: 44px; height: 40px; padding: 0 9px; }
+/* (the words under and over the keys take no room of their own: the keys stay together) */
+.ctl-cl .lab { width: 0; display: flex; justify-content: center; font-size: calc(12px * var(--tk)); color: #a7adb4; font-weight: 600; white-space: nowrap; }
+.ctl-or { font-size: calc(13px * var(--tk)); color: #a7adb4; font-weight: 600; }
+.ctl-list { display: flex; flex-direction: column; gap: 9px; padding-top: 4px; }
+.ctl-list .r { display: grid; grid-template-columns: 132px 1fr; align-items: center; gap: 14px; font-size: calc(15px * var(--tk)); white-space: nowrap; }
+.ctl-keys { display: flex; gap: 6px; justify-content: flex-end; }
+.ctl-foot { margin: 16px 0 0 !important; font-size: calc(13px * var(--tk)); color: #a7adb4; }
+.ctl-phone { position: relative; width: 100%; max-width: 560px; aspect-ratio: 2.16; margin: 0 auto; border-radius: 26px; border: 2px solid rgba(255,255,255,0.2);
+  background: radial-gradient(120% 140% at 50% 0%, #1d3b26 0%, #15281b 60%, #10180f 100%); box-sizing: border-box; overflow: hidden; container-type: inline-size; }
+.ctl-phone .t { position: absolute; display: flex; align-items: center; justify-content: center; box-sizing: border-box; color: #fff; font-weight: 800; }
+.ctl-phone .arrow { width: 13%; aspect-ratio: 1; bottom: 7%; border-radius: 14px; border: 2px solid rgba(255,255,255,0.35); background: rgba(0,0,0,0.35); font-size: 26px; }
+.ctl-phone .slide { left: 3%; width: 30%; height: 11%; bottom: 14%; border-radius: 999px; border: 2px solid rgba(255,255,255,0.35); background: rgba(0,0,0,0.35); }
+.ctl-phone .slide i { width: 26%; height: 70%; border-radius: 999px; background: rgba(255,255,255,0.75); }
+.ctl-phone .brake { width: 10.5%; height: 33%; right: 14.5%; bottom: 7%; border-radius: 14px; border: 2px solid #e5534b; background: rgba(0,0,0,0.3); font-size: 11px; letter-spacing: 1px; align-items: flex-end; padding-bottom: 7px; }
+.ctl-phone .go { width: 11%; height: 40%; right: 2.5%; bottom: 7%; border-radius: 14px; border: 2px solid #3fbf6a; background: rgba(0,0,0,0.3); font-size: 11px; letter-spacing: 1px; align-items: flex-end; padding-bottom: 7px; }
+.ctl-phone .drs { width: 12%; height: 11%; right: 2%; bottom: 51%; border-radius: 999px; border: 2px solid #3fbf6a; color: #7dff9b; font-size: 12px; letter-spacing: 1px; background: rgba(0,0,0,0.3); }
+.ctl-phone .small { width: 6.2%; aspect-ratio: 1; right: 21%; border-radius: 9px; background: rgba(0,0,0,0.55); border: 1px solid rgba(255,255,255,0.2); font-size: 13px; }
+.ctl-phone .map { position: absolute; right: 4%; top: 6%; width: 13%; height: 30%; }
+.ctl-phone .cap { position: absolute; font-size: 12px; font-weight: 700; color: #ffd600; white-space: nowrap; }
+/* (a narrow window, such as an upright phone: the drawing's words and buttons shrink with it) */
+@container (max-width: 420px) {
+  .ctl-phone .cap { font-size: 9.5px; }
+  .ctl-phone .arrow { font-size: 18px; border-radius: 10px; }
+  .ctl-phone .brake, .ctl-phone .go { font-size: 8px; letter-spacing: 0; padding-bottom: 4px; border-radius: 10px; }
+  .ctl-phone .drs { font-size: 9px; }
+  .ctl-phone .small { font-size: 9px; border-radius: 6px; }
+}
+.ctl-pad { width: 100%; border-collapse: collapse; font-size: calc(15px * var(--tk)); }
+.ctl-pad th { text-align: left; font-size: calc(12px * var(--tk)); color: #a7adb4; font-weight: 700; padding: 0 0 8px; }
+.ctl-pad td { padding: 5px 0; }
+.ctl-pad td + td, .ctl-pad th + th { width: 190px; }
+.ctl-pad .ctl-or { margin: 0 6px; font-size: calc(15px * var(--tk)); font-weight: 400; color: #cfd3d8; }
+@media (max-width: 640px) {
+  .ctl-box { padding: 0 16px 16px; }
+  .ctl-kb { grid-template-columns: 1fr; }
+  .ctl-drive { justify-content: center; }
+  .ctl-list .r { grid-template-columns: 120px 1fr; }
+  .ctl-pad td + td, .ctl-pad th + th { width: auto; }
+}
+@media (max-width: 460px) {
+  .ctl-drive { gap: 8px; padding: 10px 10px 8px; }
+  .ctl-cl { grid-template-columns: repeat(3, minmax(38px, max-content)); gap: 4px; }
+  .ctl-cl .kc { min-width: 38px; height: 36px; padding: 0 7px; }
+  .ctl-seg button { font-size: calc(13px * var(--tk)); padding: 8px 2px; }
+}
+@media (max-height: 520px) {
+  .ctl-head { padding: 10px 0 8px; }
+  .ctl-head h2 { font-size: calc(22px * var(--tk)); }
+  .ctl-seg { margin-bottom: 10px; }
+  .ctl-seg button { padding: 6px; }
+  .ctl-box { padding-bottom: 14px; }
+  .ctl-foot { margin-top: 10px !important; }
+  .ctl-list { gap: 6px; }
+  .ctl-pad td { padding: 3px 0; }
+}

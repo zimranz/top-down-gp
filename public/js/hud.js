@@ -12,6 +12,14 @@
     const lines = parts.map(function (x, i) { return i < parts.length - 1 ? x + ' \u2013' : x + ' wins'; });
     return { sub: lines.join(' '), subLines: lines };
   }
+  /* Version 24: the colour of one of your laps, as in F1 - 'purple' the fastest lap of the session so far, 'green' your
+     best of the session (or a new personal best), 'white' any other lap. pbStart: in Time Trial & Practice, your best lap
+     as the session started (it counts as part of the session there: purple has to beat it as well). */
+  const LAP_COL = { purple: ['#9b30ff', '#c77dff'], green: ['#19c94a', '#7dff9b'], white: ['#ffffff', '#cfd3d8'] };
+  function lapColour(e, pbStart) {
+    if (e.fastest && !(pbStart && e.t >= pbStart)) return 'purple';
+    return e.pb || e.record ? 'green' : 'white';
+  }
   /* Turn a session event into an on-screen message. codeOf(id) -> 'NOR' etc.; fullOf(id) -> "Lando Norris – McLaren"
      (the winner's message) */
   function eventMessage(msgs, e, myId, codeOf, fullOf) {
@@ -117,13 +125,16 @@
     else if (e.k === 'lap') {
       if (e.id === myId) {
         // e.record = beat the personal best saved for this track; e.ttRank = place in your time trial best laps
+        // (version 24, colours as in F1: purple the fastest lap of the session so far, green your best of the session
+        //  or a new personal best, white any other lap - every lap was green; e.col from the game, see lapColour)
         const nth = function (n) { return n + (n === 2 ? 'nd' : n === 3 ? 'rd' : 'th'); };
-        const sub = e.ttRank > 1 ? 'YOUR ' + nth(e.ttRank).toUpperCase() + ' BEST LAP HERE'
-          : e.fastest && e.record ? 'FASTEST LAP · NEW PERSONAL BEST' : e.fastest && !e.ttRank ? 'FASTEST LAP OF THE SESSION'
-          : e.record ? 'NEW PERSONAL BEST' : e.pb ? 'SESSION BEST' : null;
+        const col = e.col || lapColour(e, null);
+        const sub = col === 'purple' ? (e.record ? 'FASTEST LAP · NEW PERSONAL BEST' : 'FASTEST LAP OF THE SESSION')
+          : col === 'green' ? (e.record ? 'NEW PERSONAL BEST' : 'SESSION BEST')
+          : e.ttRank > 1 ? 'YOUR ' + nth(e.ttRank).toUpperCase() + ' BEST LAP HERE' : null;
         msgs.add('LAP ' + e.n + '   ' + F1.fmtLap(e.t), {
           sub: e.pen ? 'Includes ' + e.pen + ' s penalty for track limits' + (sub ? ' · ' + sub : '') : sub,
-          subColor: e.pen ? '#ffd600' : e.fastest ? '#c77dff' : '#19c94a', color: e.fastest ? '#9b30ff' : '#19c94a', key: 'mylap', dur: e.record ? 5000 : 4000
+          subColor: e.pen ? '#ffd600' : LAP_COL[col][1], color: LAP_COL[col][0], key: 'mylap', dur: e.record ? 5000 : 4000
         });
       } else if (e.fastest) {
         msgs.add('FASTEST LAP', { sub: codeOf(e.id) + '  ' + F1.fmtLap(e.t), color: '#9b30ff', subColor: '#c77dff', key: 'fl', dur: 3000 });
@@ -132,33 +143,45 @@
   }
 
   /* Sector times of your current lap: the colours of the S1-S3 blocks and the pop-up after sectors 1 and 2.
-     Green / yellow compare with the same sector of your personal-best lap on this track (saved with it);
-     until one is saved, with your best lap of this session. Purple: the fastest by anyone this session. */
+     Version 24, as in F1 - everything is about this session: purple, nobody has been quicker in that sector so far;
+     green, your own best in that sector this session; yellow, slower than your own best. (Before, green and yellow and
+     the number compared with your all-time best lap while purple was this session, so a sector could be purple and
+     "+7.000".) In Time Trial & Practice your best lap counts as part of the session - it is on track as your ghost - so
+     purple there means quicker than it too. The number is the gap to the quickest in that sector before this one, as on
+     F1 TV: a purple sector always shows a minus. A sector of a lap already deleted for track limits is yellow.
+     tt: Time Trial & Practice. */
   function fmtSector(t) { return t >= 60 ? F1.fmtLap(t) : t.toFixed(3); }
   const SEC_COL = { purple: ['#9b30ff', '#c77dff'], green: ['#19c94a', '#7dff9b'], yellow: ['#ffd600', '#ffe46b'] };
-  function SectorTracker(trackId) {
+  function SectorTracker(trackId, tt) {
     this.track = trackId;
     this.cols = [null, null, null];
     this.clearAt = 0;
-    this.sess = null;          // sector times of your best lap this session
-    this.sessLap = Infinity;
+    this.mine = [null, null, null];          // your best in each sector this session
+    const pb = tt ? window.PB.get(trackId) : null;
+    this.pbSec = pb && pb.sec && pb.sec.length === 3 ? pb.sec.slice() : null;   // (your best lap's, as the session starts)
   }
+  /* The colour of a sector time (e: the rules' sector event - t, n, prev: the quickest anyone had done before, off). */
+  SectorTracker.prototype.judge = function (e) {
+    let ref = e.prev === undefined || e.prev === null ? null : e.prev, fromPB = false;
+    if (this.pbSec && this.pbSec[e.n] > 0 && (ref === null || this.pbSec[e.n] < ref)) { ref = this.pbSec[e.n]; fromPB = true; }
+    const own = this.mine[e.n];
+    const col = e.off ? 'yellow' : ref === null || e.t < ref ? 'purple' : own === null || e.t < own ? 'green' : 'yellow';
+    if (!e.off && (own === null || e.t < own)) this.mine[e.n] = e.t;
+    return { col: col, gap: ref === null ? null : e.t - ref, fromPB: fromPB };
+  };
   SectorTracker.prototype.onSector = function (e, msgs) {
-    const pb = window.PB.get(this.track), saved = pb && pb.sec && pb.sec.length === 3 ? pb.sec : null;
-    const base = saved || this.sess, gap = base ? e.t - base[e.n] : null;
-    const col = e.best ? 'purple' : gap === null || gap <= 0 ? 'green' : 'yellow';
+    const j = this.judge(e), col = j.col, gap = j.gap;
     if (e.n === 0) this.cols = [null, null, null];
     this.cols[e.n] = col;
     this.clearAt = e.n === 2 ? performance.now() + 6000 : 0;      // the finished lap stays up for a moment
     if (e.n < 2 && msgs) {
-      const sub = gap === null ? (e.best ? 'FASTEST OF THE SESSION' : null)
-        : (gap <= 0 ? '−' : '+') + Math.abs(gap).toFixed(3) + (saved ? '  VS YOUR BEST LAP' : '  VS YOUR SESSION BEST');
+      const sub = e.off ? 'LAP DELETED' : gap === null ? 'FASTEST SO FAR'
+        : col === 'purple' ? '−' + Math.abs(gap).toFixed(3) + (j.fromPB ? '  QUICKER THAN YOUR PB' : '  FASTEST SO FAR')
+        : '+' + gap.toFixed(3) + (j.fromPB ? '  OFF YOUR PB' : '  OFF THE FASTEST');
       msgs.add('SECTOR ' + (e.n + 1) + '   ' + fmtSector(e.t), { sub: sub, color: SEC_COL[col][0], subColor: SEC_COL[col][1], key: 'sector', dur: 2600 });
     }
   };
-  SectorTracker.prototype.onLap = function (e) {
-    if (e.sec && !e.pen && !e.del && e.t < this.sessLap) { this.sessLap = e.t; this.sess = e.sec; }
-  };
+  SectorTracker.prototype.onLap = function () { /* (version 24: nothing to keep from a whole lap) */ };
   SectorTracker.prototype.view = function () {
     if (this.clearAt && performance.now() > this.clearAt) { this.cols = [null, null, null]; this.clearAt = 0; }
     return this.cols;
@@ -320,7 +343,8 @@
       hud.curDel = has(o.lapDel) && has(r.lapStart) && Math.abs(o.lapDel - r.lapStart) < 0.002 && !r.fin;
       hud.last = has(r.last) ? F1.fmtLap(r.last) : null;
       hud.best = has(r.best) ? F1.fmtLap(r.best) : null;
-      hud.bestPurple = o.fastestId === o.myId;
+      // (version 24: in Time Trial & Practice your best lap counts as part of the session - purple has to beat it too)
+      hud.bestPurple = o.fastestId === o.myId && !(o.ttPB && has(r.best) && r.best >= o.ttPB);
       const pb = window.PB.get(T.id);
       hud.pb = pb ? F1.fmtLap(pb.t) : null;
       hud.sectors = o.sectors || null;
@@ -382,6 +406,6 @@
       color: RCOL[window.Starts.band(t, false)], from: 'eng', key: 'react', dur: 8000, quiet: true });
   };
 
-  window.HUD = { eventMessage: eventMessage, build: buildHud, bankHint: bankHint, airHint: airHint, GapTracker: GapTracker, StartWatch: StartWatch };
+  window.HUD = { eventMessage: eventMessage, lapColour: lapColour, build: buildHud, bankHint: bankHint, airHint: airHint, GapTracker: GapTracker, StartWatch: StartWatch };
   window.SectorTracker = SectorTracker;
 })();

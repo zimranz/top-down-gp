@@ -518,28 +518,12 @@
     if (!box) return;
     box.innerHTML = '';
     signInPart(box);
-    progressPart(box);
     crashPart(box);
     if (Account.on() && Account.signedIn()) {
       const del = el('button', 'btn small danger acct-del', 'Delete my online data'); del.type = 'button'; del.addEventListener('click', Account.deleteData);
       box.appendChild(del);
     }
   };
-  /* Your progress on this device, to a file and back (version 18): Back up to a file / Restore from a file. */
-  function progressPart(box) {
-    const sec = el('div', 'acct-progress');
-    sec.appendChild(el('h3', 'acct-h', 'Your progress on this device'));
-    const br = el('div', 'acct-two');
-    const bk = el('button', 'btn', 'Back up to a file'); bk.type = 'button'; bk.id = 'acct-backup';
-    bk.title = 'Your lap times and ghosts, career, achievements, daily results, start times and settings, in a file';
-    bk.addEventListener('click', function () { window.Backup.save(); });
-    const rs = el('button', 'btn', 'Restore from a file'); rs.type = 'button'; rs.id = 'acct-restore';
-    rs.title = 'Put a backup back, on this device or another one';
-    rs.addEventListener('click', function () { window.Backup.pick(); });
-    br.append(bk, rs);
-    sec.appendChild(br);
-    box.appendChild(sec);
-  }
   /* Version 21: crash reports (on unless turned off): what goes wrong in the game is sent, with no names or emails. */
   function crashPart(box) {
     const S = window.Settings;

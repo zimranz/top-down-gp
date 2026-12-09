@@ -14,7 +14,7 @@
   'use strict';
   const F1 = window.F1;
   const LS = window.localStorage;
-  const DEV = 'topdowngp.device';            // this device's own name for its career (random, kept in backups too)
+  const DEV = 'topdowngp.device';            // this device's own name for its career (random)
   const OTHER = 'topdowngp.cloud';           // the other devices' careers and race starts, as the server last had them
   const SENT = 'topdowngp.cloudSent';        // what this device last saw on the server (a fingerprint of each part)
   const REJ = 'topdowngp.rejected';          // (version 22) the laps put aside by the stricter track limits check
@@ -167,7 +167,7 @@
     },
     /* The server's copy (cloud: { part: text }) and this device's: the better of the two here; what to send back. */
     merge: function (cloud, gt, why) {
-      const up = {}, dev = device(), sent = parse(get(SENT)) || {};
+      const self = this, up = {}, dev = device(), sent = parse(get(SENT)) || {};
       let brought = 0;
       // version 22: the laps put aside on any device - a copy of one here is put aside too (backup.js), and none comes
       // back from the server
@@ -188,6 +188,9 @@
       // best laps: the quicker on each track
       const pbL = parse(get('topdowngp.pb')) || {}, pbCraw = parse(cloud.pb) || {}, pbC = dropRej(pbCraw, rej);
       const pb = mergePB(pbL, pbC);
+      // (version 24: the tracks where a lap came in from another device - checked below)
+      const inc = {};
+      Object.keys(pb).forEach(function (id) { if (pb[id] && (!pbL[id] || pb[id].t !== pbL[id].t)) inc[id] = 1; });
       if (!same(pb, pbL)) { put('topdowngp.pb', JSON.stringify(pb)); brought++; if (window.PB) window.PB.load(); }
       if (!same(pb, pbCraw)) up.pb = JSON.stringify(pb);
       // ghosts: the quicker lap on each track (gt: the lap time of each ghost on the server)
@@ -195,12 +198,13 @@
         const k = 'topdowngp.ghost.' + id, ck = 'ghost.' + id;
         const gL = parse(get(k)), gC = parse(cloud[ck]), tC = gt[id] > 0 && !isRej(rej, id, gt[id]) ? gt[id] : null;
         const okL = gL && gL.t > 0 && Array.isArray(gL.p), okC = gC && gC.t > 0 && Array.isArray(gC.p) && !isRej(rej, id, gC.t);
-        if (okC && (!okL || gC.t < gL.t)) { if (put(k, cloud[ck])) brought++; }
+        if (okC && (!okL || gC.t < gL.t)) { if (put(k, cloud[ck])) { brought++; inc[id] = 1; } }
         else if (okL && (tC === null || gL.t < tC)) up[ck] = get(k);      // (and in place of a lap put aside)
       });
       // time trial: the 10 quickest laps on each track
       const ttL = parse(get('topdowngp.tt')) || {}, ttCraw = parse(cloud.tt) || {}, ttC = dropRej(ttCraw, rej, true);
       const tt = mergeTT(ttL, ttC);
+      Object.keys(tt).forEach(function (id) { if (!same(tt[id], ttL[id] || [])) inc[id] = 1; });
       if (!same(tt, mergeTT(ttL, {}))) { put('topdowngp.tt', JSON.stringify(tt)); brought++; if (window.TTBoard) window.TTBoard.data = null; }
       if (!same(tt, mergeTT(ttCraw, {}))) up.tt = JSON.stringify(tt);
       // achievements: the earliest date of each
@@ -223,6 +227,17 @@
         const v = get(p[1]), ck = p[0] + '@' + dev;
         if (v && parse(v) && (cloud[ck] !== v)) up[ck] = v;
       });
+      // version 24: laps that came in from another device get the same check as your own (backup.js Check24) - only
+      // checked laps stay; one put aside here goes on the list, and the next sync takes it off the server and the
+      // leaderboards
+      if (window.LapCheck24 && window.LapCheck24.done()) {
+        let n = 0;
+        Object.keys(inc).forEach(function (id) {
+          if (!F1.TRACK_DEFS[id]) return;
+          try { const r = window.LapCheck24.track(id); n += r.out + r.rebuilt; } catch (e) { /* (a broken entry: left as it is) */ }
+        });
+        if (n) { self.again = true; if (window.PB) window.PB.load(); if (window.TTBoard) window.TTBoard.data = null; }
+      }
       // (parts already sent unchanged since: not again)
       Object.keys(up).forEach(function (k) { if (sent[k] === print(up[k]) && cloud[k] === up[k]) delete up[k]; });
       if (brought) {

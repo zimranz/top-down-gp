@@ -18,6 +18,9 @@ const F1 = globalThis.F1;
 
 const PORT = process.env.PORT || 3000;
 const MAX_HUMANS = 8;
+// (version 24) online is for racing each other: a weekend, a season and each of its rounds start with two players in the
+// room at least (a room is not somewhere to practise alone with AI cars). Someone who leaves later: the rest carries on.
+const MIN_HUMANS = 2;
 const GRID_SIZE = 22;
 const MAX_ROOMS = 200;
 const PHASE_CODE = { countdown: 0, running: 1, finishing: 2, done: 3 };
@@ -190,6 +193,7 @@ function roomPayload(room) {
     open: !!room.open,
     settings: room.settings,
     maxHumans: MAX_HUMANS,
+    minHumans: MIN_HUMANS,
     hostAway: room.hostAway,
     awayName: room.awayName,
     resumeIn: room.resumeAt ? Math.max(0, room.resumeAt - Date.now()) : 0,
@@ -970,6 +974,7 @@ io.on('connection', function (socket) {
   socket.on('nextRound', function () {
     const room = roomOfHost(socket);
     if (!room || !room.season || room.season.done || room.state !== 'seasonBreak' || room.hostAway) return;
+    if (room.players.size < MIN_HUMANS) return;
     startRound(room);
   });
 
@@ -1058,6 +1063,7 @@ io.on('connection', function (socket) {
   socket.on('start', function () {
     const room = roomOfHost(socket);
     if (!room || room.season || (room.state !== 'lobby' && room.state !== 'results')) return;
+    if (room.players.size < MIN_HUMANS) return;
     // everyone in the room (the host too) has pressed Ready
     for (const p of room.players.values()) if (!p.ready) return;
     room.qualiOrder = null;

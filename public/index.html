@@ -53,11 +53,11 @@
           <button type="button" class="row" data-go="cmode" data-hero="career"><b>Career</b><i class="new" id="home-career-new">New</i></button>
           <button type="button" class="row" data-go="champ" data-hero="champ"><b>Championship</b></button>
           <button type="button" class="row" data-go="gp" data-hero="gp"><b>Grand Prix</b></button>
-          <button type="button" class="row" data-go="tt" data-hero="tt"><b>Time Trial</b></button>
-          <button type="button" class="row" data-go="practice" data-hero="practice"><b>Practice</b></button>
+          <button type="button" class="row" data-go="tt" data-hero="tt"><b>Time Trial &amp; Practice</b></button>
           <button type="button" class="row online" data-go="online" data-hero="online"><b>Online with friends</b></button>
           <div class="pair">
             <button type="button" class="career-btn" data-go="career">Statistics<span class="ach-badge hidden" id="career-badge"></span></button>
+            <button type="button" data-go="career" data-tab="friends" id="home-friends">Friends</button>
             <button type="button" data-act="settings">Settings</button>
           </div>
         </nav>
@@ -70,58 +70,45 @@
       </div>
       <footer class="home-foot">
         <div class="ver"><span id="version"></span> · <a href="/privacy" target="_blank" rel="noopener" id="home-privacy">Privacy</a></div>
-        <div class="keys" id="home-keys">
-          <span><b>↑ / W</b> throttle</span><span><b>↓ / S</b> brake</span><span><b>← → / A D</b> steer</span>
-          <span><b>Shift / Space</b> DRS</span><span><b>R</b> reset car</span><span><b>C</b> camera</span><span><b>F</b> full screen</span><span><b>Esc</b> pause</span>
-        </div>
       </footer>
     </section>
 
-    <!-- PRACTICE SETUP -->
-    <section id="practice" class="screen panel setup21">
+    <!-- TIME TRIAL & PRACTICE (version 24: the two merged) - where you start, the AI cars (that many on track all
+         session, the rest of the field in their garages), the conditions, and the leaderboard: only laps driven with
+         no AI cars on track go on it -->
+    <section id="tt" class="screen panel setup21 ttp">
       <div class="panel-head">
         <button class="btn ghost back" data-go="home">← Back</button>
-        <h2>Practice</h2>
-        <button class="btn red start-head" id="practice-start">Start practice</button>
-      </div>
-      <div class="setup">
-        <div class="setup-picks">
-          <div class="pick trk" id="practice-trackpick" role="button" tabindex="0"></div>
-          <div class="pick drv" id="practice-driverpick" role="button" tabindex="0" aria-label="Your driver: change"></div>
-        </div>
-        <div class="setup-opts">
-          <div class="set-box">
-            <h3>Cars on track with you</h3>
-            <div class="opp-row">
-              <div class="opp-n"><input type="range" class="fill" id="practice-ai" min="0" max="21" value="10" aria-label="How many AI cars"><span class="val" id="practice-ai-val">10</span></div>
-              <div class="seg levels" id="practice-level" aria-label="AI difficulty"><button data-v="easy">Easy</button><button data-v="medium" class="on">Medium</button><button data-v="hard">Hard</button><button data-v="extrahard">Extra hard</button><button data-v="expert">Expert</button></div>
-            </div>
-            <label class="tog"><input type="checkbox" id="practice-coll" checked><span class="t"><b>Cars can hit each other</b><span>Turn it off to practise without contact</span></span></label>
-          </div>
-          <div class="set-box"><h3>Conditions</h3><div class="cond-box">
-              <label class="tog" title="Right behind another car on a straight there is less air to push through: you go faster"><input type="checkbox" id="practice-draft"><span class="t"><b>Drafting</b><span>Slipstream on the straights</span></span></label>
-              <label class="tog" title="Tyres wear out as you drive; in a race at least one pit stop is compulsory"><input type="checkbox" id="practice-tyres"><span class="t"><b>Tyre wear</b><span>And pit stops</span></span></label>
-              <label class="tog" title="Rain can come and go during a session, as it would at that track"><input type="checkbox" id="practice-weather"><span class="t"><b>Weather</b><span>Rain can come and go</span></span></label>
-              <label class="tog" title="A hard hit breaks your front wing: about a second a lap slower until a new nose in the pits"><input type="checkbox" id="practice-damage"><span class="t"><b>Damage<em class="new">New</em></b><span>Big hits break your front wing</span></span></label>
-            </div></div>
-        </div>
-        <div class="start-bar"><button type="button" class="btn red big" data-start="practice-start">Start practice</button></div>
-      </div>
-    </section>
-
-    <!-- TIME TRIAL -->
-    <section id="tt" class="screen panel setup21">
-      <div class="panel-head">
-        <button class="btn ghost back" data-go="home">← Back</button>
-        <h2>Time Trial</h2>
-        <button class="btn red start-head" id="tt-start">Start time trial</button>
+        <h2>Time Trial &amp; Practice</h2>
+        <button class="btn red start-head" id="tt-start">Start</button>
       </div>
       <div class="setup">
         <div class="setup-picks">
           <div class="pick trk" id="tt-trackpick" role="button" tabindex="0"></div>
-          <div class="pick drv" id="tt-driverpick" role="button" tabindex="0" aria-label="Your car: change"></div>
+          <div class="pick drv" id="tt-driverpick" role="button" tabindex="0" aria-label="Your driver: change"></div>
         </div>
         <div class="setup-opts">
+          <div class="set-box">
+            <h3>Start</h3>
+            <div class="seg ttp-start" id="tt-startmode" aria-label="Where you start"><button type="button" data-v="flying">Flying lap</button><button type="button" data-v="garage">From the garage</button></div>
+          </div>
+          <div class="set-box">
+            <h3>AI cars on track</h3>
+            <div class="opp-row">
+              <div class="opp-n"><input type="range" class="fill" id="tt-ai" min="0" max="21" value="0" aria-label="How many AI cars on track"><span class="val" id="tt-ai-val">0</span></div>
+              <div class="seg levels" id="tt-level" aria-label="AI difficulty"><button data-v="easy">Easy</button><button data-v="medium" class="on">Medium</button><button data-v="hard">Hard</button><button data-v="extrahard">Extra hard</button><button data-v="expert">Expert</button></div>
+            </div>
+            <label class="tog"><input type="checkbox" id="tt-coll" checked><span class="t"><b>Cars can hit each other</b><span>Turn it off to practise without contact</span></span></label>
+            <p class="ttp-note" id="tt-ai-note">The rest of the field stays in the garages.</p>
+          </div>
+          <div class="set-box"><h3>Conditions</h3><div class="cond-box">
+              <label class="tog" title="Right behind another car on a straight there is less air to push through: you go faster"><input type="checkbox" id="tt-draft"><span class="t"><b>Drafting</b><span>Slipstream on the straights</span></span></label>
+              <label class="tog" title="Tyres wear out as you drive"><input type="checkbox" id="tt-tyres"><span class="t"><b>Tyre wear</b><span>And pit stops</span></span></label>
+              <label class="tog" title="Rain can come and go during a session, as it would at that track"><input type="checkbox" id="tt-weather"><span class="t"><b>Weather</b><span>Rain can come and go</span></span></label>
+              <label class="tog" title="A hard hit breaks your front wing: about a second a lap slower until a new nose in the pits"><input type="checkbox" id="tt-damage"><span class="t"><b>Damage</b><span>Big hits break your front wing</span></span></label>
+            </div></div>
+        </div>
+        <div class="setup-opts ttp-lbcol">
           <div class="set-box lb-box">
             <div class="lb-head">
               <h3 id="tt-board-title">Leaderboard</h3>
@@ -135,9 +122,10 @@
               <tbody id="tt-board"></tbody>
             </table>
             <div class="lb-foot"><span id="tt-lb-note"></span><span id="tt-lb-friends"></span></div>
+            <p class="ttp-note">Only laps driven with no AI cars on track go on the leaderboard.</p>
           </div>
         </div>
-        <div class="start-bar"><button type="button" class="btn red big" data-start="tt-start">Start time trial</button></div>
+        <div class="start-bar"><button type="button" class="btn red big" data-start="tt-start">Start</button></div>
       </div>
     </section>
 
@@ -178,7 +166,6 @@
       <div class="results-wrap career-wrap hidden" id="career-page-ach" role="tabpanel" aria-labelledby="career-tab-ach">
         <div class="ach-top"><span class="ach-count" id="ach-count"></span><div class="ach-total"><i id="ach-total-bar"></i></div></div>
         <div id="ach-groups"></div>
-        <p class="tt-note">Race feats count in races with at least 5 opponents.</p>
       </div>
       <div class="results-wrap career-wrap hidden" id="career-page-friends" role="tabpanel" aria-labelledby="career-tab-friends">
         <div class="friends-grid"><div class="dbox" id="friends-left"></div><div class="dbox" id="friends-right"></div></div>
@@ -192,7 +179,6 @@
             <tbody id="st-list"></tbody>
           </table>
         </div>
-        <p class="tt-note">Reaction time = from the moment the lights go out to when you press the throttle. Every race start counts: Grand Prix, Championship, online and the daily race challenges.</p>
       </div>
     </section>
 
@@ -414,7 +400,7 @@
             <button class="btn ghost" id="os-end">End season</button>
           </div>
         </div>
-        <p class="note">Up to 8 players per room. Empty seats are filled with AI drivers.</p>
+        <p class="note">2 to 8 players per room: a race starts when two have joined. Empty seats are filled with AI drivers.</p>
       </div>
     </section>
 
@@ -528,7 +514,7 @@
   <div id="whatsnew" class="modal hidden">
     <div class="modal-box wn-box" role="dialog" aria-labelledby="wn-title">
       <div class="wn-tag">What's new</div>
-      <h2 id="wn-title">Version 22.1</h2>
+      <h2 id="wn-title">Version 24.0</h2>
       <ul id="wn-list"></ul>
       <button class="btn red big" id="wn-ok">Got it</button>
     </div>
@@ -631,7 +617,9 @@
   </div>
   <div id="settings" class="modal hidden">
     <div class="modal-box settings-box">
-      <div class="modal-head"><h2>Settings</h2><button type="button" class="x-btn" id="settings-x" aria-label="Close settings" title="Close">
+      <div class="modal-head"><h2>Settings</h2>
+        <button type="button" class="btn small set-ctl" id="set-controls" aria-haspopup="dialog"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2.5" y="6" width="19" height="12" rx="2.5" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M6 10h1M9.5 10h1M13 10h1M16.5 10h1M7.5 14h9" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>Controls</button>
+        <button type="button" class="x-btn" id="settings-x" aria-label="Close settings" title="Close">
         <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"/></svg></button></div>
       <div class="seg set-tabs" id="set-tabs" role="tablist" aria-label="Settings">
         <button type="button" role="tab" data-v="driving" id="set-tab-driving" aria-controls="set-page-driving">Driving</button><button type="button" role="tab" data-v="view" id="set-tab-view" aria-controls="set-page-view">View</button><button type="button" role="tab" data-v="sound" id="set-tab-sound" aria-controls="set-page-sound">Sound</button><button type="button" role="tab" data-v="account" id="set-tab-account" aria-controls="set-page-account">Account</button>
@@ -698,7 +686,7 @@
           <div class="sf mc-row"><div class="sf-h">Menu colour<em class="new">New</em><span class="sf-note" id="set-mc-name">Red</span></div>
             <div class="mc-sw" id="set-mc" role="radiogroup" aria-label="Menu colour"></div></div>
           <label class="tog"><input type="checkbox" id="set-labels"><span class="t"><b>Driver names above cars</b></span></label>
-          <label class="tog"><input type="checkbox" id="set-ghost"><span class="t"><b>Ghost car of your best lap</b><span>In practice sessions</span></span></label>
+          <label class="tog"><input type="checkbox" id="set-ghost"><span class="t"><b>Ghost car of your best lap</b><span>In Time Trial &amp; Practice</span></span></label>
         </div>
         <div class="set-page" id="set-page-sound" data-tab="sound" role="tabpanel" aria-labelledby="set-tab-sound">
           <label class="tog"><input type="checkbox" id="set-mute"><span class="t"><b>Mute all sound</b><span class="key-only">Or press M</span></span></label>
@@ -713,6 +701,16 @@
         <div class="set-page" id="set-page-account" data-tab="account" role="tabpanel" aria-labelledby="set-tab-account"></div>
       </div>
       <button class="btn red" id="settings-close">Save</button>
+    </div>
+  </div>
+  <!-- (version 24) the controls, from the Controls button in Settings: the keyboard's, a phone's or tablet's, or a
+       controller's. It opens on the device you play on (main.js fills it in, with your own keys and buttons). -->
+  <div id="ctl" class="modal hidden">
+    <div class="modal-box ctl-box" role="dialog" aria-modal="true" aria-labelledby="ctl-title">
+      <div class="ctl-head"><h2 id="ctl-title">Controls</h2><button type="button" class="x-btn" id="ctl-x" aria-label="Close controls" title="Close">
+        <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"/></svg></button></div>
+      <div class="seg ctl-seg" id="ctl-seg" role="tablist" aria-label="Controls for"><button type="button" role="tab" data-v="keys">Keyboard</button><button type="button" role="tab" data-v="touch">Phone or tablet</button><button type="button" role="tab" data-v="pad">Controller</button></div>
+      <div class="ctl-body" id="ctl-body" role="tabpanel"></div>
     </div>
   </div>
 

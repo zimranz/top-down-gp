@@ -10,7 +10,10 @@
   function LocalGame(opts) {
     this.kind = opts.attract ? 'attract' : 'local';
     this.type = opts.type || 'practice';
-    this.tt = !!opts.tt;               // time trial: just you and your ghost
+    this.tt = !!opts.tt;               // Time Trial & Practice (version 24; a time trial before: just you and your ghost)
+    // (version 24: its AI cars - that many on track all session, the rest of the field in their garages; none: a time
+    //  trial, just you and your ghost, and only then do laps go on the leaderboard)
+    this.aiOut = this.tt ? Math.max(0, Math.min(21, Math.round(opts.aiCount || 0))) : 0;
     this.opts = opts;
     this.T = F1.getTrack(opts.track);
     const rng = F1.rng((Math.random() * 1e9) | 0);
@@ -22,7 +25,7 @@
       if (!ai) {
         ai = F1.DRIVERS.map(function (d) { return d.id; }).filter(function (id) { return id !== opts.driverId; });
         for (let i = ai.length - 1; i > 0; i--) { const j = Math.floor(rng() * (i + 1)); const t = ai[i]; ai[i] = ai[j]; ai[j] = t; }
-        ai = ai.slice(0, opts.aiCount || 0);
+        ai = ai.slice(0, this.tt ? (this.aiOut ? ai.length : 0) : (opts.aiCount || 0));
       }
       order = opts.attract ? ai : [opts.driverId].concat(ai);
       if (this.type !== 'practice') {
@@ -39,11 +42,12 @@
     const so = {
       type: this.type, track: this.T, entries: entries, laps: opts.laps || 0,
       aiLevel: opts.aiLevel || 'medium', collisions: this.type === 'practice' ? opts.collisions !== false : true,
-      drafting: opts.drafting !== false, runs: this.type === 'practice' && !opts.attract && !this.tt,
-      tyres: !opts.attract && !this.tt && opts.tyres === true, weather: !opts.attract && !this.tt && opts.weather === true,
-      seed: (rng() * 1e9) | 0, startMode: this.tt ? 'flying' : this.type === 'practice' && !opts.attract ? 'pit' : 'grid',
+      drafting: opts.drafting !== false, runs: this.type === 'practice' && !opts.attract && (!this.tt || this.aiOut > 0),
+      aiOut: this.tt && this.aiOut > 0 ? this.aiOut : null,
+      tyres: !opts.attract && opts.tyres === true, weather: !opts.attract && opts.weather === true,
+      seed: (rng() * 1e9) | 0, startMode: this.tt ? (opts.startMode === 'pit' ? 'pit' : 'flying') : this.type === 'practice' && !opts.attract ? 'pit' : 'grid',
       teamPace: opts.teamPace || null,             // (version 20: this weekend's team pace, when switched on)
-      damage: !opts.attract && !this.tt && opts.damage === true      // (version 21: front wing damage, off unless switched on)
+      damage: !opts.attract && opts.damage === true      // (version 21: front wing damage, off unless switched on)
     };
     if (opts.session) Object.assign(so, opts.session);       // (a daily challenge sets the session up its own way)
     this.S = new F1.Session(so);
@@ -60,7 +64,10 @@
     this.resumeT = 0;                  // after Resume: a 3-2-1 countdown with the game still frozen
     this.ended = false;
     this.msgs = new window.Messages();
-    this.sectors = new window.SectorTracker(this.T.id);
+    // (version 24: Time Trial & Practice - your best lap counts as part of the session, for the sector and lap colours)
+    const pb0 = this.tt && window.PB ? window.PB.get(this.T.id) : null;
+    this.pbStart = pb0 ? pb0.t : null;
+    this.sectors = new window.SectorTracker(this.T.id, this.tt);
     this.fx = [];
     this.wrongT = 0;
     this.stuckT = 0;
@@ -83,7 +90,7 @@
 
   /* The saved ghost lap to show in this session (practice only, if switched on in Settings). */
   LocalGame.prototype.ghostLap = function () {
-    if (this.type !== 'practice' || !this.me || this.run || (!this.tt && !window.Settings.data.ghost)) return null;
+    if (this.type !== 'practice' || !this.me || this.run || !window.Settings.data.ghost) return null;   // (version 24: the switch counts in Time Trial & Practice too)
     if (this.ghost === undefined) this.ghost = window.Ghost.load(this.T.id);
     return this.ghost;
   };
@@ -166,9 +173,11 @@
         // (version 20: a lap in a daily challenge never counts as your best lap - not your best lap or sectors, nor the
         // best laps your friends see)
         e.record = this.run ? false : window.PB.offer(this.T.id, e.t, F1.seatOf(this.me.driverId), e.pen ? null : e.sec);
+        e.col = window.HUD.lapColour(e, this.pbStart);          // (version 24: purple, green or white, as in F1)
         this.sectors.onLap(e);
-        if (this.tt) e.ttRank = window.TTBoard.offer(this.T.id, e.t, this.me.driverId);
-        if (this.tt && e.ttRank === 1 && !e.pen && window.Account) window.Account.ttLap(this.T.id, e.t, this.me.driverId);   // (version 21: the leaderboard)
+        // (version 24: your time trial laps and the leaderboard - only with no AI cars on track)
+        if (this.tt && !this.aiOut) e.ttRank = window.TTBoard.offer(this.T.id, e.t, this.me.driverId);
+        if (this.tt && !this.aiOut && e.ttRank === 1 && !e.pen && window.Account) window.Account.ttLap(this.T.id, e.t, this.me.driverId);   // (version 21: the leaderboard)
         this.saveGhost(e.t);
       }
       window.HUD.eventMessage(this.msgs, e, this.myId, function (id) { return self.S.byId[id].driverId; }, function (id) {
@@ -373,7 +382,7 @@
       timeLeft: isFinite(S.timeLimit) ? Math.max(0, S.timeLimit - S.time) : -1, timeTotal: isFinite(S.timeLimit) ? S.timeLimit : 0,
       fastestId: S.fastest ? S.fastest.id : null, own: this.me, msgs: this.msgs, tyres: S.tyres, tyresShow: this.tyresShown(),
       weather: S.weatherOn ? { rain: S.rain, wet: S.wet, ld: S.lineDry } : null,
-      started: this.started, wrongT: this.wrongT, stuckT: this.stuckT, sectors: this.sectors.view(), lapDel: this.lapDel
+      started: this.started, wrongT: this.wrongT, stuckT: this.stuckT, sectors: this.sectors.view(), lapDel: this.lapDel, ttPB: this.pbStart
     });
     if (this.resumeT > 0) hud.resume = Math.ceil(this.resumeT);
     if (this.run && this.run.boxBottom > 0) hud.msgTop = this.run.boxBottom;      // (the daily challenge box at the top)

@@ -135,6 +135,7 @@
     if (m && list.indexOf(m) >= 0) return m;
     const find = function (test) { for (let i = 0; i < list.length; i++) if (test(list[i])) return list[i]; return null; };
     if (L.id === 'home') return find(function (e) { return e.classList.contains('on') && !!e.closest('.home-tower'); }) || find(function (e) { return !!e.closest('.home-tower'); }) || list[0];
+    if (L.id === 'ctl') return find(function (e) { return e.classList.contains('on'); }) || list[0];      // (version 24: the controls on show)
     if (L.id === 'picker') return find(function (e) { return e.classList.contains('on') && !e.classList.contains('chip'); }) || find(function (e) { return e.classList.contains('track-card') || e.classList.contains('driver-btn'); }) || list[0];
     return find(function (e) { return e.classList.contains('btn') && e.classList.contains('red'); }) || find(function (e) { return !e.classList.contains('x-btn'); }) || list[0];
   }
