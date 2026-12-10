@@ -192,7 +192,7 @@
 
   // ---------------------------------------------------------------- the words on the screen
   const SEC = ['sector 1', 'sector 2', 'sector 3'];
-  const LV = { easy: 'Easy', medium: 'Medium', hard: 'Hard', extrahard: 'Very hard', expert: 'Expert' };
+  const LV = function (lv) { return (F1.AI_LEVEL_NAMES && F1.AI_LEVEL_NAMES[lv]) || lv; };   // (version 25: 'medium' is Easy, 'hard' Medium)
   /* Short labels under the title: ['Sector 2', 'Start P12', 'Rain', 'Hard AI', 'Intermediates'] */
   F1.dailyTags = function (ch) {
     const t = [];
@@ -201,7 +201,7 @@
     if (ch.laps) t.push(ch.laps + ' laps');
     if (ch.cars > 1) t.push('Start P' + ch.grid);
     t.push(ch.wet ? 'Rain' : 'Dry');
-    if (ch.level) t.push(LV[ch.level] + ' AI');
+    if (ch.level) t.push(LV(ch.level) + ' AI');
     t.push(ch.wet ? 'Intermediates' : 'Soft tyres');
     return t;
   };

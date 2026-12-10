@@ -230,6 +230,7 @@
       const x = layer.querySelector('.x-btn');
       if (x && usable(x)) { x.click(); return; }
       if (layer.id === 'whatsnew') $('wn-ok').click();
+      if (layer.id === 'welcome') $('wl-go').click();        // (version 25: the welcome note)
       return;
     }
     const b = layer.querySelector('.panel-head > .btn.ghost');

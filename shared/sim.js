@@ -34,9 +34,16 @@
      front wing, when the nose of the car hits another car or a barrier at 30 km/h or more (how fast they come together,
      not the car's own speed). Light touches, kerbs, grass, gravel and normal driving never do. A broken wing costs
      about a second a lap (less grip at the front: the car turns in less) until a pit stop for a new nose (8 s more in
-     the box); in practice and qualifying the garage puts it right. The AI follow the same rules and pit for it. */
-  const DMG_V = 30 / 3.6, DMG_GRIP = 0.95, DMG_TURN = 0.95, DMG_NOSE = 1.95, DMG_STOP = 8;
-  F1.DAMAGE = { v: DMG_V, grip: DMG_GRIP, turn: DMG_TURN, nose: DMG_NOSE, stop: DMG_STOP };
+     the box); in practice and qualifying the garage puts it right. The AI follow the same rules and pit for it.
+     Version 25: the left side, the right side or both. A hit on the left of the nose breaks the left side, on the right
+     the right side; head-on (the middle of the nose, or both front corners into a barrier) or a very hard hit (60 km/h
+     or more) breaks both, and a later hit on the other side breaks that one too. c.dmg: 1 the left side, 2 the right
+     side, 3 both. One side costs about 2.5 s a lap, both about 5 s (was about 1 s): less grip at the front, so the car
+     turns in less and the corners are slower - the straights are not. A new nose mends both. DMG_GRIP / DMG_TURN by
+     c.dmg (tests/wingcost.js: the Expert AI alone, laps 2-4, every track - more on fast tracks, less on slow ones). */
+  const DMG_V = 30 / 3.6, DMG_BOTH_V = 60 / 3.6, DMG_MID = 0.3, DMG_NOSE = 1.95, DMG_STOP = 8;
+  const DMG_GRIP = [1, 0.9, 0.9, 0.865], DMG_TURN = [1, 0.9, 0.9, 0.88];   // (all 38 tracks: +2.5 s, +5.1 s a lap)
+  F1.DAMAGE = { v: DMG_V, both: DMG_BOTH_V, mid: DMG_MID, grip: DMG_GRIP, turn: DMG_TURN, nose: DMG_NOSE, stop: DMG_STOP };
   const POINTS = (F1.POINTS = [25, 18, 15, 12, 10, 8, 6, 4, 2, 1]);
   F1.DT = 1 / 60;
   F1.SUBSTEPS = 2;
@@ -168,7 +175,10 @@
         const j = F1.contactImpulse(c, null, px, py, nx, ny, 0.25, 0.45, false);
         c.x += nx * pen; c.y += ny * pen;
         if (j > c.wallHit) c.wallHit = j;
-        if (k < 2 && F1.lastVn > (c.hitFront || 0)) { c.hitFront = F1.lastVn; c.hitSrc = -1; }   // (the front of the car: damage)
+        if (k < 2) {                                // (the front of the car: damage - version 25: the corners that touched,
+          c.hitSide = (c.hitSide || 0) | (k === 0 ? 1 : 2);   // their sides: square on, both - whichever took the hit's speed)
+          if (F1.lastVn > (c.hitFront || 0)) { c.hitFront = F1.lastVn; c.hitSrc = -1; }
+        }
       }
     }
   }
@@ -219,7 +229,7 @@
     if (T.bank) latRef *= T.bank[Q.idx];           // a banked corner: more grip
     let latAvail = latRef * grip;
     if (c.dirty < 1) latAvail *= c.dirty;          // dirty air behind another car
-    if (c.dmg) latAvail *= DMG_GRIP;               // (version 21: a broken front wing - see F1.DAMAGE)
+    if (c.dmg) latAvail *= DMG_GRIP[c.dmg & 3];    // (version 21: a broken front wing - see F1.DAMAGE; 25: one side or both)
     if (c.perf) latAvail *= c.perf.g;              // (version 21, career: your team's pace)
     const vfa = Math.abs(vf);
 
@@ -231,7 +241,7 @@
 
     // yaw: follow the steering (kinematic bicycle) limited by grip; lose authority when sliding
     let wT = (vf * Math.tan(delta)) / CAR.WB;
-    const wCap = (latAvail * (c.dmg ? 1.08 * DMG_TURN : 1.08)) / Math.max(vfa, 1.5);   // (a broken wing: it turns in less)
+    const wCap = (latAvail * (c.dmg ? 1.08 * DMG_TURN[c.dmg & 3] : 1.08)) / Math.max(vfa, 1.5);   // (a broken wing: it turns in less)
     if (wT > wCap) wT = wCap; else if (wT < -wCap) wT = -wCap;
     const beta = Math.atan2(Math.abs(vl), Math.max(vfa, 1));
     const werr = Math.abs(wT - c.w);
@@ -393,9 +403,10 @@
   //            with a little less of a speed advantage; the slipstream move from further back and at more corners
   // (lat and brake of Extra hard and Expert are set for each track: see F1.AI_TUNE below; these are only used for a
   // track that has no setting. Hard drives as Expert did up to version 17.)
+  /* Version 25: four levels. The old Easy is gone, and the names moved down one: what the player sees as Easy is
+     'medium', Medium is 'hard', Hard is 'extrahard', Expert is 'expert' (the ids, and how each one drives, are as
+     before; an old 'easy' - in saved settings, a championship, a career - is read as 'medium'). See F1.AI_LEVEL_NAMES. */
   const AI_LEVELS = (F1.AI_LEVELS = {
-    easy: { lat: 0.8, brake: 0.72, pace: 0.965, mistake: 0.34, divebomb: 0.05, gap: 0.2, react: [0.28, 0.6],
-      tow: 0.15, towFit: 0 },
     medium: { lat: 0.88, brake: 0.84, pace: 0.985, mistake: 0.18, divebomb: 0.025, gap: 0.16, react: [0.25, 0.45],
       tow: 0.4, towFit: 0.3, fight: 0.35 },
     hard: { lat: 1.0, brake: 1.0, pace: 1.0, mistake: 0.1, divebomb: 0.015, gap: 0.13, react: [0.22, 0.38], defend: 0.25,
@@ -405,7 +416,8 @@
     expert: { lat: 1.08, brake: 1.136, pace: 1.0, spread: 0.004, mistake: 0.015, divebomb: 0.004, gap: 0.11, react: [0.18, 0.3], slowStart: 0.03, attack: 1, defend: 1,
       tow: 1, towFit: 1, late: 1, fight: 1, fake: 0.8, undercut: 1, reach: 1 }
   });
-  F1.AI_LEVEL_IDS = ['easy', 'medium', 'hard', 'extrahard', 'expert'];
+  F1.AI_LEVEL_IDS = ['medium', 'hard', 'extrahard', 'expert'];
+  F1.AI_LEVEL_NAMES = { medium: 'Easy', hard: 'Medium', extrahard: 'Hard', expert: 'Expert' };
 
   /* Version 20: team pace (a switch in the race setup, off unless you turn it on). Some teams are quicker than others,
      as in real F1: the top five (Mercedes, McLaren, Red Bull, Ferrari, Racing Bulls) 0 to 0.3 s a lap behind the
@@ -836,7 +848,7 @@
     const lvl = AI_LEVELS[S.aiLevel] || AI_LEVELS.medium;
     const rk = lvl.reach || 0;          // (version 18: Hard and up set up a pass from a little further back - see AI_LEVELS)
     const sp = Math.hypot(c.vx, c.vy);
-    const dAI = c.dmg ? DMG_GRIP : 1;                      // (a broken front wing: less grip in corners - version 21)
+    const dAI = c.dmg ? DMG_GRIP[c.dmg & 3] : 1;           // (a broken front wing: less grip in corners - version 21)
     const prof = F1.speedProfile(T, S.aiLevel, c.tg, dAI);  // (slower on worn or harder tyres)
     const look = 8 + sp * 0.3;
     const i = F1.idxAt(T, c.s + look);
@@ -1956,12 +1968,16 @@
       if (c.wallHit > 2500) this.fx.push([Math.round(c.x * 10) / 10, Math.round(c.y * 10) / 10, Math.round(c.wallHit)]);
       c.wallHit = 0;
       if (c.hitFront) {
-        if (this.damage && !c.dmg && c.hitFront >= DMG_V && this.phase !== 'countdown' && !c.finished) {
-          c.dmg = 1;
-          this.events.push({ k: 'dmg', id: c.id, by: c.hitSrc, race: this.type === 'race' ? 1 : 0, x: Math.round(c.x * 10) / 10, y: Math.round(c.y * 10) / 10, v: Math.round(c.hitFront * 3.6) });
-          if (c.isAI && this.type === 'race') this.aiPitCall(c);       // (straight in, if the pit entry can still be made)
+        if (this.damage && c.hitFront >= DMG_V && this.phase !== 'countdown' && !c.finished) {
+          // (version 25: the side that was hit - both, head-on or 60 km/h and more; a second hit can break the other side)
+          const was = c.dmg | 0, now = was | (c.hitFront >= DMG_BOTH_V ? 3 : (c.hitSide || 3));
+          if (now !== was) {
+            c.dmg = now;
+            this.events.push({ k: 'dmg', id: c.id, by: c.hitSrc, side: now, race: this.type === 'race' ? 1 : 0, x: Math.round(c.x * 10) / 10, y: Math.round(c.y * 10) / 10, v: Math.round(c.hitFront * 3.6) });
+            if (!was && c.isAI && this.type === 'race') this.aiPitCall(c);   // (straight in, if the pit entry can still be made)
+          }
         }
-        c.hitFront = 0;
+        c.hitFront = 0; c.hitSide = 0;
       }
       if (c.gar && c.dmg) c.dmg = 0;                   // (the garage puts a new nose on)
       if (!c.out && !c.gar) {
@@ -2323,7 +2339,11 @@
           const px = F1.lastContact.x, py = F1.lastContact.y;
           [A, B].forEach(function (c) {
             const fx = (px - c.x) * Math.cos(c.a) + (py - c.y) * Math.sin(c.a);   // along the car: + towards the nose
-            if (fx > DMG_NOSE && F1.lastVn > (c.hitFront || 0)) { c.hitFront = F1.lastVn; c.hitSrc = (c === A ? B : A).id; }
+            const fy = (py - c.y) * Math.cos(c.a) - (px - c.x) * Math.sin(c.a);   // across it: + the right side (version 25)
+            if (fx > DMG_NOSE) {
+              c.hitSide = (c.hitSide || 0) | (fy < -DMG_MID ? 1 : fy > DMG_MID ? 2 : 3);   // (the middle of the nose: both)
+              if (F1.lastVn > (c.hitFront || 0)) { c.hitFront = F1.lastVn; c.hitSrc = (c === A ? B : A).id; }
+            }
           });
         }
         if (imp > 1500) this.fx.push([Math.round(F1.lastContact.x * 10) / 10, Math.round(F1.lastContact.y * 10) / 10, Math.round(imp)]);

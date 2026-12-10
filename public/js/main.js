@@ -36,10 +36,12 @@
   // a track id, or 'random' ("Surprise me": a random track, revealed when the session starts)
   const trackOk = function (id) { return id === 'random' || !!F1.TRACK_DEFS[id]; };
   if (!trackOk(gpOpts.track)) gpOpts.track = 'monza';
+  if (!F1.isAILevel(gpOpts.aiLevel)) gpOpts.aiLevel = 'medium';      // (version 25: no Easy any more - the old Medium is now called Easy)
   let gp = null;               // current Grand Prix weekend { opts, aiDrivers, grid, stages, idx, champ }
   let reconnect = null;        // (version 21, online) waiting for a dropped connection to come back: { code, timer }
   const champOpts = Object.assign({ driverId: 'NOR', aiCount: 15, aiLevel: 'medium', p1: 0, p2: 0, p3: 0, qualiLaps: 2, raceLaps: 5, teamPace: false, damage: false,
     calendar: ['silverstone', 'spa', 'monza', 'interlagos', 'abudhabi'] }, COND, Settings.data.champ || {});
+  if (!F1.isAILevel(champOpts.aiLevel)) champOpts.aiLevel = 'medium';
   /* The condition switches on a setup screen (prefix-draft / -tyres / -weather / -damage) for an options object. */
   function condInit(prefix, o) {
     [['draft', 'drafting'], ['tyres', 'tyres'], ['weather', 'weather'], ['damage', 'damage']].forEach(function (k) {
@@ -647,6 +649,7 @@
     aiLevel: oldPractice.aiLevel || 'medium', collisions: oldPractice.collisions !== false,
     drafting: true, tyres: false, weather: false, damage: false }, Settings.data.tt || {});
   if (!trackOk(ttOpts.track)) ttOpts.track = 'monza';
+  if (!F1.isAILevel(ttOpts.aiLevel)) ttOpts.aiLevel = 'medium';
   ttOpts.aiCount = Math.max(0, Math.min(21, Math.round(Number(ttOpts.aiCount) || 0)));
   if (ttOpts.start !== 'garage') ttOpts.start = 'flying';
   function showTTBoard(track) {
@@ -959,6 +962,7 @@
     load: function () {
       try {
         const c = JSON.parse(window.localStorage.getItem('topdowngp.champ') || 'null');
+        if (c && c.opts && !F1.isAILevel(c.opts.aiLevel)) c.opts.aiLevel = 'medium';   // (version 25: an old Easy championship)
         return c && c.v === 1 && Array.isArray(c.calendar) && Array.isArray(c.rounds) ? c : null;
       } catch (e) { return null; }
     },
@@ -1551,6 +1555,8 @@
       } else best.textContent = seen ? 'No lap time yet' : 'Not driven yet';
       const info = el('div', 'trk-info');
       info.append(nm, best);
+      // (version 25: the time played here, on the card - it was a tooltip, which phones and tablets can't show)
+      if (t.time >= 1) { const tm = el('div', 'trk-time', 'Played '); tm.appendChild(el('em', null, window.fmtPlayed(t.time))); info.appendChild(tm); }
       top.append(cv, info);
       const row = el('div', 'trk-row');
       [['Races', t.races], ['Wins', t.wins], ['Podiums', t.podiums]].forEach(function (x) {
@@ -1560,7 +1566,6 @@
       });
       if (t.best) row.appendChild(el('span', 'trk-chip p' + Math.min(4, t.best), 'Best P' + t.best));
       card.append(top, row);
-      if (t.time >= 1) card.title = window.fmtPlayed(t.time) + ' played here';
       box.appendChild(card);
       requestAnimationFrame(function () { Renderer.trackPreview(cv, O, { lw: 3 }); });
     });
@@ -1965,10 +1970,11 @@
     return document.body.classList.contains('touch') ? 'touch' : 'keys';
   }
   function kcap(t, cls) { return el('span', 'kc' + (cls ? ' ' + cls : ''), t); }
-  function ctlKeyboard(box) {
+  /* (version 25: the pieces are shared with the welcome note) The driving keys as one or two blocks of four: every
+     action's first key, then its second (if any has one). */
+  function driveKeys() {
     const K = Settings.data.keys, DRIVE = ['accel', 'left', 'brake', 'right'];
-    const kb = el('div', 'ctl-kb'), drive = el('div', 'ctl-drive'), list = el('div', 'ctl-list');
-    // the driving keys as one or two blocks of four: every action's first key, then its second (if any has one)
+    const drive = el('div', 'ctl-drive');
     const slots = [0, 1].filter(function (i) { return DRIVE.some(function (a) { return !!K[a][i]; }); });
     slots.forEach(function (i, n) {
       if (n) drive.appendChild(el('span', 'ctl-or', 'or'));
@@ -1980,34 +1986,44 @@
       drive.appendChild(cl);
     });
     if (!slots.length) drive.appendChild(el('span', 'ctl-or', 'No driving keys: choose them in Settings, on the Driving tab.'));
-    const row = function (keys, what) {
+    return drive;
+  }
+  /* A list of keys and what they do: rows of [keys, what] (a key: its name; null: none). DRS: your own keys. */
+  function keyList(rows, cls) {
+    const list = el('div', cls);
+    rows.forEach(function (rw) {
       const r = el('div', 'r'), k = el('span', 'ctl-keys');
-      keys.forEach(function (t) { k.appendChild(t ? kcap(t, 'sm') : kcap('—', 'sm none')); });
-      r.append(k, el('span', null, what));
+      rw[0].forEach(function (t) { k.appendChild(t ? kcap(t, 'sm') : kcap('—', 'sm none')); });
+      r.append(k, el('span', null, rw[1]));
       list.appendChild(r);
-    };
-    const drs = K.drs.filter(function (c) { return !!c; }).map(KeyBind.name);
-    row(drs.length ? drs : [null], 'DRS');
-    row(['R'], 'Car back on track');
-    row(['C'], 'Camera distance');
-    row(['F'], 'Full screen');
-    row(['Esc'], 'Pause');
-    kb.append(drive, list);
+    });
+    return list;
+  }
+  function drsKeys() { const d = Settings.data.keys.drs.filter(function (c) { return !!c; }).map(KeyBind.name); return d.length ? d : [null]; }
+  function ctlKeyboard(box) {
+    const kb = el('div', 'ctl-kb');
+    kb.append(driveKeys(), keyList([[drsKeys(), 'DRS'], [['R'], 'Car back on track'], [['C'], 'Camera distance'], [['F'], 'Full screen'], [['Esc'], 'Pause']], 'ctl-list'));
     box.append(kb, el('p', 'ctl-foot', 'Change your keys in Settings, on the Driving tab.'));
   }
-  function ctlTouch(box) {
+  /* The controls on a phone's screen (arrows or the slider, as you chose); brief: without the small labels. */
+  function phoneControls(brief) {
     const slide = Settings.data.touchMode === 'slide';
     const ph = el('div', 'ctl-phone');
     ph.innerHTML = '<svg class="map" viewBox="0 0 60 80" aria-hidden="true"><path d="M20 76 L22 30 Q24 14 40 12 L54 8 L56 14 L38 22 Q30 26 30 36 L28 74 Z" fill="none" stroke="#fff" stroke-width="3" stroke-linejoin="round"/><circle cx="22" cy="40" r="4" fill="#ffd600"/></svg>' +
       '<div class="t small" style="top:6%">❚❚</div><div class="t small" style="top:22%">↺</div>' +
-      '<div class="cap" style="right:28.5%;top:9%">Pause</div><div class="cap" style="right:28.5%;top:25%">Car back on track</div>' +
+      (brief ? '' : '<div class="cap" style="right:28.5%;top:9%">Pause</div><div class="cap" style="right:28.5%;top:25%">Car back on track</div>') +
       (slide ? '<div class="t slide"><i></i></div><div class="cap" style="left:3%;bottom:30%">Slide left and right to steer</div>'
         : '<div class="t arrow" style="left:3%">‹</div><div class="t arrow" style="left:18%">›</div><div class="cap" style="left:3%;bottom:44%">Hold to steer</div>') +
       '<div class="t brake">BRAKE</div><div class="t go">GO</div><div class="t drs">DRS</div>' +
-      '<div class="cap" style="right:16.5%;bottom:53%">Slide up from GO</div>';
-    box.append(ph, el('p', 'ctl-foot', 'Left thumb steers, right thumb drives. You can switch the ' + (slide ? 'slider to arrow buttons' : 'arrows to a slider') + ' in Settings, on the Driving tab.'));
+      (brief ? '' : '<div class="cap" style="right:16.5%;bottom:53%">Slide up from GO</div>');
+    return ph;
   }
-  function ctlController(box) {
+  function ctlTouch(box) {
+    const slide = Settings.data.touchMode === 'slide';
+    box.append(phoneControls(false), el('p', 'ctl-foot', 'Left thumb steers, right thumb drives. You can switch the ' + (slide ? 'slider to arrow buttons' : 'arrows to a slider') + ' in Settings, on the Driving tab.'));
+  }
+  /* A controller's buttons, PlayStation and Xbox side by side (your own buttons); rows: which ones (all by default). */
+  function padTable(rows) {
     const P = window.Pad, m = P.map(), t = el('table', 'ctl-pad');
     const tr = el('tr');
     ['', 'PlayStation', 'Xbox'].forEach(function (h) { tr.appendChild(el('th', null, h)); });
@@ -2019,12 +2035,16 @@
     };
     const names = function (bs, kind) { return bs.map(function (b) { return P.buttonName(b, kind); }); };
     [['Accelerate', [m.throttle]], ['Brake', [m.brake]], ['Steer', null], ['DRS', m.drs], ['Car back on track', [m.reset]], ['Camera distance', [m.camera]], ['Pause', [m.pause]]].forEach(function (r) {
+      if (rows && rows.indexOf(r[0]) < 0) return;
       const row = el('tr');
       row.appendChild(el('td', null, r[0]));
       ['ps', 'xbox'].forEach(function (k) { row.appendChild(cell(r[1] ? names(r[1], k) : ['Left stick', 'D-pad'])); });
       t.appendChild(row);
     });
-    box.append(t, el('p', 'ctl-foot', 'Change the buttons in Settings, on the Driving tab (Controller).'));
+    return t;
+  }
+  function ctlController(box) {
+    box.append(padTable(null), el('p', 'ctl-foot', 'Change the buttons in Settings, on the Driving tab (Controller).'));
   }
   let ctlView = 'keys';
   function renderControls() {
@@ -3173,6 +3193,7 @@
       }
     } catch (e) { gfxChip = null; }
     R.accel = gfxChip;               // (the stored tiles are used only when the graphics chip draws)
+    applyGlass();
     return gfxChip;
   }
   // (found out as the page opens, before the race behind the menus is first drawn: the stored tiles are used from the
@@ -3195,7 +3216,24 @@
     if (g === 'light') R.setLite(true);
     else if (g === 'sharp') { R.setLite(false); R.setSoft(false); R.setRainLite(false); }
     else { if (!perf.autoLite) R.setLite(false); R.setSoft(perf.autoSoft); R.setRainLite(perf.autoRain); }
+    applyGlass();
   }
+  /* Version 25: the menus' glass (the home panel, the menu pages and the windows over them: the race behind shows
+     through, blurred - body.glass-ok and body.attract, see the end of menus.css). The menu pages only over the race
+     behind the menus: a finished race stays hidden behind solid pages, as in 21.0 (the windows - pause, settings - are
+     glass over any race). And only with the full graphics: Low, a browser drawing without the graphics chip or Auto
+     having eased off get solid ones (the blur is work for every picture). */
+  let glassFor;
+  function applyGlass() {
+    const g = Settings.data.graphics;
+    document.body.classList.toggle('glass-ok', g === 'sharp' || (g !== 'light' && !perf.autoLite && gfxChip !== false));
+    document.body.classList.toggle('attract', !!(game && game.kind === 'attract'));
+  }
+  // (a window that scrolls: its title bar gets a background once the words go under it)
+  document.addEventListener('scroll', function (e) {
+    const b = e.target;
+    if (b && b.classList && b.classList.contains('modal-box')) b.classList.toggle('scrolled', b.scrollTop > 2);
+  }, true);
   function watchFrames(raw, driving, work) {
     if (!driving || document.hidden) { perf.t = 0; perf.slow = 0; perf.since = 0; return; }
     perf.since += raw;
@@ -3213,7 +3251,7 @@
     if (perf.t < 6) return;                            // (about 6 seconds of steady trouble, not a brief stutter)
     if (perf.slow / perf.t > 0.45) {
       if (touch) {
-        R.setLite(true); perf.autoLite = true;
+        R.setLite(true); perf.autoLite = true; applyGlass();
         toast('Graphics switched to Low to keep the game smooth (Settings → Graphics)', 6000);
       } else if (rainy) { perf.autoRain = true; R.setRainLite(true); }
       else { perf.autoSoft = true; R.setSoft(true); }
@@ -3408,6 +3446,7 @@
   function frame(now) {
     const t0 = performance.now(), raw = (now - last) / 1000;
     last = now;
+    if (game !== glassFor) { glassFor = game; applyGlass(); }     // (version 25: the menus' glass - see applyGlass)
     let dt = raw > 0.25 ? 0.25 : steadyDt(raw);
     // paused (and the 3-2-1 after it): time stands still, and so does the in-between position the cars are drawn at,
     // so at "go" the picture carries on from exactly where it stopped (no jump back). The 3-2-1 is counted before the
@@ -3455,19 +3494,14 @@
   graphicsChip();
   goHome();
   window.Account.start();
-  setTimeout(whatsNew, 1500);
+  setTimeout(startNotes, 1500);
   /* What's new (version 20): once after each update, on the home screen, for players who had played before (a new
      player just starts). The lines are this version's main changes. */
   const WHATS_NEW = [
-    '<b>Time Trial &amp; Practice:</b> one mode now. Chase your ghost alone, or share the track with AI cars',
-    '<b>One PB everywhere:</b> your fastest lap on a track in any mode (not daily challenges)',
-    '<b>Your saved laps were checked:</b> only laps that keep to the track limits stay',
-    '<b>Sector and lap colours</b> work like real F1: purple, green and yellow',
-    '<b>Controls</b> have moved to Settings, for keyboard, phone and controller',
-    '<b>Friends</b> has its own button on the home screen',
-    '<b>Online</b> races need two players or more',
-    '<b>Race fixes:</b> no more AI queues on street circuits, and lapped cars stay behind you at the flag',
-    '<b>Back up and Restore</b> have gone: sign in to keep your progress on every device'
+    '<b>A new look:</b> the home screen and every menu, with the race showing through',
+    '<b>Questions &amp; answers:</b> a new page, linked under the home buttons',
+    '<b>Four AI levels:</b> the old Easy has gone. The old Medium is now called Easy, Hard is Medium and Extra hard is Hard. Each drives as before',
+    '<b>Front wing damage:</b> the left side, the right side or both can break, and it costs more: about 2.5 s a lap, or 5 s with both sides gone'
   ];
   function whatsNew() {
     const KEY = 'topdowngp.seenVersion';
@@ -3489,6 +3523,44 @@
     done();
   }
   $('wn-ok').addEventListener('click', function () { $('whatsnew').classList.add('hidden'); });
+  /* Version 25: the welcome note - once on every device, the first time the game opens there (players from before 25
+     too, once): what the game is, good places to start, how to drive on the device you play on (a keyboard: your own
+     keys; a touch screen: the controls on the screen; a controller: its buttons), and the questions and answers.
+     Then What's new, for players who had played before. */
+  const WELCOME = 'topdowngp.welcomed';
+  function welcomeDue() {
+    try { if (window.localStorage.getItem(WELCOME) === '1') return false; } catch (e) { return false; }
+    return !(params.get('debug') === '1' && params.get('welcome') !== '1');      // (the tests: only when asked for)
+  }
+  function startNotes() { if (welcomeDue()) showWelcome(); else whatsNew(); }
+  function welcomeDrive(box) {
+    box.innerHTML = '';
+    box.appendChild(el('h3', null, 'How to drive'));
+    const v = controlsFor();
+    if (v === 'touch') box.append(phoneControls(true), el('p', 'wl-touch-line', 'Left thumb steers, right thumb drives.'));
+    else if (v === 'pad') box.appendChild(padTable(['Accelerate', 'Brake', 'Steer', 'DRS', 'Pause']));
+    else box.append(driveKeys(), keyList([[drsKeys(), 'DRS, where it’s allowed'], [['R'], 'Car back on track'], [['Esc'], 'Pause']], 'wl-rows'));
+    const more = el('p', 'wl-more', 'All the controls, any time: ');
+    more.appendChild(el('b', null, 'Settings › Controls'));
+    box.appendChild(more);
+  }
+  function showWelcome() {
+    // (only on the home screen, with no other window open: if a game or another window is up, a little later)
+    if (mode !== 'menu' || !$('home').classList.contains('active') || $('overlay').classList.contains('hidden') || document.querySelector('.modal:not(.hidden)')) {
+      setTimeout(startNotes, 3000); return;
+    }
+    welcomeDrive($('wl-drive'));
+    $('welcome').classList.remove('hidden');
+    try { window.localStorage.setItem(WELCOME, '1'); } catch (e) { /* ignore */ }
+  }
+  function closeWelcome() {
+    if ($('welcome').classList.contains('hidden')) return;
+    $('welcome').classList.add('hidden');
+    setTimeout(whatsNew, 400);                       // (then What's new, for players from before)
+  }
+  $('wl-go').addEventListener('click', closeWelcome);
+  clickOutside($('welcome'), function (t) { return t === $('welcome'); }, closeWelcome);
+  window.addEventListener('keydown', function (e) { if (e.key === 'Escape' && !$('welcome').classList.contains('hidden')) { e.preventDefault(); closeWelcome(); } });
 
   // version 18: the one-time check of your saved laps for the track limits rule (a few seconds after the game opens);
   // version 19: then, once, the laps it put aside are checked again with the gentler rule, and those that pass come back;

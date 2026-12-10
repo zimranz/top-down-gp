@@ -222,7 +222,7 @@
     own.auto = !!(flags & 16384);                 // a pit stop: the car drives itself through the pits (the server drives)
     own.drsElig[0] = !!(flags & 8); own.drsElig[1] = !!(flags & 16);
     own.finished = !!(flags & 32);
-    own.dmg = flags & 32768 ? 1 : 0;              // (version 21: a broken front wing - the car's own physics need it too)
+    own.dmg = (flags & 131072 ? 1 : 0) | (flags & 32768 ? 2 : 0);   // (a broken front wing - the car's own physics need it too; 25: the side)
     own.blue = !!(flags & 65536);
     F1.queryTrack(this.T, own.x, own.y, own.seg, Q);
     own.seg = Q.idx; own.s = Q.s; own.d = Q.d; own.dist = Q.dist;
@@ -429,7 +429,7 @@
       v.tyreC = this.rows[id] ? this.rows[id].ty || null : null;
       v.lvl = r.flags & 512 ? 1 : r.flags & 1024 ? -1 : 0;
       v.garage = !!(r.flags & 2048);
-      v.dmg = !!(r.flags & 32768);
+      v.dmg = (r.flags & 131072 ? 1 : 0) | (r.flags & 32768 ? 2 : 0);   // (version 25: the left side, the right side or both)
       if (v.garage) { v.ghost = false; garage.push(v); } else cars.push(v);
     }
     let focus = null;
@@ -442,7 +442,7 @@
       v.y = p.y + (own.y - p.y) * alpha + this.err.y;
       v.a = window.Renderer.lerpAngle(p.a, own.a, alpha) + this.err.a;
       v.vx = own.vx; v.vy = own.vy; v.delta = own.delta; v.drsOpen = own.drsOpen; v.surf = own.surf;
-      v.me = true; v.ghost = false; v.lock = false; v.dmg = !!own.dmg;
+      v.me = true; v.ghost = false; v.lock = false; v.dmg = own.dmg | 0;
       v.tyreC = this.rows[this.myId] ? this.rows[this.myId].ty || null : null;
       v.lvl = this.T.bridge ? F1.levelAt(this.T, own.s) : 0;
       v.garage = !!own.gar;

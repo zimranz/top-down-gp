@@ -73,7 +73,7 @@
         f[p] = v.x; f[p + 1] = v.y; f[p + 2] = v.a;
         b[q] |= ON | (inGarage ? VGAR : 0) | (v.drsOpen ? DRS : 0) | (v.lock ? LOCK : 0);
         b[q + 5] = Math.max(0, Math.min(255, Math.round((v.delta || 0) * 300) + 128));
-        b[q + 6] = ((v.surf || 0) & 7) | ((((v.lvl || 0) + 1) & 3) << 3) | (v.dmg ? 32 : 0);   // (version 21: a broken wing)
+        b[q + 6] = ((v.surf || 0) & 7) | ((((v.lvl || 0) + 1) & 3) << 3) | (v.dmg & 2 || v.dmg === true ? 32 : 0) | (v.dmg & 1 ? 64 : 0);   // (a broken wing: right, left - 25)
         if (v.tyreC) b[q + 1] = TY.indexOf(v.tyreC) + 1;
       }
     };
@@ -243,7 +243,7 @@
       if (!this.place(s, k, u, v)) continue;
       const q = (k * N + s) * NB, fl = b[q];
       v.delta = (b[q + 5] - 128) / 300; v.drsOpen = !!(fl & DRS); v.lock = !!(fl & LOCK);
-      v.surf = b[q + 6] & 7; v.lvl = ((b[q + 6] >> 3) & 3) - 1; v.dmg = !!(b[q + 6] & 32);
+      v.surf = b[q + 6] & 7; v.lvl = ((b[q + 6] >> 3) & 3) - 1; v.dmg = (b[q + 6] & 32 ? 2 : 0) | (b[q + 6] & 64 ? 1 : 0);
       v.tyreC = rec.tyres && b[q + 1] ? TY[b[q + 1] - 1] : null;
       v.garage = !!(fl & VGAR);
       v.follow = s === this.follow && !v.me;

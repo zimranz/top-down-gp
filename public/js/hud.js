@@ -65,7 +65,10 @@
     }
     // version 21: damage (a broken front wing) and blue flags
     else if (e.k === 'dmg' && e.id === myId) {
-      msgs.add('FRONT WING DAMAGED', { sub: e.race ? 'About a second a lap slower: box for a new nose (8 seconds more in the pits)' : 'Back to the garage for a new nose', color: '#ff5a4f', from: 'eng', key: 'dmg', dur: 6500 });
+      // (version 25: the left side, the right side or both - about 2.5 s a lap with one side gone, 5 s with both)
+      const side = e.side === 1 ? 'Left side' : e.side === 2 ? 'Right side' : 'Both sides';
+      msgs.add('FRONT WING DAMAGED', { sub: side + (e.race ? ': about ' + (e.side === 3 ? '5' : '2.5') + ' s a lap slower. Box for a new nose (8 s more in the pits)' : ': back to the garage for a new nose'),
+        color: '#ff5a4f', from: 'eng', key: 'dmg', dur: 6500 });
     }
     else if (e.k === 'nose' && e.id === myId) msgs.add('NEW NOSE FITTED', { sub: 'Front wing fixed', color: '#19c94a', from: 'eng', key: 'dmg', dur: 3500 });
     else if (e.k === 'blue' && e.id === myId) {

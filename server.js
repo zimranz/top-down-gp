@@ -587,7 +587,7 @@ function snapshot(room, keepFx) {
     let flags = (c.drsOpen ? 1 : 0) | (c.locked ? 2 : 0) | (c.slide ? 4 : 0) | (c.finished ? 32 : 0) | (c.lockFx ? 256 : 0) | (lv > 0 ? 512 : lv < 0 ? 1024 : 0) |
       (c.gar ? 2048 : 0) | (c.gar && c.gar.k === 'park' ? 4096 : 0) | (c.inPit ? 8192 : 0) |    // in the garage (or rolling in / out), parked, in the pit lane
       (!c.isAI && c.pitPlan && c.pitPlan.entered ? 16384 : 0) |       // a player's pit stop: the car drives itself through the pits
-      (c.dmg ? 32768 : 0) | (c.blue ? 65536 : 0);                     // (version 21: a broken front wing; blue flags for it)
+      (c.dmg & 2 ? 32768 : 0) | (c.blue ? 65536 : 0) | (c.dmg & 1 ? 131072 : 0);   // (a broken front wing: the right / left side - 25; blue flags)
     for (let z = 0; z < c.drsElig.length; z++) if (c.drsElig[z]) flags |= 8 << z;
     cars.push([c.id, r2(c.x), r2(c.y), r4(c.a), r2(c.vx), r2(c.vy), r3(c.w), r3(c.delta), flags, room.ack.get(c.id) || 0]);
   }

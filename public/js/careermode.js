@@ -33,6 +33,7 @@
   function load() {
     try {
       const k = JSON.parse(window.localStorage.getItem(KEY) || 'null');
+      if (k && !F1.isAILevel(k.level)) k.level = 'medium';       // (version 25: an old Easy career drives on the new Easy, the old Medium)
       return k && k.v === 1 && k.c && Array.isArray(k.c.calendar) && F1.team(k.team) ? k : null;
     } catch (e) { return null; }
   }

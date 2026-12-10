@@ -357,7 +357,7 @@
         md.appendChild(b);
       });
       mid.appendChild(md);
-      if (ch.what === 'time' || ch.what === 'speed') mid.appendChild(el('p', 'mu small', 'Beat the Medium AI for bronze, the Hard AI for silver and the Expert AI for gold.'));
+      if (ch.what === 'time' || ch.what === 'speed') mid.appendChild(el('p', 'mu small', 'Beat the ' + F1.AI_LEVEL_NAMES.medium + ' AI for bronze, the ' + F1.AI_LEVEL_NAMES.hard + ' AI for silver and the ' + F1.AI_LEVEL_NAMES.expert + ' AI for gold.'));
       const best = el('p', 'daily-best');
       if (mine && mine.s !== null) best.innerHTML = 'Your best today: <b>' + F1.dailyFormat(ch, mine.s, units()) + '</b>' + (mine.m ? ' (' + F1.DAILY_MEDALS[mine.m] + ')' : '') + ' · ' + mine.a + (mine.a === 1 ? ' attempt' : ' attempts');
       else if (mine && mine.a) best.textContent = 'No result yet today · ' + mine.a + (mine.a === 1 ? ' attempt' : ' attempts');

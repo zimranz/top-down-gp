@@ -2056,7 +2056,7 @@
       ctx.drawImage(ty, -0.4, -0.225, 0.8, 0.45);
       ctx.restore();
     }
-    const spr = carSprite(team, tc, drsOpen, L, tcamOf(c), !!c.dmg);
+    const spr = carSprite(team, tc, drsOpen, L, tcamOf(c), c.dmg === true ? 2 : c.dmg | 0);
     ctx.drawImage(spr, -CAR_X0, -CAR_HW, CAR_X0 + CAR_X1, 2 * CAR_HW);
     if (this.rainLights && !c.garage && ((this.flashT * 4 + (c.id || 0) * 0.37) % 1) < 0.55) {
       // the rain light, flashing (a glow made once, then just copied)
@@ -2106,7 +2106,7 @@
   }
   const sprites = {};
   function sprKey(team, tc, drsOpen, tcam, dmg) {
-    return team.primary + team.secondary + team.accent + (team.split ? 's' : '') + (tc || '-') + (drsOpen ? 'd' : '') + (tcam ? 'y' : '') + (dmg ? 'x' : '');
+    return team.primary + team.secondary + team.accent + (team.split ? 's' : '') + (tc || '-') + (drsOpen ? 'd' : '') + (tcam ? 'y' : '') + (dmg ? 'x' + dmg : '');
   }
   function carSprite(team, tc, drsOpen, L, tcam, dmg) {
     const key = sprKey(team, tc, drsOpen, tcam, dmg);
@@ -2146,7 +2146,7 @@
     for (let i = 0; i < cars.length; i++) {
       const c = cars[i];
       if (c.ghost || c.replay || !c.team) continue;
-      const tc = c.tyreC && F1.TYRES[c.tyreC] ? F1.TYRES[c.tyreC].col : null, m = memo.get(c.id), y = tcamOf(c), x = !!c.dmg;
+      const tc = c.tyreC && F1.TYRES[c.tyreC] ? F1.TYRES[c.tyreC].col : null, m = memo.get(c.id), y = tcamOf(c), x = c.dmg === true ? 2 : c.dmg | 0;
       if (m && m.tc === tc && m.L === L && m.team === c.team && m.x === x) continue;          // (this car's are ready)
       let all = true;
       for (let d = 0; d < 2; d++) {
@@ -2228,6 +2228,7 @@
      the undercut in shadow and a light down the sidepod, a stripe in the team's third colour, mirrors, the airbox with
      its camera (black on the team's first car, yellow on the second: tells team-mates apart), the diffuser, the beam
      wing, tread lines on the tyres and the rain light. o.tcam: 'y' = yellow camera; o.dmg: the front wing broken. */
+  const WING_BREAK = [[2.8, 0.1], [2.68, 0.16], [2.58, 0.04], [2.48, 0.2], [2.38, 0.08], [2.2, 0.18], [2.0, 0.18]];
   function drawCarLocal(ctx, team, delta, drsOpen, tyreC, tc, noFront, o) {
     o = o || {};
     if (tc === undefined) tc = tyreC && F1.TYRES[tyreC] ? F1.TYRES[tyreC].col : null;
@@ -2302,11 +2303,18 @@
     ctx.beginPath(); ctx.moveTo(0.72, -0.3); ctx.lineTo(0.78, -0.5); ctx.moveTo(0.72, 0.3); ctx.lineTo(0.78, 0.5); ctx.stroke();
     ctx.fillStyle = '#0e0e10'; ctx.beginPath(); ctx.ellipse(0.78, -0.54, 0.06, 0.12, 0, 0, TAU); ctx.ellipse(0.78, 0.54, 0.06, 0.12, 0, 0, TAU); ctx.fill();
     ctx.fillStyle = shadeHex(team.primary, 1.1); ctx.beginPath(); ctx.ellipse(0.79, -0.54, 0.035, 0.09, 0, 0, TAU); ctx.ellipse(0.79, 0.54, 0.035, 0.09, 0, 0, TAU); ctx.fill();
-    // the front wing: main plane and two flaps, end plates (a broken wing: the right half gone, a piece hanging off)
+    // the front wing: main plane and two flaps, end plates (a broken wing: the left half, the right half or both gone,
+    // a piece hanging off each broken side - version 25; o.dmg 1 the left, 2 the right, 3 both; true: the right)
+    const dm = o.dmg === true ? 2 : (o.dmg | 0);
     ctx.save();
-    if (o.dmg) {
-      ctx.beginPath(); ctx.moveTo(2.0, -1.2); ctx.lineTo(2.8, -1.2); ctx.lineTo(2.8, 0.1); ctx.lineTo(2.68, 0.16); ctx.lineTo(2.58, 0.04);
-      ctx.lineTo(2.48, 0.2); ctx.lineTo(2.38, 0.08); ctx.lineTo(2.2, 0.18); ctx.lineTo(2.0, 0.18); ctx.closePath(); ctx.clip();
+    if (dm) {
+      const brk = WING_BREAK;
+      ctx.beginPath();
+      if (dm & 1) { ctx.moveTo(2.0, -0.18); for (let i = brk.length - 1; i >= 0; i--) ctx.lineTo(brk[i][0], -brk[i][1]); }
+      else { ctx.moveTo(2.0, -1.2); ctx.lineTo(2.8, -1.2); }
+      if (dm & 2) for (let i = 0; i < brk.length; i++) ctx.lineTo(brk[i][0], brk[i][1]);
+      else { ctx.lineTo(2.8, 1.2); ctx.lineTo(2.0, 1.2); }
+      ctx.closePath(); ctx.clip();
     }
     ctx.fillStyle = shadeHex(team.secondary, 0.95);
     ctx.beginPath(); ctx.moveTo(2.68, -0.22); ctx.lineTo(2.68, 0.22); ctx.lineTo(2.56, 0.96); ctx.lineTo(2.44, 0.96); ctx.lineTo(2.5, 0.22); ctx.lineTo(2.5, -0.22); ctx.lineTo(2.44, -0.96); ctx.lineTo(2.56, -0.96); ctx.closePath(); ctx.fill();
@@ -2316,10 +2324,16 @@
     ctx.beginPath(); ctx.moveTo(2.34, -0.9); ctx.quadraticCurveTo(2.33, -0.45, 2.38, -0.2); ctx.moveTo(2.34, 0.9); ctx.quadraticCurveTo(2.33, 0.45, 2.38, 0.2); ctx.stroke();
     ctx.fillStyle = '#121214'; ctx.fillRect(2.28, -1.0, 0.36, 0.07); ctx.fillRect(2.28, 0.93, 0.36, 0.07);
     ctx.restore();
-    if (o.dmg) {
+    if (dm & 2) {
       ctx.save(); ctx.translate(2.3, 0.62); ctx.rotate(0.55);
       ctx.fillStyle = shadeHex(team.secondary, 0.8); ctx.fillRect(-0.05, -0.04, 0.24, 0.5);
       ctx.fillStyle = '#121214'; ctx.fillRect(-0.06, 0.42, 0.3, 0.07);
+      ctx.restore();
+    }
+    if (dm & 1) {                                   // (the left side: the same piece, mirrored)
+      ctx.save(); ctx.translate(2.3, -0.62); ctx.rotate(-0.55);
+      ctx.fillStyle = shadeHex(team.secondary, 0.8); ctx.fillRect(-0.05, -0.46, 0.24, 0.5);
+      ctx.fillStyle = '#121214'; ctx.fillRect(-0.06, -0.49, 0.3, 0.07);
       ctx.restore();
     }
     // the rear wing: main plane, flap (light green with DRS open), end plates, the beam wing below; the rain light

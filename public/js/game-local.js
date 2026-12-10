@@ -260,7 +260,7 @@
     v.x = c.px + (c.x - c.px) * alpha;
     v.y = c.py + (c.y - c.py) * alpha;
     v.a = window.Renderer.lerpAngle(c.pa, c.a, alpha);
-    v.vx = c.vx; v.vy = c.vy; v.delta = c.delta; v.drsOpen = c.drsOpen; v.surf = c.surf; v.lock = c.lockFx; v.dmg = !!c.dmg;
+    v.vx = c.vx; v.vy = c.vy; v.delta = c.delta; v.drsOpen = c.drsOpen; v.surf = c.surf; v.lock = c.lockFx; v.dmg = c.dmg | 0;
     v.tyreC = this.tyresShown() && c.tyre ? c.tyre.c : null;          // (coloured sidewalls)
     v.me = this.me === c;
     v.ghost = this.type === 'quali' && !v.me;

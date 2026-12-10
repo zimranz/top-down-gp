@@ -4,7 +4,7 @@
    At start-up every file under public/ and shared/ is read once: a content hash for each (8 hex digits), and for the
    text files (scripts, styles, pages, SVG pictures) a gzip and a brotli copy, all kept in memory (about 2 MB).
 
-   The pages (index.html, privacy.html) and the style sheet are rewritten so that the game's own files are asked for
+   The pages (index.html, privacy.html, faq.html) and the style sheet are rewritten so that the game's own files are asked for
    as name?v=<hash>. Such a request is kept by the browser for a year ("immutable"): an update changes the hash, so the
    name, so the browser fetches the new file at once and never uses the old copy again.
    Anything else (the pages themselves, a file asked for without its hash or with another one): "no-cache" with an
@@ -126,6 +126,7 @@ module.exports = function (app, opts) {
     let p = req.path;
     if (p === '/' || p === '/index.html') p = '/index.html';
     else if (p === '/privacy') p = '/privacy.html';
+    else if (p === '/faq') p = '/faq.html';                 // (version 25: questions and answers)
     let f;
     try { f = files.get(decodeURIComponent(p)); } catch (e) { f = null; }
     if (!f) return next();

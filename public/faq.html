@@ -1,0 +1,296 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Questions and answers · Top-Down GP</title>
+  <meta name="description" content="How to drive, the rules, the modes and where your progress is kept in Top-Down GP.">
+  <meta name="theme-color" content="#0b0b0e">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link href="https://fonts.googleapis.com/css2?family=Titillium+Web:wght@400;600;700;900&display=swap" rel="stylesheet">
+  <style>
+    :root {
+      --red: #e10600; --yellow: #ffd600; --green: #19c94a; --text: #f1f3f5; --body: #d3d7dc; --muted: #9aa1a8;
+      --line: rgba(255, 255, 255, 0.1); --card: rgba(255, 255, 255, 0.045);
+      --font: "Titillium Web", system-ui, -apple-system, "Segoe UI", sans-serif;
+      color-scheme: dark;
+    }
+    * { box-sizing: border-box; }
+    html { scroll-behavior: smooth; }
+    body { margin: 0; background: #0b0b0e; color: var(--text); font: 17px/1.6 var(--font); -webkit-font-smoothing: antialiased; }
+    /* the background: dark, with a red glow top right and a faint racing line across */
+    body::before { content: ''; position: fixed; inset: 0; z-index: -1; pointer-events: none;
+      background:
+        radial-gradient(900px 520px at 88% -8%, rgba(225, 6, 0, 0.2), transparent 62%),
+        radial-gradient(700px 460px at -12% 104%, rgba(255, 214, 0, 0.06), transparent 60%),
+        repeating-linear-gradient(115deg, transparent 0 46px, rgba(255, 255, 255, 0.018) 46px 48px),
+        #0b0b0e; }
+    a { color: var(--yellow); }
+
+    /* top bar: the game's name and the way back, always in reach */
+    .bar { position: sticky; top: 0; z-index: 5; background: rgba(11, 11, 14, 0.82); -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px);
+      border-bottom: 1px solid var(--line); }
+    .bar-in { max-width: 900px; margin: 0 auto; padding: 10px 22px; display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+    .logo { font-weight: 900; font-style: italic; font-size: 21px; letter-spacing: 0.5px; color: #fff; text-decoration: none; white-space: nowrap; }
+    .logo span { color: var(--red); }
+    .btn { display: inline-flex; align-items: center; gap: 8px; font: 700 15px/1 var(--font); color: #fff; text-decoration: none;
+      background: rgba(255, 255, 255, 0.1); border: 1px solid rgba(255, 255, 255, 0.18); border-radius: 8px; padding: 10px 16px; transition: background .15s; }
+    .btn:hover { background: rgba(255, 255, 255, 0.18); }
+    .btn.red { background: var(--red); border-color: var(--red); }
+    .btn.red:hover { background: #ff1f17; }
+    .btn.big { font-size: 19px; padding: 14px 24px; }
+    .chequer { height: 10px; background: conic-gradient(#f1f3f5 25%, #141418 0 50%, #f1f3f5 0 75%, #141418 0) 0 0 / 10px 10px; opacity: 0.85; }
+
+    /* the top of the page */
+    .hero { max-width: 900px; margin: 0 auto; padding: 46px 22px 6px; }
+    .kicker { font-weight: 700; font-size: 13px; letter-spacing: 2px; text-transform: uppercase; color: var(--muted); }
+    h1 { margin: 4px 0 10px; font-size: clamp(46px, 8vw, 74px); line-height: 0.95; font-weight: 900; font-style: italic; text-transform: uppercase; letter-spacing: 0.5px;
+      text-shadow: 0 6px 30px rgba(0, 0, 0, 0.6); }
+    h1 span { color: var(--red); }
+    .lead { margin: 0 0 16px; font-size: 19px; color: var(--body); max-width: 640px; }
+    .updated { display: inline-flex; align-items: center; gap: 8px; font-weight: 700; font-size: 14px; color: #cfd3d8;
+      background: rgba(255, 255, 255, 0.06); border: 1px solid var(--line); border-radius: 999px; padding: 4px 13px; }
+    .updated i { width: 8px; height: 8px; border-radius: 50%; background: var(--green); box-shadow: 0 0 8px rgba(25, 201, 74, 0.7); }
+
+    main { max-width: 900px; margin: 0 auto; padding: 18px 22px 30px; }
+
+    /* the four things that matter most */
+    .facts { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin: 0 0 14px; }
+    .fact { background: var(--card); border: 1px solid rgba(255, 255, 255, 0.08); border-radius: 14px; padding: 16px 15px 14px; }
+    .fact svg { width: 28px; height: 28px; color: var(--yellow); display: block; }
+    .fact b { display: block; margin-top: 10px; font-size: 17px; line-height: 1.2; font-weight: 900; font-style: italic; text-transform: uppercase; letter-spacing: 0.2px; }
+    .fact span { display: block; margin-top: 5px; color: var(--muted); font-size: 14px; line-height: 1.35; }
+
+    .short { position: relative; background: linear-gradient(90deg, rgba(225, 6, 0, 0.13), rgba(255, 255, 255, 0.035) 55%);
+      border: 1px solid rgba(225, 6, 0, 0.35); border-radius: 14px; padding: 16px 20px 16px 24px; margin: 0 0 26px; overflow: hidden; }
+    .short::before { content: ''; position: absolute; left: 0; top: 0; bottom: 0; width: 5px; background: var(--red); }
+    .short p { margin: 0; color: var(--body); }
+    .label { display: block; font-weight: 700; font-size: 13px; letter-spacing: 1.5px; text-transform: uppercase; color: #ff6b63; margin-bottom: 4px; }
+
+    /* the sections */
+    section { background: var(--card); border: 1px solid rgba(255, 255, 255, 0.08); border-radius: 16px; padding: 22px 24px 18px; margin: 0 0 14px; }
+    section h2 { display: flex; align-items: center; gap: 12px; margin: 0 0 10px; font-size: 24px; line-height: 1.1; font-weight: 900; font-style: italic;
+      text-transform: uppercase; letter-spacing: 0.3px; }
+    .num { flex: none; display: inline-grid; place-items: center; width: 32px; height: 32px; border-radius: 8px; background: var(--red);
+      font-size: 17px; font-weight: 900; font-style: italic; color: #fff; transform: skewX(-8deg); }
+    section p { margin: 8px 0; color: var(--body); }
+    b { color: #fff; }
+    ul.list { list-style: none; padding: 0; margin: 10px 0; }
+    ul.list li { position: relative; padding-left: 24px; margin: 7px 0; color: var(--body); }
+    ul.list li::before { content: ''; position: absolute; left: 3px; top: 0.6em; width: 9px; height: 9px; background: var(--red); transform: skewX(-14deg); }
+    kbd { font: 700 14px/1.5 var(--font); color: #fff; background: rgba(255, 255, 255, 0.12); border-radius: 5px; padding: 1px 8px; white-space: nowrap; }
+    .path { white-space: nowrap; }
+    .path em { font-style: normal; color: var(--muted); margin: 0 4px; }
+
+    .tiles { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin: 12px 0 8px; }
+    .tiles.two { grid-template-columns: repeat(2, 1fr); }
+    .tile { background: rgba(0, 0, 0, 0.25); border: 1px solid rgba(255, 255, 255, 0.08); border-radius: 12px; padding: 13px 15px; }
+    .tile b { display: block; font-size: 18px; font-weight: 900; font-style: italic; text-transform: uppercase; letter-spacing: 0.3px; }
+    .tile span { display: block; color: var(--body); font-size: 15px; line-height: 1.45; margin-top: 3px; }
+    .tile span .path, .tile span kbd { display: inline; }
+
+    footer { max-width: 900px; margin: 0 auto; padding: 8px 22px 56px; text-align: center; }
+    footer p { color: var(--muted); font-size: 14px; margin: 14px 0 0; }
+
+    @media (max-width: 760px) {
+      body { font-size: 16px; }
+      .hero { padding: 30px 16px 4px; }
+      .lead { font-size: 17px; }
+      main { padding: 14px 12px 24px; }
+      .facts { grid-template-columns: 1fr 1fr; gap: 10px; }
+      .fact { padding: 13px 12px 12px; }
+      .fact b { font-size: 15px; }
+      section { padding: 18px 16px 14px; border-radius: 14px; }
+      section h2 { font-size: 21px; }
+      .tiles, .tiles.two { grid-template-columns: 1fr; }
+      .bar-in { padding: 9px 14px; }
+      .logo { font-size: 18px; }
+      .btn { font-size: 14px; padding: 9px 13px; }
+      footer { padding: 4px 16px 44px; }
+    }
+  
+    /* ---- the FAQ (version 25): as the privacy page, with questions that open */
+    .topics { display: flex; flex-wrap: wrap; gap: 8px; margin: 6px 0 4px; }
+    .topics a { font-weight: 700; font-size: 14.5px; color: #e6e9ec; text-decoration: none; background: rgba(255, 255, 255, 0.06);
+      border: 1px solid var(--line); border-radius: 999px; padding: 6px 14px; transition: background .15s; }
+    .topics a:hover { background: rgba(255, 255, 255, 0.12); color: #fff; }
+    section { scroll-margin-top: 72px; }
+    .ico { flex: none; display: inline-grid; place-items: center; width: 34px; height: 34px; border-radius: 8px; background: var(--red); transform: skewX(-8deg); }
+    .ico svg { width: 19px; height: 19px; fill: none; stroke: #fff; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; transform: skewX(8deg); }
+    details.qa { border-top: 1px solid var(--line); }
+    section h2 + details.qa { border-top: 0; }
+    details.qa summary { list-style: none; cursor: pointer; display: flex; align-items: center; justify-content: space-between; gap: 16px;
+      padding: 13px 2px; font-weight: 700; font-size: 18px; line-height: 1.3; color: #fff; }
+    details.qa summary::-webkit-details-marker { display: none; }
+    details.qa summary::after { content: ''; flex: none; width: 9px; height: 9px; margin-right: 4px; border-right: 2.5px solid var(--muted); border-bottom: 2.5px solid var(--muted);
+      transform: translateY(-3px) rotate(45deg); transition: transform .2s; }
+    details.qa[open] summary::after { transform: translateY(2px) rotate(225deg); border-color: var(--red); }
+    details.qa summary:hover::after { border-color: #fff; }
+    details.qa summary:focus-visible { outline: 2px solid #fff; outline-offset: 2px; border-radius: 6px; }
+    details.qa p { margin: -2px 0 14px; max-width: 46em; }
+    details.qa p + p { margin-top: -6px; }
+    .c-purple { color: #c58bff; } .c-green { color: #19c94a; } .c-yellow { color: #ffd600; }
+    @media (prefers-reduced-motion: reduce) { details.qa summary::after { transition: none; } }
+    @media (max-width: 760px) {
+      details.qa summary { font-size: 16.5px; padding: 12px 0; }
+      .topics a { font-size: 13.5px; padding: 5px 12px; }
+    }
+</style>
+</head>
+<body>
+<div class="bar"><div class="bar-in">
+  <a class="logo" href="/">TOP-DOWN <span>GP</span></a>
+  <a class="btn" href="/">← Back to the game</a>
+</div></div>
+<div class="chequer" aria-hidden="true"></div>
+
+<header class="hero">
+  <div class="kicker">Top-Down GP</div>
+  <h1>Questions <span>&amp; answers</span></h1>
+  <p class="lead">How to drive, the rules of the track, the modes, and where your progress is kept.</p>
+  <nav class="topics" aria-label="Topics">
+    <a href="#start">Getting started</a><a href="#driving">Driving</a><a href="#rules">Rules</a><a href="#laps">Lap times</a><a href="#modes">Modes</a><a href="#online">Online</a><a href="#progress">Progress</a><a href="#devices">Phones</a>
+  </nav>
+</header>
+
+<main>
+  <section id="start">
+    <h2><span class="ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M5 21V4M5 4h12l-2.5 4L17 12H5"/></svg></span>Getting started</h2>
+    <details class="qa" open>
+      <summary>What is Top-Down GP?</summary>
+      <p>A Formula 1 racing game seen from above, played in your browser on a computer, a phone or a tablet. All 11 teams and 22 drivers of the 2026 grid race on 38 circuits: the 24 of the 2026 calendar and 14 classic tracks. There is nothing to install.</p>
+    </details>
+    <details class="qa">
+      <summary>Where should I start?</summary>
+      <p><b>Time Trial &amp; Practice</b> is the best place to learn a track: drive as long as you like and chase your ghost. Then try a <b>Grand Prix</b>: practice, qualifying and a race against 21 AI drivers. The <b>Daily challenge</b> is a new short challenge every day.</p>
+    </details>
+    <details class="qa">
+      <summary>Do I need an account?</summary>
+      <p>No. The whole game works without signing in. Signing in with Google is up to you: it adds the leaderboards, friends, and a copy of your progress kept with your account.</p>
+    </details>
+  </section>
+
+  <section id="driving">
+    <h2><span class="ico" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="2.2"/><path d="M3.5 10.5h6.3M14.2 10.5h6.3M12 14.2V21"/></svg></span>Driving</h2>
+    <details class="qa" open>
+      <summary>How do I drive?</summary>
+      <p>On a keyboard: <kbd>↑</kbd> or <kbd>W</kbd> to accelerate, <kbd>↓</kbd> or <kbd>S</kbd> to brake, <kbd>←</kbd> <kbd>→</kbd> or <kbd>A</kbd> <kbd>D</kbd> to steer. On a phone or tablet: your left thumb steers with the arrows (or a slider), your right thumb presses GO and BRAKE. With a controller: R2 or RT to accelerate, L2 or LT to brake, the left stick to steer.</p>
+      <p>Every control is in <span class="path"><kbd>Settings</kbd><em>›</em><kbd>Controls</kbd></span>. You can change your keys and buttons in <span class="path"><kbd>Settings</kbd><em>›</em><kbd>Driving</kbd></span>.</p>
+    </details>
+    <details class="qa">
+      <summary>Can I use a controller?</summary>
+      <p>Yes. PlayStation and Xbox controllers work, and most others: connect it, press a button, and play.</p>
+    </details>
+    <details class="qa">
+      <summary>What is DRS?</summary>
+      <p>It opens the rear wing for more speed on the straights. Press <kbd>Shift</kbd> or <kbd>Space</kbd> in a DRS zone. In a race, as in F1, you can use it from lap 2 when you are within a second of the car ahead at the detection line.</p>
+    </details>
+    <details class="qa">
+      <summary>My car is stuck. What do I do?</summary>
+      <p>Press <kbd>R</kbd> (△ or Y on a controller) to put it back on the track.</p>
+    </details>
+  </section>
+
+  <section id="rules">
+    <h2><span class="ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 20 12 4l8 16z"/><path d="M12 10v4.5M12 17.2v.1"/></svg></span>The rules</h2>
+    <details class="qa">
+      <summary>What are track limits?</summary>
+      <p>The white lines and the kerbs are the edge of the track. If all four wheels go past them and you gain time, that lap time is deleted. In a race you get three warnings for it, then a 5-second penalty each time after that.</p>
+    </details>
+    <details class="qa">
+      <summary>Why do I have to give a place back?</summary>
+      <p>As in F1, a place gained with all four wheels off the track must be given back within 20 seconds, or it is a 10-second penalty (and 5 seconds more for each extra place). It doesn't count when the other car pitted, spun or went off, or when you were pushed off.</p>
+    </details>
+    <details class="qa">
+      <summary>What is a jump start?</summary>
+      <p>Pressing the throttle before the five red lights go out. It costs a 5-second penalty, so wait for the lights to go out.</p>
+    </details>
+    <details class="qa">
+      <summary>Do I have to make a pit stop?</summary>
+      <p>In a race of 3 laps or more with tyre wear on, yes: at least one stop, unless you used rain tyres. Finishing without one is a 30-second penalty. Drive into the pit lane and your crew does the rest.</p>
+    </details>
+  </section>
+
+  <section id="laps">
+    <h2><span class="ico" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="12" cy="13" r="8"/><path d="M12 13V9M10 2.5h4M19 6l1.5-1.5"/></svg></span>Lap times</h2>
+    <details class="qa" open>
+      <summary>What do the colours of my times mean?</summary>
+      <p>As in F1: <b class="c-purple">purple</b> is the fastest anyone has gone in the session so far, <b class="c-green">green</b> is your own best of the session, and <b class="c-yellow">yellow</b> is slower than your own best. Lap times are purple, green or white. In Time Trial &amp; Practice your PB counts as part of the session.</p>
+    </details>
+    <details class="qa">
+      <summary>What is my PB?</summary>
+      <p>Your personal best: your fastest lap on a track in any mode except the daily challenges. It is the same on every screen.</p>
+    </details>
+    <details class="qa">
+      <summary>Why did one of my old lap times disappear?</summary>
+      <p>Every saved lap was checked against the track limits in version 24. A lap stayed if its replay passed, or if it was set after 6 December 2026, when every lap started being checked as it was driven. Laps with no replay to check were taken out.</p>
+    </details>
+    <details class="qa">
+      <summary>What is the ghost?</summary>
+      <p>A see-through replay of your best lap on that track, driving with you in Time Trial &amp; Practice. You can't hit it. Turn it off in <span class="path"><kbd>Settings</kbd><em>›</em><kbd>View</kbd></span>.</p>
+    </details>
+    <details class="qa">
+      <summary>Which laps go on the leaderboard?</summary>
+      <p>Laps from Time Trial &amp; Practice driven with no AI cars on track, by players who are signed in.</p>
+    </details>
+  </section>
+
+  <section id="modes">
+    <h2><span class="ico" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="4" y="4" width="7" height="7" rx="1"/><rect x="13" y="4" width="7" height="7" rx="1"/><rect x="4" y="13" width="7" height="7" rx="1"/><rect x="13" y="13" width="7" height="7" rx="1"/></svg></span>The modes</h2>
+    <details class="qa">
+      <summary>How does the daily challenge work?</summary>
+      <p>One challenge a day, the same for everyone, with a new one at midnight UK time. There are nine kinds, from a fastest lap to a short race, and each earns a medal.</p>
+    </details>
+    <details class="qa">
+      <summary>How does Career work?</summary>
+      <p>You start at the back of the grid, at Audi, Alpine or Cadillac. Race whole seasons, and good results bring offers from better teams.</p>
+    </details>
+    <details class="qa">
+      <summary>What is the difference between a Championship and a Grand Prix?</summary>
+      <p>A <b>Grand Prix</b> is one weekend on one track. A <b>Championship</b> is your own season: choose the calendar (2 tracks or more), race every round, and score points for the top 10 (25, 18, 15, 12, 10, 8, 6, 4, 2, 1).</p>
+    </details>
+  </section>
+
+  <section id="online">
+    <h2><span class="ico" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="9" cy="8.5" r="3.3"/><path d="M2.8 19.5c.5-3.3 3.1-5.3 6.2-5.3s5.7 2 6.2 5.3"/><circle cx="17" cy="9.5" r="2.6"/><path d="M16.4 14.3c2.6 0 4.5 1.6 4.9 4.6"/></svg></span>Online</h2>
+    <details class="qa">
+      <summary>How do I race my friends?</summary>
+      <p>Choose <b>Online with friends</b>, make a room, and send your friends its code or the invite link. A room takes 2 to 8 players, with AI cars in the empty seats, and a race starts once two players have joined.</p>
+    </details>
+    <details class="qa">
+      <summary>What happens if someone's connection drops?</summary>
+      <p>Their car is kept for 30 seconds: in a race the AI drives it on, so they can come back where they were. If someone leaves, the race carries on.</p>
+    </details>
+  </section>
+
+  <section id="progress">
+    <h2><span class="ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M5 4h11l3 3v13H5z"/><path d="M8 4v5h7V4M8 20v-6h8v6"/></svg></span>Your progress</h2>
+    <details class="qa">
+      <summary>Where is my progress saved?</summary>
+      <p>In your browser, on this device. If you sign in, a copy is kept with your account and comes back on any device you sign in on. Clearing your browser's data for the game deletes what is on this device.</p>
+    </details>
+    <details class="qa">
+      <summary>How do I delete my data?</summary>
+      <p><span class="path"><kbd>Settings</kbd><em>›</em><kbd>Account</kbd><em>›</em><kbd>Delete my online data</kbd></span> removes everything kept with your account. The <a href="/privacy">privacy page</a> explains what is kept and where.</p>
+    </details>
+  </section>
+
+  <section id="devices">
+    <h2><span class="ico" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="3" y="7" width="18" height="10" rx="2.2"/><path d="M17.5 10.5v3"/></svg></span>Phones and speed</h2>
+    <details class="qa">
+      <summary>Can I play on a phone or tablet?</summary>
+      <p>Yes. Turn it on its side and the controls appear on the screen.</p>
+    </details>
+    <details class="qa">
+      <summary>The game isn't smooth. What can I do?</summary>
+      <p>Try <b>Low</b> in <span class="path"><kbd>Settings</kbd><em>›</em><kbd>View</kbd><em>›</em><kbd>Graphics</kbd></span>. On a computer, check that graphics acceleration is on in your browser's settings, and that battery saver is off.</p>
+    </details>
+  </section>
+</main>
+
+<footer>
+  <a class="btn red big" href="/">Back to the game</a>
+  <p>Top-Down GP · <a href="/privacy">Privacy</a></p>
+</footer>
+</body>
+</html>

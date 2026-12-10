@@ -28,7 +28,7 @@
       <header class="home-top">
         <div class="home-brand">
           <div class="logo">TOP-DOWN <span>GP</span></div>
-          <div class="ph-ver"><span class="ver-t"></span> · <a href="/privacy" target="_blank" rel="noopener">Privacy</a></div>
+          <div class="ph-ver"><span class="ver-t"></span> · <a href="/privacy" target="_blank" rel="noopener">Privacy</a> · <a href="/faq" target="_blank" rel="noopener">FAQ</a></div>
         </div>
         <div class="home-tools">
           <button type="button" class="tool" id="home-cb" aria-pressed="false" title="Colours that are easier to tell apart">
@@ -56,9 +56,9 @@
           <button type="button" class="row" data-go="tt" data-hero="tt"><b>Time Trial &amp; Practice</b></button>
           <button type="button" class="row online" data-go="online" data-hero="online"><b>Online with friends</b></button>
           <div class="pair">
-            <button type="button" class="career-btn" data-go="career">Statistics<span class="ach-badge hidden" id="career-badge"></span></button>
-            <button type="button" data-go="career" data-tab="friends" id="home-friends">Friends</button>
-            <button type="button" data-act="settings">Settings</button>
+            <button type="button" class="career-btn" data-go="career"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h16M7 16.5v-5M12 16.5V6M17 16.5v-8"/></svg>Statistics<span class="ach-badge hidden" id="career-badge"></span></button>
+            <button type="button" data-go="career" data-tab="friends" id="home-friends"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8.5" r="3.3"/><path d="M2.8 19.5c.5-3.3 3.1-5.3 6.2-5.3s5.7 2 6.2 5.3"/><circle cx="17" cy="9.5" r="2.6"/><path d="M16.4 14.3c2.6 0 4.5 1.6 4.9 4"/></svg>Friends</button>
+            <button type="button" data-act="settings"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h9M17 7h3M4 17h3M11 17h9M4 12h4M12 12h8"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/><circle cx="10" cy="12" r="2"/></svg>Settings</button>
           </div>
         </nav>
         <div class="home-cap" id="home-cap" aria-live="polite">
@@ -69,7 +69,7 @@
         </div>
       </div>
       <footer class="home-foot">
-        <div class="ver"><span id="version"></span> · <a href="/privacy" target="_blank" rel="noopener" id="home-privacy">Privacy</a></div>
+        <div class="ver"><span id="version"></span> · <a href="/privacy" target="_blank" rel="noopener" id="home-privacy">Privacy</a> · <a href="/faq" target="_blank" rel="noopener" id="home-faq">FAQ</a></div>
       </footer>
     </section>
 
@@ -96,7 +96,7 @@
             <h3>AI cars on track</h3>
             <div class="opp-row">
               <div class="opp-n"><input type="range" class="fill" id="tt-ai" min="0" max="21" value="0" aria-label="How many AI cars on track"><span class="val" id="tt-ai-val">0</span></div>
-              <div class="seg levels" id="tt-level" aria-label="AI difficulty"><button data-v="easy">Easy</button><button data-v="medium" class="on">Medium</button><button data-v="hard">Hard</button><button data-v="extrahard">Extra hard</button><button data-v="expert">Expert</button></div>
+              <div class="seg levels" id="tt-level" aria-label="AI difficulty"><button data-v="medium" class="on">Easy</button><button data-v="hard">Medium</button><button data-v="extrahard">Hard</button><button data-v="expert">Expert</button></div>
             </div>
             <label class="tog"><input type="checkbox" id="tt-coll" checked><span class="t"><b>Cars can hit each other</b><span>Turn it off to practise without contact</span></span></label>
             <p class="ttp-note" id="tt-ai-note">The rest of the field stays in the garages.</p>
@@ -105,7 +105,7 @@
               <label class="tog" title="Right behind another car on a straight there is less air to push through: you go faster"><input type="checkbox" id="tt-draft"><span class="t"><b>Drafting</b><span>Slipstream on the straights</span></span></label>
               <label class="tog" title="Tyres wear out as you drive"><input type="checkbox" id="tt-tyres"><span class="t"><b>Tyre wear</b><span>And pit stops</span></span></label>
               <label class="tog" title="Rain can come and go during a session, as it would at that track"><input type="checkbox" id="tt-weather"><span class="t"><b>Weather</b><span>Rain can come and go</span></span></label>
-              <label class="tog" title="A hard hit breaks your front wing: about a second a lap slower until a new nose in the pits"><input type="checkbox" id="tt-damage"><span class="t"><b>Damage</b><span>Big hits break your front wing</span></span></label>
+              <label class="tog" title="A hard hit breaks your front wing: one side costs about 2.5 s a lap, both sides about 5 s, until a new nose in the pits"><input type="checkbox" id="tt-damage"><span class="t"><b>Damage</b><span>Big hits break your front wing</span></span></label>
             </div></div>
         </div>
         <div class="setup-opts ttp-lbcol">
@@ -210,7 +210,7 @@
             <h3>Opponents</h3>
             <div class="opp-row">
               <div class="opp-n"><input type="range" class="fill" id="gp-ai" min="1" max="21" value="15" aria-label="How many AI cars"><span class="val" id="gp-ai-val">15</span></div>
-              <div class="seg levels" id="gp-level" aria-label="AI difficulty"><button data-v="easy">Easy</button><button data-v="medium" class="on">Medium</button><button data-v="hard">Hard</button><button data-v="extrahard">Extra hard</button><button data-v="expert">Expert</button></div>
+              <div class="seg levels" id="gp-level" aria-label="AI difficulty"><button data-v="medium" class="on">Easy</button><button data-v="hard">Medium</button><button data-v="extrahard">Hard</button><button data-v="expert">Expert</button></div>
             </div>
             <label class="tog" title="Some teams are quicker than others, as in real F1, and now and then an underdog surprises. Your own car is never changed"><input type="checkbox" id="gp-teampace"><span class="t"><b>Team pace</b><span>Some teams are quicker, and now and then an underdog surprises</span></span></label>
           </div>
@@ -218,7 +218,7 @@
               <label class="tog" title="Right behind another car on a straight there is less air to push through: you go faster"><input type="checkbox" id="gp-draft"><span class="t"><b>Drafting</b><span>Slipstream on the straights</span></span></label>
               <label class="tog" title="Tyres wear out as you drive; in a race at least one pit stop is compulsory"><input type="checkbox" id="gp-tyres"><span class="t"><b>Tyre wear</b><span>And pit stops</span></span></label>
               <label class="tog" title="Rain can come and go during a session, as it would at that track"><input type="checkbox" id="gp-weather"><span class="t"><b>Weather</b><span>Rain can come and go</span></span></label>
-              <label class="tog" title="A hard hit breaks your front wing: about a second a lap slower until a new nose in the pits"><input type="checkbox" id="gp-damage"><span class="t"><b>Damage<em class="new">New</em></b><span>Big hits break your front wing</span></span></label>
+              <label class="tog" title="A hard hit breaks your front wing: one side costs about 2.5 s a lap, both sides about 5 s, until a new nose in the pits"><input type="checkbox" id="gp-damage"><span class="t"><b>Damage<em class="new">New</em></b><span>Big hits break your front wing</span></span></label>
             </div></div>
         </div>
         <div class="start-bar"><button type="button" class="btn red big" data-start="gp-start">Start weekend</button></div>
@@ -258,7 +258,7 @@
             <h3>Opponents</h3>
             <div class="opp-row">
               <div class="opp-n"><input type="range" class="fill" id="champ-ai" min="1" max="21" value="15" aria-label="How many AI cars"><span class="val" id="champ-ai-val">15</span></div>
-              <div class="seg levels" id="champ-level" aria-label="AI difficulty"><button data-v="easy">Easy</button><button data-v="medium" class="on">Medium</button><button data-v="hard">Hard</button><button data-v="extrahard">Extra hard</button><button data-v="expert">Expert</button></div>
+              <div class="seg levels" id="champ-level" aria-label="AI difficulty"><button data-v="medium" class="on">Easy</button><button data-v="hard">Medium</button><button data-v="extrahard">Hard</button><button data-v="expert">Expert</button></div>
             </div>
             <label class="tog" title="Some teams are quicker than others, as in real F1, and now and then an underdog surprises. Your own car is never changed"><input type="checkbox" id="champ-teampace"><span class="t"><b>Team pace</b><span>Some teams are quicker, and now and then an underdog surprises</span></span></label>
           </div>
@@ -266,7 +266,7 @@
               <label class="tog" title="Right behind another car on a straight there is less air to push through: you go faster"><input type="checkbox" id="champ-draft"><span class="t"><b>Drafting</b><span>Slipstream on the straights</span></span></label>
               <label class="tog" title="Tyres wear out as you drive; in a race at least one pit stop is compulsory"><input type="checkbox" id="champ-tyres"><span class="t"><b>Tyre wear</b><span>And pit stops</span></span></label>
               <label class="tog" title="Rain can come and go during a session, as it would at that track"><input type="checkbox" id="champ-weather"><span class="t"><b>Weather</b><span>Rain can come and go</span></span></label>
-              <label class="tog" title="A hard hit breaks your front wing: about a second a lap slower until a new nose in the pits"><input type="checkbox" id="champ-damage"><span class="t"><b>Damage<em class="new">New</em></b><span>Big hits break your front wing</span></span></label>
+              <label class="tog" title="A hard hit breaks your front wing: one side costs about 2.5 s a lap, both sides about 5 s, until a new nose in the pits"><input type="checkbox" id="champ-damage"><span class="t"><b>Damage<em class="new">New</em></b><span>Big hits break your front wing</span></span></label>
             </div></div>
         </div>
         <div class="start-bar"><button type="button" class="btn red big" data-start="champ-start">Start season</button></div>
@@ -306,7 +306,7 @@
         <div class="cm-col">
           <h3 class="cm-h"><i>3</i>Season</h3>
           <div class="sf"><div class="sf-h">Races in a season</div><div class="seg cm-rounds" id="cm-rounds"><button data-v="8">8</button><button data-v="12">12</button><button data-v="16">16</button><button data-v="20">20</button><button data-v="24">24</button></div></div>
-          <div class="sf"><div class="sf-h">Difficulty</div><div class="seg levels" id="cm-level"><button data-v="easy">Easy</button><button data-v="medium">Medium</button><button data-v="hard">Hard</button><button data-v="extrahard">Extra hard</button><button data-v="expert">Expert</button></div></div>
+          <div class="sf"><div class="sf-h">Difficulty</div><div class="seg levels" id="cm-level"><button data-v="medium">Easy</button><button data-v="hard">Medium</button><button data-v="extrahard">Hard</button><button data-v="expert">Expert</button></div></div>
           <label class="tog"><input type="checkbox" id="cm-weather"><span class="t"><b>Weather</b><span>Rain can come and go</span></span></label>
           <label class="tog"><input type="checkbox" id="cm-tyres"><span class="t"><b>Tyre wear</b><span>And pit stops</span></span></label>
           <label class="tog"><input type="checkbox" id="cm-damage"><span class="t"><b>Damage</b><span>Big hits break your front wing</span></span></label>
@@ -438,12 +438,12 @@
             <label title="The race starts in the opposite order to qualifying: the fastest starts last">Reverse grid<select id="set-reverse" class="as-switch"><option value="0">Off</option><option value="1">On</option></select></label>
             <label>Race laps<select id="set-race" class="as-step"></select></label>
             <label>AI cars<select id="set-ai" class="as-step"></select></label>
-            <label>AI difficulty<select id="set-level"><option value="easy">Easy</option><option value="medium">Medium</option><option value="hard">Hard</option><option value="extrahard">Extra hard</option><option value="expert">Expert</option></select></label>
+            <label>AI difficulty<select id="set-level"><option value="medium">Easy</option><option value="hard">Medium</option><option value="extrahard">Hard</option><option value="expert">Expert</option></select></label>
             <label title="Slipstream: right behind another car on a straight you go faster">Drafting<select id="set-draft" class="as-switch"><option value="0">Off</option><option value="1">On</option></select></label>
             <label title="Tyres wear out; in a race at least one pit stop is compulsory">Tyre wear<select id="set-tyres" class="as-switch"><option value="0">Off</option><option value="1">On</option></select></label>
             <label title="Rain can come and go during a session">Weather<select id="set-weather" class="as-switch"><option value="0">Off</option><option value="1">On</option></select></label>
             <label title="Some teams are quicker than others, as in real F1, and now and then an underdog surprises. Players' cars are never changed">Team pace<select id="set-teampace" class="as-switch"><option value="0">Off</option><option value="1">On</option></select></label>
-            <label title="A hard hit breaks a front wing: about a second a lap slower until a new nose in the pits">Damage<select id="set-damage" class="as-switch"><option value="0">Off</option><option value="1">On</option></select></label>
+            <label title="A hard hit breaks a front wing: one side costs about 2.5 s a lap, both sides about 5 s, until a new nose in the pits">Damage<select id="set-damage" class="as-switch"><option value="0">Off</option><option value="1">On</option></select></label>
           </div>
           <button class="btn red big" id="lobby-start">Start qualifying</button>
           <div class="waiting" id="lobby-waiting">Waiting for the host to start…</div>
@@ -514,9 +514,32 @@
   <div id="whatsnew" class="modal hidden">
     <div class="modal-box wn-box" role="dialog" aria-labelledby="wn-title">
       <div class="wn-tag">What's new</div>
-      <h2 id="wn-title">Version 24.0</h2>
+      <h2 id="wn-title">Version 25.0</h2>
       <ul id="wn-list"></ul>
       <button class="btn red big" id="wn-ok">Got it</button>
+    </div>
+  </div>
+  <!-- WELCOME (version 25: once on every device, the first time the game opens there; then What's new for players
+       from before). The right-hand side: how to drive on this device (main.js welcomeDrive) -->
+  <div id="welcome" class="modal hidden">
+    <div class="modal-box wl-box" role="dialog" aria-modal="true" aria-labelledby="wl-title">
+      <div class="wl-main">
+        <div class="wl-intro">
+          <h2 id="wl-title">Welcome to <span class="nw">Top-Down GP</span></h2>
+          <p class="wl-lead">Formula 1, seen from above. Race 21 AI drivers or your friends on 38 circuits, from a quick daily challenge to a whole career.</p>
+          <h3>Good places to start</h3>
+          <ul class="wl-start">
+            <li><b>Time Trial &amp; Practice</b><span>Learn a track on your own, at your own pace</span></li>
+            <li><b>Grand Prix</b><span>Practice, qualifying and a race against 21 AI drivers</span></li>
+            <li class="daily"><b>Daily challenge</b><span>Something new every day, over in a few minutes</span></li>
+          </ul>
+        </div>
+        <div class="wl-drive" id="wl-drive"></div>
+      </div>
+      <div class="wl-foot">
+        <a href="/faq" class="wl-faq" target="_blank" rel="noopener">Questions? Read the FAQ</a>
+        <button type="button" class="btn red" id="wl-go">Let's race</button>
+      </div>
     </div>
   </div>
   <!-- version 22, Career: choose your driver (a career from before Version 22, or a move to another team) -->
