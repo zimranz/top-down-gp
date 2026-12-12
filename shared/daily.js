@@ -36,7 +36,7 @@
 
   // ---------------------------------------------------------------- the kinds of challenge
   /* better: which way a score is better ('low': times and places on the road; 'high': places gained, speed) */
-  const TYPES = F1.DAILY_TYPES = {
+  const TYPES = {
     lap: { name: 'Fastest lap', better: 'low', what: 'time' },
     sector: { name: 'Fastest sector', better: 'low', what: 'time' },
     sectors2: { name: 'Two sectors', better: 'low', what: 'time' },
@@ -76,10 +76,10 @@
     };
     return deck(b)[i];
   }
-  /* The tracks the challenge uses: those with AI references (all of them). */
+  /* The tracks the challenge uses: those with AI references (all the real circuits; not the Specials of version 26). */
   F1.dailyTracks = function () {
     const ref = F1.DAILY_REF || {};
-    return Object.keys(F1.TRACK_DEFS).filter(function (id) { return ref[id] && ref[id].dry && ref[id].wet; });
+    return Object.keys(F1.TRACK_DEFS).filter(function (id) { return ref[id] && ref[id].dry && ref[id].wet && !F1.TRACK_DEFS[id].special; });
   };
 
   /* The challenge of day k ('YYYY-MM-DD'):
@@ -128,7 +128,6 @@
     }
     return ch;
   };
-  F1.dailyToday = function () { return F1.dailyChallenge(F1.dailyKey()); };
 
   // ---------------------------------------------------------------- scores and medals
   /* Scores: times in seconds; places gained; speed in km/h; finishing places as place * 10000 + race time. */
@@ -178,7 +177,8 @@
     const d = F1.TRACK_DEFS && F1.TRACK_DEFS[track];
     if (!d || typeof t !== 'number' || !isFinite(t) || t >= 3600) return false;
     const R = F1.DAILY_REF && F1.DAILY_REF[track];
-    const ref = R && R.dry && R.dry.lap ? R.dry.lap[2] : (d.officialLength || 5000) / 80;
+    // (version 26: a Special has no daily references - its own lap: the Expert AI alone, refLap)
+    const ref = R && R.dry && R.dry.lap ? R.dry.lap[2] : d.refLap || (d.officialLength || 5000) / 80;
     return t > ref * 0.85;
   };
   F1.dailyPlausible = function (ch, score) {
@@ -211,7 +211,8 @@
       case 'lap': return 'One flying lap. Each track-limits offence adds 5 seconds.';
       case 'wetlap': return 'One flying lap in the rain. The lap only counts if it is clean: no track-limits offences.';
       case 'sector': return 'A flying run through ' + s1 + ' only. The clock starts and stops at the sector lines.';
-      case 'sectors2': return 'A flying run through ' + s1 + ' and ' + s2 + '. The clock starts and stops at the sector lines.';
+      case 'sectors2': return 'A flying run through ' + s1 + ' and ' + s2 + '. The clock starts and stops at the sector lines' +
+        (ch.sector === 2 ? ', and keeps running across the start / finish line.' : '.');     // (version 26)
       case 'climb': return 'You start last, at the beginning of ' + s1 + ', with the field just ahead of you. Gain as many places as you can before the end of the sector. Running into a car or cutting a corner costs a place, and a place gained off the track must be given back or it won\u2019t count.';
       case 'pitexit': return 'You start in your garage and the car drives itself down the pit lane. The clock starts at the pit exit and stops at the finish line. Each track-limits offence adds 5 seconds.';
       case 'race': return 'A ' + ch.laps + '-lap race against ' + (ch.cars - 1) + ' cars. You start ' + ord(ch.grid) + '.';

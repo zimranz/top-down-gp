@@ -11,9 +11,11 @@
     'Brazil': 'br', 'Qatar': 'qa', 'United Arab Emirates': 'ae', 'France': 'fr', 'Portugal': 'pt', 'Türkiye': 'tr',
     'Russia': 'ru', 'Germany': 'de', 'Malaysia': 'my', 'South Africa': 'za'
   };
-  function url(country) { const c = CODE[country]; return c ? '/flags/' + c + '.svg' : ''; }
+  // (version 26: the Specials, tracks of the game's own, have a chequered flag - not a country you can pick)
+  const OWN = { 'Specials': 'specials' };
+  function url(country) { const c = CODE[country] || OWN[country]; return c ? '/flags/' + c + '.svg' : ''; }
   window.Flags = {
-    has: function (country) { return !!CODE[country]; },
+    has: function (country) { return !!(CODE[country] || OWN[country]); },
     url: url,
     svg: function (country, cls) {
       const u = url(country);

@@ -224,8 +224,10 @@
     own.finished = !!(flags & 32);
     own.dmg = (flags & 131072 ? 1 : 0) | (flags & 32768 ? 2 : 0);   // (a broken front wing - the car's own physics need it too; 25: the side)
     own.blue = !!(flags & 65536);
+    own.air = a[10] > 0 ? a[10] : 0; own.airT = a[11] || 0;       // (version 26, The Dam: in the air off the jump, as the server has it)
     F1.queryTrack(this.T, own.x, own.y, own.seg, Q);
-    own.seg = Q.idx; own.s = Q.s; own.d = Q.d; own.dist = Q.dist;
+    own.seg = Q.idx; own.s = Q.s; own.d = Q.d; own.dist = Q.dist; own.jumpS = own.s;
+    if (this.T.flood || this.T.wind) this.dworld = F1.damWorld(this.T, this.serverTime, this.dworld);    // (the floodgates and the wind)
     for (let k = 0; k < this.pending.length; k++) this.simulate(this.pending[k].inp, k + 1, t);
     if (first || !this.ownPrev) { this.ownPrev = { x: own.x, y: own.y, a: own.a }; return; }
     const dx = own.x - ox, dy = own.y - oy, da = F1.wrapAngle(own.a - oa);
@@ -259,7 +261,7 @@
     own.dirty = this.collide && nearN ? this.ownAir(F1.dirtyAir) : 1;
     own.tow = this.drafting && nearN ? this.ownAir(F1.slipstream) : 1;
     for (let i = 0; i < F1.SUBSTEPS; i++) {
-      F1.stepCar(own, inp, T, sub);
+      F1.stepCar(own, inp, T, sub, this.dworld);
       if (this.collide && this.phase >= 1) {
         const tick = baseTick + (k - 1) + (i + 1) / F1.SUBSTEPS;
         const myLv = T.bridge ? F1.levelAt(T, own.s) : 0;
@@ -339,10 +341,10 @@
       if (e.k === 'dmg' && e.x !== undefined) this.fx.push([e.x, e.y, -1]);      // (version 21: bits of the broken wing)
       if (e.k === 'tl' && e.del && e.id === this.myId) this.lapDel = e.ls;        // (this lap deleted: track limits)
       if (e.k === 'sec' && e.id === this.myId) this.sectors.onSector(e, this.msgs);
+      if (e.k === 'finish' && e.id === this.myId) this.myFin = { pos: e.pos };      // (version 26: for leaving before the results)
       if (e.k === 'lap' && this.log) this.log.lap(e.id, e.t, this.serverTime, this.rows[e.id] ? this.rows[e.id].st || 0 : 0);
       if (e.k === 'lap' && e.id === this.myId && !e.del) {      // (a deleted lap: all four wheels off - not kept)
         e.record = window.PB.offer(this.T.id, e.t, this.code(this.myId), e.pen ? null : e.sec);
-        this.sectors.onLap(e);
       }
       window.HUD.eventMessage(this.msgs, e, this.myId, function (id) { return self.code(id); }, function (id) {
         // (a person who wins: their own name, with the team of the car they drove)
@@ -352,6 +354,7 @@
       });
       window.GameAudio.event(e, this.myId);
       if (window.Haptics && this.kind !== 'attract') window.Haptics.event(e);
+      if (e.k === 'land' && e.id === this.myId && window.Haptics) window.Haptics.buzz(45);   // (version 26: down from the jump)
     }
   };
 
@@ -373,6 +376,7 @@
     this.ownPrev = { x: own.x, y: own.y, a: own.a };
     this.simulate(inp, this.pending.length, this.snapT);
     if (this.T.bank) window.HUD.bankHint(this.T, own, this.msgs, this.bankSeen || (this.bankSeen = {}));
+    if (this.T.jump) window.HUD.damHint(this.T, own, this.msgs, this.damSeen || (this.damSeen = {}), this.fworld);   // (version 26, The Dam)
     if (this.T.airDown < 1 && !this.garageState()) window.HUD.airHint(this.T, this.msgs, this.airSeen || (this.airSeen = {}), this.serverTime);   // (not under the garage panel)
     this.wrongT = F1.isWrongWay(own, this.T) ? this.wrongT + DT : 0;
     this.stuckT = Math.hypot(own.vx, own.vy) < 2 && this.phase >= 1 && !own.inPit && !own.gar ? this.stuckT + DT : 0;
@@ -459,8 +463,10 @@
       const k = Math.min(1, dt * 1.5), V = this.wxV, Tg = this.wxT;
       V.rain += (Tg.rain - V.rain) * k; V.wet += (Tg.wet - V.wet) * k; V.ld += (Tg.ld - V.ld) * k;
     }
+    // (version 26, The Dam: the floodgates and the wind, from the session's clock as the server has it)
+    if (this.T.flood || this.T.wind) this.fworld = F1.damWorld(this.T, this.serverTime + Math.min(1, (performance.now() - this.snapRecv) / 1000), this.fworld);
     const frame = { track: this.T, cars: cars, garage: garage, labels: window.Settings.data.labels, weather: this.weatherOn ? this.wxV : null,
-      lights: this.phase === 0 ? this.lights : 0, pitRed: this.phase === 0 && this.type === 'race' };
+      lights: this.phase === 0 ? this.lights : 0, pitRed: this.phase === 0 && this.type === 'race', world: this.fworld || null };
     R.updateCamera(focus, dt, window.Settings.data.camera === 'rotate', window.Settings.data.zoom);
     for (let i = 0; i < this.fx.length; i++) {
       const f = this.fx[i];
@@ -534,7 +540,7 @@
         drsOpen: me.drsOpen, drsAllowed: me.drsAllowed, locked: me.locked };
     }
     return {
-      listener: { x: f.x, y: f.y, a: f.a, vx: f.vx, vy: f.vy }, own: own, cars: cars,
+      listener: { x: f.x, y: f.y, a: f.a, vx: f.vx, vy: f.vy }, own: own, cars: cars, world: this.fworld || null,
       lights: this.phase === 0 ? this.lights : 0,
       countdown: this.type === 'quali' && this.phase === 0 ? Math.max(0, Math.ceil(3 - this.serverTime)) : 0,
       wx: this.weatherOn ? { rain: this.wxV.rain, wet: this.wxV.wet * (1 - 0.5 * this.wxV.ld) } : null

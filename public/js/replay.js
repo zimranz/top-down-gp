@@ -257,7 +257,8 @@
     wx.rain = g[gq] / 255; wx.wet = g[gq + 1] / 255; wx.ld = g[gq + 2] / 255;
     const ph = g[gq + 4];
     const frame = { track: this.T, cars: cars, garage: garage, labels: window.Settings.data.labels,
-      lights: ph === 0 ? g[gq + 3] : 0, pitRed: ph === 0, weather: rec.weather ? wx : null };
+      lights: ph === 0 ? g[gq + 3] : 0, pitRed: ph === 0, weather: rec.weather ? wx : null,
+      world: this.T.flood || this.T.wind ? (this.world = F1.damWorld(this.T, this.t, this.world)) : null };     // (version 26, The Dam)
     R.updateCamera(focus, dt, window.Settings.data.camera === 'rotate', window.Settings.data.zoom);
     this.focus = focus;
     R.drawWorld(frame, this.paused ? 0 : dt * this.speed);

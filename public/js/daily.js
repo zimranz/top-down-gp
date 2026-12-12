@@ -117,8 +117,12 @@
     this.g = game; this.ch = ch; this.S = game.S; this.T = game.T; this.me = game.me;
     this.state = 'ready';          // 'ready' (not timing yet), 'run' (the clock is running), 'done'
     this.t0 = null; this.cuts = 0; this.hits = 0; this.hitAt = {}; this.result = null; this.live = null; this.n = 0;
-    const T = this.T, L = T.length, me = this.me, S = this.S, type = ch.type, self = this;
-    this.solo = type !== 'climb' && type !== 'race' && type !== 'defend';
+    const T = this.T, L = T.length, me = this.me, type = ch.type, self = this;
+    // (version 26: every challenge but the two races - the box at the top is the only clock: no lap panel, no timing
+    // tower, no lap or sector pop-ups of the session's own)
+    this.noPanel = type !== 'race' && type !== 'defend';
+    const mine = Daily.day(ch.key);
+    this.bestText = mine && mine.s !== null ? F1.dailyFormat(ch, mine.s, units()) : '';
     if (type === 'lap' || type === 'wetlap') {
       let toLine = F1.wrapS(-me.s, L); if (toLine < 30) toLine += L;
       this.G = new F1.DailyGates(T, me); this.A = this.G.add(toLine); this.B = this.G.add(toLine + L);
@@ -138,7 +142,10 @@
     this.limit = ch.what === 'time' ? ch.medals[0] * 2.2 + 30 : 240;
     const h = $('dhud'); if (h) h.innerHTML = '';
     this.paint();
-    this.timer = setInterval(function () { self.paint(); }, 100);
+    // (version 26: painted with every picture, so its clock runs as smoothly as the game - it was 10 times a second, up
+    // to 0.1 s behind)
+    const tick = function () { if (self.stopped) return; self.paint(); self.raf = requestAnimationFrame(tick); };
+    this.raf = requestAnimationFrame(tick);
   }
   /* Climb the field: you just after the sector line, the others in a bunch just ahead (shared/daily.js). */
   DailyRun.prototype.placePack = function () {
@@ -213,7 +220,7 @@
       setTimeout(function () { if (g.S.phase !== 'done') g.S.finish(); }, 700);
     }
   };
-  DailyRun.prototype.stop = function () { clearInterval(this.timer); this.boxBottom = 0; const h = $('dhud'); if (h) h.classList.add('hidden'); };
+  DailyRun.prototype.stop = function () { this.stopped = true; cancelAnimationFrame(this.raf); this.boxBottom = 0; const h = $('dhud'); if (h) h.classList.add('hidden'); };
   /* What the panel at the top shows now. */
   DailyRun.prototype.view = function () {
     const ch = this.ch, S = this.S, me = this.me, st = this.state;
@@ -255,17 +262,21 @@
     const v = this.view(), ch = this.ch;
     h.classList.remove('hidden');
     if (!h.firstChild) {
-      h.innerHTML = '<div class="dh-name"></div><div class="dh-big"></div><div class="dh-small"></div><div class="dh-medals"></div>';
+      h.innerHTML = '<div class="dh-name"></div><div class="dh-big"></div><div class="dh-small"></div><div class="dh-medals"></div><div class="dh-best"></div>';
+      // (version 26: your best today - your PB for this challenge)
+      if (this.bestText) h.children[4].append(document.createTextNode('Your best today '), el('b', null, this.bestText));
+      else h.children[4].classList.add('hidden');
     }
-    h.children[0].textContent = v.name;
-    h.children[1].textContent = v.big;
-    h.children[2].textContent = v.small;
+    // (painted with every picture: only what changed is written, and the box measured again only then)
+    let changed = false;
+    const put = function (i, t) { if (h.children[i].textContent !== t) { h.children[i].textContent = t; changed = true; } };
+    put(0, v.name); put(1, v.big); put(2, v.small);
     const md = h.children[3];
-    if (!md.firstChild) for (let i = 0; i < 3; i++) md.appendChild(el('span', 'dh-m m' + (i + 1), F1.dailyTarget(ch, i, units())));
+    if (!md.firstChild) { for (let i = 0; i < 3; i++) md.appendChild(el('span', 'dh-m m' + (i + 1), F1.dailyTarget(ch, i, units()))); changed = true; }
     const got = this.result ? this.result.medal : ch.type === 'climb' && this.gates ? F1.dailyMedal(ch, this.places()) : 0;
     for (let i = 0; i < 3; i++) md.children[i].classList.toggle('got', got >= i + 1);
     // (the game's messages start just under this box, so it never covers them: see the renderer's msgTop)
-    this.boxBottom = h.getBoundingClientRect().bottom;
+    if (changed || !this.boxBottom) this.boxBottom = h.getBoundingClientRect().bottom;
   };
 
   // ------------------------------------------------------------- the challenge screen
@@ -363,10 +374,6 @@
       else if (mine && mine.a) best.textContent = 'No result yet today · ' + mine.a + (mine.a === 1 ? ' attempt' : ' attempts');
       else best.textContent = 'You haven’t tried it yet today.';
       mid.appendChild(best);
-      mid.appendChild(el('h3', 'daily-other', 'Other days you might get'));
-      const chips = el('div', 'chips');
-      F1.DAILY_TYPE_IDS.forEach(function (id) { if (id !== ch.type) chips.appendChild(el('span', null, F1.DAILY_TYPES[id].name)); });
-      mid.appendChild(chips);
       requestAnimationFrame(function () { drawMap(cv, ch); });
     },
     tick: function () { const t = document.querySelector('#daily .daily-left-t'); if (t) t.textContent = leftText(); },
@@ -378,7 +385,6 @@
       const how = mine && mine.m ? F1.DAILY_MEDALS[mine.m] + ' so far' : mine && mine.a ? 'No medal yet' : 'Not tried yet';
       return (T.short || T.name) + ': ' + ch.name.charAt(0).toLowerCase() + ch.name.slice(1) + '. ' + how;
     },
-    medalIcon: function (m) { return MEDAL_ICON[m] || ''; },
     /* The window after an attempt. o: { ch, result, rec } */
     showResult: function (o) {
       const ch = o.ch, r = o.result, box = $('dres');

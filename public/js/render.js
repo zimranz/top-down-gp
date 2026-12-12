@@ -21,6 +21,11 @@
     gravel: '#a8976f', gravelDot: '#96855f',
     city: '#0c0d11', runoffSt: '#4b4f56', bld: ['#17191e', '#1c1f25', '#22252c'], roof: 'rgba(255,255,255,0.035)'
   });
+  /* Version 26, the Dam: a canyon in the desert - sandstone instead of the forest, dusty run-off, a few shrubs. */
+  const COL_DESERT = Object.assign({}, COL, {
+    forest: '#b89568', tree1: '#7c7a48', tree2: '#8f8a52', treeHi: 'rgba(255,255,255,0.08)',
+    grassA: '#c8a97b', grassB: '#c2a274', gravel: '#a98d63', gravelDot: '#8f7552'
+  });
   const NEON = ['#ff3fa4', '#3fe0ff', '#a66bff', '#ffb03f'];
   let lampSprite = null;
   /* A soft pool of light (floodlight), drawn additively. */
@@ -293,7 +298,7 @@
     if (this.tracks[T.id]) return this.tracks[T.id];
     const N = T.n, X = T.x, Y = T.y, NX = T.nx, NY = T.ny, hw = T.hw;
     const G = { chunks: [], trees: new Map(), deco: [] };
-    const PAL = T.night ? COL_NIGHT : COL;
+    const PAL = T.night ? COL_NIGHT : T.scene === 'dam' ? COL_DESERT : COL;
     G.pal = PAL;
     const CH = 40;
     function off(i, d) { return [X[i] + NX[i] * d, Y[i] + NY[i] * d]; }
@@ -483,10 +488,13 @@
       G.drsDet.moveTo(c.x, c.y); G.drsDet.lineTo(d.x, d.y);
     });
 
+    // (version 26) the Dam's scenery first: the stands and the shrubs keep off its water
+    if (T.scene === 'dam') G.dam = buildDamScene(T);
     // grandstands opposite the pits
     const rand = F1.rng(T.n * 7 + 3);
     function block(s0, s1, d0, d1, color, stripe) {
       const pts = [F1.trackPoint(T, s0, d0), F1.trackPoint(T, s1, d0), F1.trackPoint(T, s1, d1), F1.trackPoint(T, s0, d1)];
+      if (G.dam && pts.some(function (p) { return G.dam.wet(p.x, p.y); })) return;      // (not on the water)
       G.deco.push({ pts: pts, color: color, stripe: stripe });
     }
     const standSide = T.pit ? -T.pit.side : -T.poleSide;
@@ -525,6 +533,9 @@
     // pit lane, garages, paddock; start-light gantry over the grid
     if (T.pit) G.pit = buildPit(T);
     G.gantry = buildGantry(T);
+    // (version 26) the Dam: the lake, the dam, the canyon and its river, the spillway, the bridge, the tunnel; and on
+    // every track with hills, the light and shade of the slopes on the road
+    if (T.gr) G.slope = buildSlopeShade(T);
 
     // trees outside the barriers (spatial hash, 100 m cells)
     const b = T.bounds, pad = 260, sp = 13;
@@ -552,6 +563,8 @@
         if (nt[0] < T.maxWall + 44 && (nt[1] * T.ds > T.length - 380 || nt[1] * T.ds < 230)) continue;
         if (rand() < 0.18) continue;
         if (T.street) continue;              // street circuits get buildings instead (below)
+        // (version 26, the Dam: a few desert shrubs on dry ground - none in the water)
+        if (G.dam && (rand() < 0.72 || G.dam.wet(tx, ty))) continue;
         const key = Math.floor(tx / 100) + ',' + Math.floor(ty / 100);
         if (!G.trees.has(key)) G.trees.set(key, []);
         G.trees.get(key).push([tx, ty, 3.2 + rand() * 3.6, rand() < 0.5 ? 0 : 1]);
@@ -673,6 +686,268 @@
   };
 
   /* Shapes of the trees and city blocks in the 100 m squares tx0..tx1, ty0..ty1. */
+  /* Version 26: The Dam's scenery, as drawn for it (the picture it was approved from), in the outline's own units
+     (metres) times T.k0. Layers: 'ground' under everything - the canyon (its floor and the rock walls either side), the
+     river, the lake, the spillway's white water, the dam (its face and its top), the platform under the pits, the tower
+     in the lake; 'shadow' under the road - the decks of the bridge and of the bowl over the water, with their shadows;
+     'road' on it - spray at the foot of the spillway; 'live' (each picture, under the cars) - water over the road while
+     the floodgates are open; 'over' over the cars - the tunnel's roof inside the dam, the bridge's railings, towers and
+     cables, the floodgates and their light, the windsock. */
+  function buildDamScene(T) {
+    const k = T.k0, hw = T.hw, L = T.length;
+    const smooth = function (pts, close) {          // a smooth curve through the points (Catmull-Rom as Béziers), as a Path2D
+      const P = pts.map(function (p) { return [p[0] * k, p[1] * k]; }), n = P.length, path = new Path2D();
+      path.moveTo(P[0][0], P[0][1]);
+      const m = close ? n : n - 1;
+      for (let i = 0; i < m; i++) {
+        const p0 = P[(i - 1 + n) % n], p1 = P[i], p2 = P[(i + 1) % n], p3 = P[(i + 2) % n];
+        const a = close || i > 0 ? p0 : p1, b = close || i < n - 2 ? p3 : p2;
+        path.bezierCurveTo(p1[0] + (p2[0] - a[0]) / 6, p1[1] + (p2[1] - a[1]) / 6, p2[0] - (b[0] - p1[0]) / 6, p2[1] - (b[1] - p1[1]) / 6, p2[0], p2[1]);
+      }
+      if (close) path.closePath();
+      return path;
+    };
+    const poly = function (pts) { const p = new Path2D(); pts.forEach(function (q, i) { if (i) p.lineTo(q[0] * k, q[1] * k); else p.moveTo(q[0] * k, q[1] * k); }); p.closePath(); return p; };
+    const line = function (pts, dx) { const p = new Path2D(); pts.forEach(function (q, i) { if (i) p.lineTo((q[0] + dx) * k, q[1] * k); else p.moveTo((q[0] + dx) * k, q[1] * k); }); return p; };
+    const inPoly = function (pts, x, y) {
+      let c = false;
+      for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
+        const xi = pts[i][0] * k, yi = pts[i][1] * k, xj = pts[j][0] * k, yj = pts[j][1] * k;
+        if ((yi > y) !== (yj > y) && x < (xj - xi) * (y - yi) / (yj - yi) + xi) c = !c;
+      }
+      return c;
+    };
+    // along the track from s0 to s1 (metres from the line; s1 may be past it), d metres from the middle
+    const along = function (s0, s1, d) {
+      const path = new Path2D();
+      for (let sv = s0, n = 0; ; sv += 3, n++) {
+        const q = F1.trackPoint(T, F1.wrapS(Math.min(sv, s1), L), d);
+        if (n) path.lineTo(q.x, q.y); else path.moveTo(q.x, q.y);
+        if (sv >= s1) break;
+      }
+      return path;
+    };
+    const pt = function (sv, d) { return F1.trackPoint(T, F1.wrapS(sv, L), d); };
+    const CREST = [[-300, 12], [-200, -22], [-100, -42], [0, -48], [100, -42], [200, -22], [300, 12]];
+    const LAKE = [[-1500, -1500], [1500, -1500], [1500, -40], [720, -40], [560, 32], [470, 54], [330, 26], [300, 0], [200, -36], [0, -62],
+      [-200, -36], [-300, 0], [-360, 8], [-480, -12], [-720, 20], [-1500, 20]];
+    const FW = [[-250, 70], [-290, 170], [-330, 270], [-360, 370], [-395, 470], [-480, 560], [-500, 660], [-520, 800], [-540, 1500]];
+    const FE = [[250, 70], [290, 170], [318, 270], [330, 370], [350, 470], [370, 600], [400, 800], [420, 1500]];
+    const RW = [[-302, -4], [-330, 60], [-500, 130], [-560, 250], [-580, 400], [-590, 560], [-600, 700], [-620, 1500]];
+    const RE = [[302, -4], [340, 60], [430, 110], [440, 250], [440, 400], [450, 560], [470, 800], [480, 1500]];
+    const RIVER = [[-60, 80], [60, 80], [72, 200], [42, 330], [92, 460], [72, 600], [112, 800], [100, 1500], [-80, 1500], [-62, 800], [-102, 600],
+      [-72, 460], [-112, 330], [-82, 200]];
+    const SPILL = [[316, 8], [350, 70], [356, 120], [352, 200], [340, 280], [318, 350], [250, 392], [120, 404], [40, 404]];
+    const sc = { k: k };
+    sc.floor = poly(FW.concat(FE.slice().reverse()));
+    sc.wallW = poly(RW.concat(FW.slice().reverse()));
+    sc.wallE = poly(FE.concat(RE.slice().reverse()));
+    sc.strataW = [30, 60, 95, 130].map(function (dx) { return line(FW, -dx); });
+    sc.strataE = [25, 50, 80].map(function (dx) { return line(FE, dx); });
+    sc.rimW = line(RW, 0); sc.rimE = line(RE, 0);
+    sc.river = smooth(RIVER, true); sc.lake = smooth(LAKE, true);
+    sc.spill = smooth(SPILL, false); sc.crest = smooth(CREST, false);
+    // no shrubs or grandstands in the water, on the rock walls or on the dam's face
+    const onDam = function (x, y) {
+      const X = x / k, Y = y / k;
+      if (X < -300 || X > 300) return false;
+      let i = 0; while (i < CREST.length - 2 && CREST[i + 1][0] < X) i++;
+      const f = (X - CREST[i][0]) / (CREST[i + 1][0] - CREST[i][0]), cy = CREST[i][1] + (CREST[i + 1][1] - CREST[i][1]) * f;
+      return Y > cy - 14 && Y < cy + 82;
+    };
+    sc.wet = function (x, y) { return inPoly(LAKE, x, y) || inPoly(RIVER, x, y) || onDam(x, y) || inPoly(RW.concat(FW.slice().reverse()), x, y) || inPoly(FE.concat(RE.slice().reverse()), x, y); };
+    // the platform under the pits (on the lake side of the top of the dam)
+    if (T.pit && T.pit.side) {
+      const P = T.pit, sd = P.side, a = P.s0 - 25, b = L + P.s3 + 25, edge = [], far = [];
+      for (let sv = a; sv <= b; sv += 6) { edge.push(pt(sv, sd * (hw - 1))); far.push(pt(sv, sd * (hw + 40))); }
+      const deck = new Path2D();
+      edge.concat(far.reverse()).forEach(function (q, i) { if (i) deck.lineTo(q.x, q.y); else deck.moveTo(q.x, q.y); });
+      deck.closePath();
+      sc.pitDeck = deck;
+    }
+    // the tower in the lake, inside the Wall of Death
+    sc.tower = { x: 452 * k, y: -92 * k, r: 20 * k };
+    // the decks over the water: the bowl (the banked stretch) and the bridge over the river
+    const bz = T.banked && T.banked[0];
+    sc.bowl = bz ? along(bz.s0 - 30, bz.s1 + 30, 0) : null;
+    const wz = T.wind;
+    sc.bridge = wz ? { road: along(wz.s0 - 25, wz.s1 + 25, 0), left: along(wz.s0 - 25, wz.s1 + 25, -(hw + 1.6)), right: along(wz.s0 - 25, wz.s1 + 25, hw + 1.6),
+      cableL: along(wz.s0 - 25, wz.s1 + 25, -(hw + 2.6)), cableR: along(wz.s0 - 25, wz.s1 + 25, hw + 2.6), towers: [] } : null;
+    if (wz) {
+      // the two towers, where the bridge is 150 m either side of the middle of the river
+      [-150, 150].forEach(function (x) {
+        let best = wz.s0, bd = Infinity;
+        for (let sv = wz.s0; sv <= wz.s1; sv += 2) { const q = pt(sv, 0); const d = Math.abs(q.x - x * k); if (d < bd) { bd = d; best = sv; } }
+        const q = pt(best, 0); sc.bridge.towers.push({ x: q.x, y: q.y, a: q.h });
+      });
+      // the windsock: halfway across, on the side the river runs to
+      const mid = (wz.s0 + wz.s1) / 2, south = pt(mid, hw + 3).y > pt(mid, -(hw + 3)).y ? 1 : -1, w = pt(mid, south * (hw + 3));
+      sc.sock = { x: w.x, y: w.y };
+    }
+    // the floodgates: beside the road where the water comes from (the spillway's side), the light on the other side
+    const fz = T.flood;
+    if (fz) {
+      const ch = { x: 330 * k, y: 352 * k }, side = Math.hypot(pt(fz.s0 + 12, hw + 9).x - ch.x, pt(fz.s0 + 12, hw + 9).y - ch.y) < Math.hypot(pt(fz.s0 + 12, -(hw + 9)).x - ch.x, pt(fz.s0 + 12, -(hw + 9)).y - ch.y) ? 1 : -1;
+      sc.gates = [0, 9, 18].map(function (ds) { const q = pt(fz.s0 + 4 + ds, side * (hw + 9)); return { x: q.x, y: q.y, a: q.h }; });
+      const l = pt(fz.s0 - 40, -side * (hw + 5));
+      sc.light = { x: l.x, y: l.y };
+      sc.water = { road: along(fz.s0 - 6, fz.s1 + 6, 0), ripples: [-0.55, 0, 0.55].map(function (f) { return along(fz.s0 - 4, fz.s1 + 4, f * hw); }) };
+      const sp = pt(fz.s0 + 14, side * (hw + 14));
+      sc.spray = { x: sp.x, y: sp.y, rx: 46 * k, ry: 30 * k };
+    }
+    // the tunnel inside the dam: its roof (the dam over it), the lights inside, the way in (on the face) and out (on top)
+    const tz = T.tunnel;
+    if (tz) {
+      const lights = [];
+      for (let sv = tz.s0 + 6; sv < tz.s1 - 4; sv += 10) for (const sd of [-1, 1]) { const q = pt(sv, sd * (hw + 0.6)); lights.push([q.x, q.y]); }
+      const m0 = pt(tz.s0, 0), m1 = pt(tz.s1, 0);
+      sc.tunnel = { roof: along(tz.s0, tz.s1, 0), lights: lights, mouths: [{ x: m0.x, y: m0.y, a: m0.h }, { x: m1.x, y: m1.y, a: m1.h }] };
+    }
+    return sc;
+  }
+  /* Version 26: hills - light and shade on the road by its slope (the light from the top left, the sun high): a slope
+     facing the light lighter, facing away darker. Paths grouped by how much, for one stroke each. */
+  function buildSlopeShade(T) {
+    const N = T.n, L = [-0.45, -0.55, 1], ll = Math.hypot(L[0], L[1], L[2]), flat = L[2] / ll;
+    const bins = new Map();
+    for (let i = 0; i < N; i++) {
+      const g = T.gr[i], tx = T.tx[i], ty = T.ty[i];
+      const nx = -g * tx, ny = -g * ty, nl = Math.hypot(nx, ny, 1);
+      const b = ((nx * L[0] + ny * L[1] + L[2]) / nl / ll) / flat - 1;        // + lighter, - darker than flat ground
+      const q = Math.max(-8, Math.min(6, Math.round(b * 25)));                  // (steps of 4%)
+      if (!q) continue;
+      if (!bins.has(q)) bins.set(q, new Path2D());
+      const j = (i + 1) % N, p = bins.get(q);
+      p.moveTo(T.x[i], T.y[i]); p.lineTo(T.x[j], T.y[j]);
+    }
+    return Array.from(bins.entries()).map(function (e) { return { path: e[1], col: e[0] < 0 ? 'rgba(0,0,0,' + Math.min(0.42, -e[0] * 0.045).toFixed(3) + ')' : 'rgba(255,255,255,' + Math.min(0.2, e[0] * 0.03).toFixed(3) + ')' }; });
+  }
+  Renderer.prototype.paintScene = function (ctx, sc, T, layer) {
+    const k = sc.k, hw = T.hw, W = this.world, now = performance.now() / 1000;
+    ctx.save();
+    if (layer === 'ground') {
+      ctx.lineJoin = 'round'; ctx.lineCap = 'round';
+      // the canyon: its floor, and the rock walls (the west one in the sun, the east one in shade) with their layers
+      ctx.fillStyle = '#8f8a5e'; ctx.fill(sc.floor);
+      ctx.fillStyle = '#b8875a'; ctx.fill(sc.wallW);
+      ctx.fillStyle = '#7f5a3a'; ctx.fill(sc.wallE);
+      ctx.save(); ctx.clip(sc.wallW); ctx.strokeStyle = 'rgba(92,56,26,0.32)'; ctx.lineWidth = 1.4 * k; sc.strataW.forEach(function (p) { ctx.stroke(p); }); ctx.restore();
+      ctx.save(); ctx.clip(sc.wallE); ctx.strokeStyle = 'rgba(40,24,12,0.32)'; ctx.lineWidth = 1.4 * k; sc.strataE.forEach(function (p) { ctx.stroke(p); }); ctx.restore();
+      ctx.strokeStyle = 'rgba(255,240,210,0.35)'; ctx.lineWidth = 2.2 * k; ctx.stroke(sc.rimW); ctx.stroke(sc.rimE);
+      // the river and the lake
+      ctx.fillStyle = '#3d86b8'; ctx.fill(sc.river);
+      ctx.strokeStyle = 'rgba(215,238,248,0.55)'; ctx.lineWidth = 2.2; ctx.stroke(sc.river);
+      ctx.fillStyle = '#2a6c9e'; ctx.fill(sc.lake);
+      ctx.strokeStyle = 'rgba(215,233,245,0.6)'; ctx.lineWidth = 2.4; ctx.stroke(sc.lake);
+      // the spillway: white water in its channel
+      ctx.strokeStyle = '#3f8fc4'; ctx.lineWidth = 16 * k; ctx.stroke(sc.spill);
+      ctx.setLineDash([6 * k, 8 * k]); ctx.strokeStyle = 'rgba(255,255,255,0.8)'; ctx.lineWidth = 7 * k; ctx.stroke(sc.spill); ctx.setLineDash([]);
+      // the dam: its curved face, light at the top and darker towards its foot, then its top
+      ctx.lineCap = 'butt';
+      [[60, 30, '#96958f'], [40, 34, '#a9a8a2'], [20, 34, '#bebdb7']].forEach(function (f) {
+        ctx.save(); ctx.translate(0, f[0] * k); ctx.strokeStyle = f[2]; ctx.lineWidth = f[1] * k; ctx.stroke(sc.crest); ctx.restore();
+      });
+      ctx.strokeStyle = '#dcdbd5'; ctx.lineWidth = 26 * k; ctx.stroke(sc.crest);
+      ctx.save(); ctx.translate(0, -12.5 * k); ctx.strokeStyle = '#f1f0ec'; ctx.lineWidth = 1.6 * k; ctx.stroke(sc.crest); ctx.restore();
+      // the platform under the pits, on the lake side
+      if (sc.pitDeck) { ctx.fillStyle = '#c6c5bf'; ctx.fill(sc.pitDeck); ctx.strokeStyle = 'rgba(240,240,236,0.8)'; ctx.lineWidth = 1.2; ctx.stroke(sc.pitDeck); }
+      // the tower in the lake: its shadow on the water, its side, its top
+      const t = sc.tower;
+      ctx.fillStyle = 'rgba(8,30,48,0.35)'; ctx.beginPath(); ctx.arc(t.x + 10, t.y + 13, t.r, 0, TAU); ctx.fill();
+      ctx.fillStyle = '#9d9b94'; ctx.beginPath(); ctx.arc(t.x, t.y, t.r, 0, TAU); ctx.fill();
+      ctx.fillStyle = '#dad8d1'; ctx.beginPath(); ctx.arc(t.x - 1.5, t.y - 1.5, t.r * 0.78, 0, TAU); ctx.fill();
+      ctx.fillStyle = '#b7b4ac'; ctx.beginPath(); ctx.arc(t.x - 1.5, t.y - 1.5, t.r * 0.4, 0, TAU); ctx.fill();
+    } else if (layer === 'shadow') {
+      // the decks over the water (the bowl and the bridge), as wide as the road and its run-off (no sand out there), their
+      // shadows below and a railing along each edge
+      ctx.lineCap = 'butt'; ctx.lineJoin = 'round';
+      const dw = 2 * (hw + (T.runoff || 0)) + 2;
+      [sc.bowl, sc.bridge && sc.bridge.road].forEach(function (p) {
+        if (!p) return;
+        ctx.save(); ctx.translate(9, 12); ctx.strokeStyle = 'rgba(8,30,48,0.38)'; ctx.lineWidth = dw; ctx.stroke(p); ctx.restore();
+        ctx.strokeStyle = '#e3e5e8'; ctx.lineWidth = dw; ctx.stroke(p);
+        ctx.strokeStyle = '#9a9da2'; ctx.lineWidth = dw - 1.6; ctx.stroke(p);
+      });
+    } else if (layer === 'road') {
+      // spray at the foot of the spillway, over the braking zone
+      const sp = sc.spray;
+      if (sp) {
+        ctx.fillStyle = 'rgba(255,255,255,0.15)'; ctx.beginPath(); ctx.ellipse(sp.x, sp.y, sp.rx, sp.ry, 0.4, 0, TAU); ctx.fill();
+        ctx.fillStyle = 'rgba(255,255,255,0.1)'; ctx.beginPath(); ctx.ellipse(sp.x - 8 * k, sp.y + 6 * k, sp.rx * 0.6, sp.ry * 0.6, 0.4, 0, TAU); ctx.fill();
+      }
+    } else if (layer === 'live') {
+      // the floodgates open: water over the road, rippling
+      if (sc.water && W && W.flood > 0.01) {
+        ctx.lineCap = 'butt'; ctx.lineJoin = 'round';
+        ctx.globalAlpha = Math.min(1, W.flood) * 0.6; ctx.strokeStyle = '#3f97d6'; ctx.lineWidth = 2 * hw + 5; ctx.stroke(sc.water.road);
+        ctx.globalAlpha = Math.min(1, W.flood) * 0.85; ctx.setLineDash([2.5, 6]); ctx.lineDashOffset = -now * 7;
+        ctx.strokeStyle = 'rgba(236,248,255,0.9)'; ctx.lineWidth = 0.7;
+        sc.water.ripples.forEach(function (p, i) { ctx.lineDashOffset = -now * 7 - i * 3; ctx.stroke(p); });
+        ctx.setLineDash([]); ctx.globalAlpha = 1;
+      }
+    } else if (layer === 'over') {
+      ctx.lineJoin = 'round'; ctx.lineCap = 'butt';
+      // the tunnel inside the dam: the dam over the road (the cars show through it, a little), its lights, the ways in
+      // and out
+      const U = sc.tunnel;
+      if (U) {
+        ctx.strokeStyle = 'rgba(176,175,168,0.9)'; ctx.lineWidth = 2 * hw + 12; ctx.stroke(U.roof);
+        ctx.strokeStyle = 'rgba(120,119,113,0.45)'; ctx.lineWidth = 2 * hw - 3; ctx.stroke(U.roof);
+        ctx.fillStyle = 'rgba(255,214,120,0.9)';
+        for (let i = 0; i < U.lights.length; i++) { const l = U.lights[i]; ctx.beginPath(); ctx.arc(l[0], l[1], 0.7, 0, TAU); ctx.fill(); }
+        U.mouths.forEach(function (m) {
+          ctx.save(); ctx.translate(m.x, m.y); ctx.rotate(m.h !== undefined ? m.h : m.a);
+          ctx.fillStyle = '#7e7d77'; ctx.fillRect(-2.2, -hw - 5, 4.4, 2 * hw + 10);
+          ctx.fillStyle = '#1d1c1a'; ctx.fillRect(-1.2, -hw - 1, 2.4, 2 * hw + 2);
+          ctx.restore();
+        });
+      }
+      // the bridge: railings, the cables along it, the towers
+      const B = sc.bridge;
+      if (B) {
+        ctx.strokeStyle = '#d7d9dc'; ctx.lineWidth = 0.9; ctx.stroke(B.left); ctx.stroke(B.right);
+        ctx.strokeStyle = '#c0392b'; ctx.lineWidth = 1.1; ctx.stroke(B.cableL); ctx.stroke(B.cableR);
+        B.towers.forEach(function (t) {
+          ctx.save(); ctx.translate(t.x, t.y); ctx.rotate(t.a);
+          ctx.fillStyle = 'rgba(0,0,0,0.3)'; ctx.fillRect(-1.2, -hw - 6 + 3, 6, 2 * hw + 12);
+          ctx.fillStyle = '#8e2b24'; ctx.fillRect(-2.6, -hw - 6, 5.2, 3.6); ctx.fillRect(-2.6, hw + 2.4, 5.2, 3.6);
+          ctx.fillStyle = '#b8352c'; ctx.fillRect(-1.2, -hw - 4.4, 2.4, 2 * hw + 8.8);
+          ctx.restore();
+        });
+      }
+      // the floodgates and their light (amber, flashing: about to open; blue: open)
+      if (sc.gates) {
+        sc.gates.forEach(function (g) {
+          ctx.save(); ctx.translate(g.x, g.y); ctx.rotate(g.a);
+          ctx.fillStyle = 'rgba(0,0,0,0.3)'; ctx.fillRect(-3, -2.4, 7, 5.6);
+          ctx.fillStyle = '#5f6b73'; ctx.fillRect(-3.5, -3, 7, 6);
+          ctx.fillStyle = '#87939b'; ctx.fillRect(-3.5, -3, 7, 1.6);
+          ctx.restore();
+        });
+        const Lt = sc.light, warn = W && W.warn && !(W.flood > 0.02), open = W && W.flood > 0.02, on = open || (warn && now % 0.8 < 0.45);
+        const col = open ? '#3fa9ff' : '#ffb000';
+        ctx.fillStyle = '#2b2f35'; ctx.beginPath(); ctx.arc(Lt.x, Lt.y, 1.3, 0, TAU); ctx.fill();
+        if (on) { ctx.fillStyle = open ? 'rgba(63,169,255,0.3)' : 'rgba(255,176,0,0.35)'; ctx.beginPath(); ctx.arc(Lt.x, Lt.y, 5.5, 0, TAU); ctx.fill(); }
+        ctx.fillStyle = on ? col : '#4a4f55'; ctx.beginPath(); ctx.arc(Lt.x, Lt.y, 1.6, 0, TAU); ctx.fill();
+        ctx.strokeStyle = 'rgba(255,255,255,0.7)'; ctx.lineWidth = 0.35; ctx.stroke();
+      }
+      // the windsock: it points the way the wind blows, longer the stronger it is, flapping in the gusts
+      if (sc.sock) {
+        const S = sc.sock, w = W ? W.wind : 0, ang = W ? Math.atan2(W.windY, W.windX) + Math.sin(now * 9) * 0.18 * (1 - w) : Math.PI / 2;
+        const len = 2.5 + 5.5 * w, droop = 1 - w;
+        ctx.save(); ctx.translate(S.x, S.y); ctx.rotate(ang);
+        for (let i = 0; i < 4; i++) {
+          const x0 = len * i / 4, x1 = len * (i + 1) / 4, h0 = 1.1 - 0.5 * i / 4, h1 = 1.1 - 0.5 * (i + 1) / 4;
+          ctx.fillStyle = i % 2 ? '#ffffff' : '#ff7a1a';
+          ctx.beginPath(); ctx.moveTo(x0, -h0 + droop * x0 * 0.12); ctx.lineTo(x1, -h1 + droop * x1 * 0.12); ctx.lineTo(x1, h1 + droop * x1 * 0.12); ctx.lineTo(x0, h0 + droop * x0 * 0.12); ctx.closePath(); ctx.fill();
+        }
+        ctx.restore();
+        ctx.fillStyle = '#2b2f35'; ctx.beginPath(); ctx.arc(S.x, S.y, 0.8, 0, TAU); ctx.fill();
+      }
+    }
+    ctx.restore();
+  };
+
   function buildScene(G, tx0, tx1, ty0, ty1, night) {
     const p1 = new Path2D(), p2 = new Path2D(), ph = new Path2D();
     for (let gx = tx0; gx <= tx1; gx++) for (let gy = ty0; gy <= ty1; gy++) {
@@ -816,6 +1091,7 @@
   // ------------------------------------------------------------- frame
   /* frame = { track, cars:[{id,x,y,a,vx,vy,delta,team,code,number,me,ghost,drsOpen,label}], focus } */
   Renderer.prototype.drawWorld = function (frame, dt) {
+    this.world = frame.world || null;          // (version 26, The Dam: the floodgates and the wind, from the session's clock)
     const ctx = this.ctx, T = frame.track, G = this.prep(T), cam = this.cam, dpr = this.dpr;
     const COL = G.pal, night = !!T.night;        // night races use the dark palette
     this.night = night;
@@ -952,6 +1228,7 @@
      tiles (o.tile: the same things, for one square of ground; never wet). */
   Renderer.prototype.paintGround = function (ctx, G, T, o) {
     const COL = G.pal, night = !!T.night, SC = o.SC, vis = o.vis, merge = o.merge, wet = o.wet || 0;
+    if (G.dam) this.paintScene(ctx, G.dam, T, 'ground');      // (version 26: the Dam's lake, canyon, river and dam)
     ctx.fillStyle = COL.tree1; ctx.fill(SC.p1);
     ctx.fillStyle = COL.tree2; ctx.fill(SC.p2);
     ctx.fillStyle = COL.treeHi; ctx.fill(SC.ph);
@@ -1015,11 +1292,19 @@
       if (o.tile) this.drawPitStatic(ctx, G.pit); else this.drawPit(ctx, G.pit, T, o.frame);
       ctx.restore();
     }
+    if (G.dam) this.paintScene(ctx, G.dam, T, 'shadow');      // (version 26: the bridge over the river, under its road)
     // asphalt: one plain colour (darker when wet)
     ctx.lineJoin = 'round'; ctx.lineCap = 'round';
     ctx.strokeStyle = wet > 0.02 ? mixHex(COL.asphalt, '#15171c', 0.66 * wet) : COL.asphalt;
     ctx.lineWidth = 2 * T.hw;
     ctx.stroke(merge('center'));
+    // (version 26) hills: the slopes' light and shade on the road; the spray at the foot of the spillway
+    if (G.slope) {
+      ctx.lineCap = 'butt'; ctx.lineWidth = 2 * T.hw + 0.2;
+      for (let q = 0; q < G.slope.length; q++) { ctx.strokeStyle = G.slope[q].col; ctx.stroke(G.slope[q].path); }
+      ctx.lineCap = 'round';
+    }
+    if (G.dam) this.paintScene(ctx, G.dam, T, 'road');
     // drying: the tyres squeeze the water away, so it starts as two patchy tracks where the wheels run, which
     // widen and join into one dry line as more cars go round
     if (wet > 0.03 && o.ld > 0.05) this.drawDryLine(ctx, T, vis, COL, Math.min(1, wet * 4), o.ld);
@@ -1093,6 +1378,9 @@
     // cars (at a bridge: the cars underneath first, then the bridge, then everyone else)
     const cars = frame.cars, self = this;
     if (cars && cars.length) this.prepCars(cars);
+    // (version 26, The Dam: water over the road while the floodgates are open - under the cars; cars in the air off the jump)
+    if (G.dam) this.paintScene(ctx, G.dam, T, 'live');
+    this.liftT = T.jump ? T : null;
     const drawOne = function (c) {
       if (Math.abs(c.x - vc[0]) > vr + 6 || Math.abs(c.y - vc[1]) > vr + 6) return;
       if (c.me) self.drawMeGlow(ctx, c);
@@ -1112,6 +1400,8 @@
       for (let i = 0; i < cars.length; i++) drawOne(cars[i]);
     }
 
+    // (version 26) the Dam: over the cars, the bridge's towers and railings, the tunnel's roof
+    if (G.dam) this.paintScene(ctx, G.dam, T, 'over');
     // spray behind the cars on a wet track (over the cars behind: in heavy rain it hides them)
     if (wet > 0.08) this.drawSpray(ctx, cars, wet * (1 - 0.5 * ld), vc, vr, night);
     else if (this.trails) this.trails = null;
@@ -1607,7 +1897,7 @@
       if (total < 2) continue;
       const len = total, strength = (0.5 + 0.5 * wet) * k * tint;
       // walk along the path laying the veil down every `step` metres
-      let q = 1, segL = Math.hypot(pts[1][0] - pts[0][0], pts[1][1] - pts[0][1]), along = 0, at = 0;
+      let q = 1, segL = Math.hypot(pts[1][0] - pts[0][0], pts[1][1] - pts[0][1]), at = 0;
       for (let dist = 0.4; dist < len; dist += step) {
         while (q < pts.length - 1 && at + segL < dist) { at += segL; q++; segL = Math.hypot(pts[q][0] - pts[q - 1][0], pts[q][1] - pts[q - 1][1]); }
         const f = segL > 0 ? (dist - at) / segL : 0;
@@ -2037,15 +2327,18 @@
      made once per team / tyre / DRS (shaded paint and all), so a full grid costs little to draw. */
   Renderer.prototype.drawCar = function (ctx, c, team, delta, drsOpen) {
     const sh = carShadow();
+    // (version 26, The Dam: in the air off the jump - a little bigger, its shadow further away and fainter)
+    const lift = this.liftT ? F1.jumpLift(this.liftT, c) : 0;
     ctx.save();
-    ctx.translate(c.x + 0.32, c.y + 0.4);
+    ctx.translate(c.x + 0.32 + lift * 3.2, c.y + 0.4 + lift * 4.2);
     ctx.rotate(c.a);
-    ctx.globalAlpha *= 0.5;
+    ctx.globalAlpha *= 0.5 * (1 - 0.45 * lift);
     ctx.drawImage(sh, -CAR_X0 - SH_PAD, -CAR_HW - SH_PAD, (CAR_X0 + CAR_X1) + 2 * SH_PAD, 2 * CAR_HW + 2 * SH_PAD);
     ctx.restore();
     ctx.save();
     ctx.translate(c.x, c.y);
     ctx.rotate(c.a);
+    if (lift > 0) ctx.scale(1 + 0.2 * lift, 1 + 0.2 * lift);
     // the car pictures are made large and drawn much smaller: each is kept in a few sizes, shrunk the careful way once,
     // and the size closest to the screen's is used, so the fine lines on the tyres stay steady as the car moves
     // instead of flickering in and out (and the graphics chip does not have to shrink them again for every picture)
@@ -3134,11 +3427,15 @@
       let fy = my + ms + (phone ? 6 : 8);
       // with the on-screen controls, the boxes under the minimap also run under the two buttons beside it
       const ux = TL ? TL.pause.x : mx, uw = W - 12 - ux;
+      // (version 26) the session clock: what it is on the left, the time left on the right, in big figures
       if (hud.timeLeft) {
-        const th = phone ? 20 : 26;
-        glassBox(ctx, ux, fy, uw, th, 8);
-        ctx.fillStyle = '#fff'; ctx.font = '700 ' + (phone ? 12 : 13) + 'px ' + FONT; ctx.textAlign = 'center';
-        ctx.fillText(sentence(hud.timeLeft), ux + uw / 2, fy + th / 2);
+        const th = phone ? 24 : 32, pad = phone ? 9 : 12;
+        glassBox(ctx, ux, fy, uw, th, phone ? 8 : 10);
+        ctx.textBaseline = 'middle';
+        ctx.fillStyle = '#9aa1a9'; ctx.font = '700 ' + (phone ? 10.5 : 12) + 'px ' + FONT; ctx.textAlign = 'left';
+        ctx.fillText('Time left', ux + pad, fy + th / 2 + 0.5);
+        ctx.fillStyle = '#fff'; ctx.font = 'italic 900 ' + (phone ? 14 : 18) + 'px ' + FONT; ctx.textAlign = 'right';
+        ctx.fillText(hud.clock || sentence(hud.timeLeft), ux + uw - pad, fy + th / 2 + 0.5);
         fy += th + (phone ? 4 : 8);
       }
       // online: connection indicator (green good / amber / red, and whether it is the server, you or a friend)
@@ -3153,24 +3450,48 @@
         ctx.fillText(c.text, ux + 25, fy + ch / 2 + 0.5);
         fy += ch + 8;
       }
-      // the weather: a cloud (with rain falling from it when it rains) and what the track is like
+      // (version 26) the weather panel: a cloud with the rain falling from it, how hard it is raining (three bars),
+      // and how wet the track is (a bar that fills as the water builds up)
       if (hud.weather) {
-        const wh = phone ? 20 : 24, wxs = hud.weather;
-        glassBox(ctx, ux, fy, uw, wh, 8);
-        ctx.fillStyle = '#4fa8e8'; ctx.fillRect(ux + 1, fy + 4, 3, wh - 8);
-        const cx = ux + 15, cy = fy + wh / 2 - 2;
-        ctx.fillStyle = '#c9d3df';
-        ctx.beginPath(); ctx.arc(cx - 4, cy + 1, 3.4, 0, TAU); ctx.arc(cx + 0.5, cy - 1.6, 4.4, 0, TAU); ctx.arc(cx + 5, cy + 1, 3.2, 0, TAU); ctx.fill();
-        ctx.fillRect(cx - 4, cy + 1, 9, 3.4);
-        if (wxs.rain > 0.06) {
-          ctx.strokeStyle = '#6ec1ff'; ctx.lineWidth = 1.4; ctx.lineCap = 'round';
+        const wx = hud.weather, pad = phone ? 9 : 12, wh = phone ? 36 : 46, r = phone ? 8 : 10;
+        glassBox(ctx, ux, fy, uw, wh, r);
+        const blue = '#6ec1ff', lvl = wx.level === undefined ? (wx.rain > 0.55 ? 2 : wx.rain > 0.06 ? 1 : 0) : wx.level;
+        // the cloud
+        const k = phone ? 0.8 : 1, cx = ux + pad + 9 * k, cy = fy + (phone ? 12 : 15);
+        ctx.fillStyle = lvl ? '#d6dee8' : '#e9edf2';
+        ctx.beginPath(); ctx.arc(cx - 5 * k, cy + 1.5 * k, 4.4 * k, 0, TAU); ctx.arc(cx + 0.6 * k, cy - 2 * k, 5.6 * k, 0, TAU); ctx.arc(cx + 6.2 * k, cy + 1.5 * k, 4 * k, 0, TAU); ctx.fill();
+        ctx.fillRect(cx - 5 * k, cy + 1.5 * k, 11.2 * k, 4.4 * k);
+        if (lvl) {
+          ctx.strokeStyle = blue; ctx.lineWidth = 1.6 * k; ctx.lineCap = 'round';
           ctx.beginPath();
-          for (let d = 0; d < (wxs.rain > 0.55 ? 3 : 2); d++) { const x = cx - 3 + d * 3.6; ctx.moveTo(x, cy + 6.5); ctx.lineTo(x - 1.2, cy + 9.5); }
+          for (let d = 0; d < (lvl === 2 ? 3 : 2); d++) { const x = cx - (lvl === 2 ? 4.4 : 2.4) * k + d * 4.4 * k; ctx.moveTo(x, cy + 8.5 * k); ctx.lineTo(x - 1.6 * k, cy + 12.5 * k); }
           ctx.stroke(); ctx.lineCap = 'butt';
+        } else {
+          // drying: a little sun behind the cloud
+          ctx.fillStyle = '#ffd600'; ctx.beginPath(); ctx.arc(cx + 6 * k, cy - 5 * k, 3.4 * k, 0, TAU); ctx.fill();
         }
-        ctx.font = '800 ' + (compact ? 10 : 11) + 'px ' + FONT; ctx.textAlign = 'left'; ctx.fillStyle = '#cfe6ff';
-        const txt = sentence(textW(ctx, wxs.text) <= uw - 34 ? wxs.text : wxs.short);
-        ctx.fillText(txt, ux + 27, fy + wh / 2 + 0.5);
+        const tx = ux + pad + 24 * k;
+        ctx.textBaseline = 'middle'; ctx.textAlign = 'left';
+        ctx.fillStyle = '#fff'; ctx.font = '800 ' + (phone ? 11.5 : 14) + 'px ' + FONT;
+        ctx.fillText(wx.sky || sentence(wx.text), tx, fy + (phone ? 11 : 14));
+        // how hard it is raining: three bars, like a signal
+        const bw = phone ? 3 : 4, bg = phone ? 2 : 2.5, bx = ux + uw - pad - 3 * bw - 2 * bg, by = fy + (phone ? 15 : 19);
+        for (let b = 0; b < 3; b++) {
+          const h = (phone ? 4 : 5) + b * (phone ? 2.5 : 3.2);
+          const lit = wx.rain > 0.55 ? 3 : wx.rain > 0.3 ? 2 : wx.rain > 0.06 ? 1 : 0;
+          ctx.fillStyle = b < lit ? blue : 'rgba(255,255,255,0.16)';
+          roundRect(ctx, bx + b * (bw + bg), by - h, bw, h, 1); ctx.fill();
+        }
+        // how wet the track is: a bar, and its word
+        const ly = fy + wh - (phone ? 9 : 11);
+        ctx.fillStyle = '#9fd2ff'; ctx.font = '700 ' + (phone ? 9.5 : 11.5) + 'px ' + FONT;
+        const word = 'Track: ' + (wx.track || '').toLowerCase();
+        ctx.fillText(word, tx, ly);
+        const barX = tx + textW(ctx, word) + (phone ? 7 : 10), barW = Math.max(16, ux + uw - pad - barX), barH = phone ? 4 : 5;
+        ctx.fillStyle = 'rgba(255,255,255,0.14)'; roundRect(ctx, barX, ly - barH / 2, barW, barH, barH / 2); ctx.fill();
+        const f = Math.max(0.04, Math.min(1, (wx.lw || 0) / 0.85));
+        const grd = ctx.createLinearGradient(barX, 0, barX + barW, 0); grd.addColorStop(0, '#4fa8e8'); grd.addColorStop(1, '#a6dcff');
+        ctx.fillStyle = grd; roundRect(ctx, barX, ly - barH / 2, barW * f, barH, barH / 2); ctx.fill();
         fy += wh + 8;
       }
       // the frame counter (add ?fps to the address): pictures a second, the game's time for each, the screen, the
@@ -3526,7 +3847,9 @@
     ctx.textAlign = 'left';
   }
   Renderer.prototype.drawDash21 = function (hud, P, dcx, H, avail, big) {
-    const ctx = this.ctx, G = dashGeo(dcx, H, avail, big);
+    const ctx = this.ctx, G = dashGeo(dcx, H, avail, big), solo = !!hud.solo;
+    // (version 26, a daily challenge you drive alone: only the speed panel, in the middle - the challenge's box is the clock)
+    if (solo) { G.x = Math.round(dcx - G.dw / 2); G.rx = G.x + G.dw; G.rw = 0; G.w = G.dw; }
     if (this.tilesOn) {
       // (stored: each panel and what changes only now and then kept as a picture; the numbers that change all the time
       // are written over it)
@@ -3537,10 +3860,10 @@
       const gp = hud.gaps || {};
       const rk = [G.rw, G.h, G.f, hud.type, hud.pos, hud.of, hud.myLap, hud.laps, hud.fin ? 1 : 0, hud.lapText, hud.lapsDone, hud.title, sec[0], sec[1], sec[2],
         hud.last, hud.best, hud.pb, hud.bestPurple ? 1 : 0, hud.curDel ? 1 : 0, gp.a ? gp.a.code + gp.a.col : '-', gp.b ? gp.b.code + gp.b.col : '-', P.cb ? 1 : 0].join(',');
-      this.stored('dashR', rk, G.rx, G.y, G.rw, G.h, function (g) { racePanel(g, hud, G, P); });
-    } else { drivePanel(ctx, hud, G, P); racePanel(ctx, hud, G, P); }
+      if (!solo) this.stored('dashR', rk, G.rx, G.y, G.rw, G.h, function (g) { racePanel(g, hud, G, P); });
+    } else { drivePanel(ctx, hud, G, P); if (!solo) racePanel(ctx, hud, G, P); }
     driveLive(ctx, hud, G);
-    raceLive(ctx, hud, G, P);
+    if (!solo) raceLive(ctx, hud, G, P);
     // above the dashboard: the gap to the ghost (over the right panel), the slipstream (over the left one)
     if (hud.delta) {
       const f = G.f;
@@ -3556,7 +3879,64 @@
       ctx.textAlign = 'left';
     }
     if (hud.tow) this.drawTow(G.x + G.dw, G.y - 8 * G.f, 1.05 * G.f);
+    if (hud.grade) this.drawGrade(G.x + G.dw - (hud.tow ? 132 * G.f : 0), G.y - 8 * G.f, 1.05 * G.f, hud.grade);
+    if (hud.flood || hud.wind) this.drawDamSigns(G.x, G.y - 8 * G.f - (hud.grade || hud.tow ? 30 * G.f : 0), 1.05 * G.f, hud);
     return G;
+  };
+  /* Version 26, The Dam: signs on top of the dashboard (l = left edge, b = bottom): the floodgates (amber, flashing:
+     about to open; blue: open - water at the bottom of the spillway) and the wind on the bridge (an arrow the way it
+     pushes, and how strong). */
+  Renderer.prototype.drawDamSigns = function (l, b, k, hud) {
+    const ctx = this.ctx, h = Math.round(22 * k), f = Math.round(11 * k), now = performance.now() / 1000;
+    let x = l;
+    const pill = function (w, col) { ctx.fillStyle = 'rgba(10,10,14,0.88)'; roundRect(ctx, x, b - h, w, h, 6 * k); ctx.fill(); ctx.strokeStyle = col; ctx.lineWidth = 1.5; ctx.stroke(); };
+    ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+    if (hud.flood) {
+      const open = hud.flood === 'open', col = open ? '#3fa9ff' : '#ffb000', txt = open ? 'FLOODGATES OPEN' : 'FLOODGATES';
+      const on = open || now % 0.8 < 0.45;
+      ctx.font = '800 ' + f + 'px ' + FONT;
+      const w = textW(ctx, txt) + 34 * k;
+      pill(w, col);
+      // waves
+      ctx.strokeStyle = on ? col : '#5a5f66'; ctx.lineWidth = 1.6 * k; ctx.lineCap = 'round';
+      for (let i = 0; i < 2; i++) {
+        const y = b - h / 2 - 3 * k + i * 6 * k;
+        ctx.beginPath(); ctx.moveTo(x + 7 * k, y);
+        ctx.quadraticCurveTo(x + 10 * k, y - 3 * k, x + 13 * k, y); ctx.quadraticCurveTo(x + 16 * k, y + 3 * k, x + 19 * k, y); ctx.stroke();
+      }
+      ctx.fillStyle = on ? '#fff' : '#9aa0a8'; ctx.fillText(txt, x + 25 * k, b - h / 2 + 0.5);
+      x += w + 6 * k;
+    }
+    if (hud.wind) {
+      const txt = 'WIND', bars = hud.wind.k > 0.75 ? 3 : hud.wind.k > 0.45 ? 2 : 1;
+      ctx.font = '800 ' + f + 'px ' + FONT;
+      const w = textW(ctx, txt) + 54 * k;
+      pill(w, '#e8f6ff');
+      // the arrow: the way the wind pushes, as it looks on the screen
+      ctx.save(); ctx.translate(x + 13 * k, b - h / 2); ctx.rotate(hud.wind.a + (this.cam.rot || 0));
+      ctx.fillStyle = '#e8f6ff'; ctx.beginPath(); ctx.moveTo(6.5 * k, 0); ctx.lineTo(-3 * k, -5 * k); ctx.lineTo(-1 * k, 0); ctx.lineTo(-3 * k, 5 * k); ctx.closePath(); ctx.fill();
+      ctx.restore();
+      ctx.fillStyle = '#fff'; ctx.fillText(txt, x + 24 * k, b - h / 2 + 0.5);
+      for (let i = 0; i < 3; i++) { ctx.fillStyle = i < bars ? '#e8f6ff' : 'rgba(255,255,255,0.2)'; ctx.fillRect(x + w - 18 * k + i * 4.5 * k, b - h / 2 + 4 * k - (i + 1) * 3 * k, 3 * k, (i + 1) * 3 * k); }
+    }
+  };
+  /* Version 26, hills: how steep it is - a small sign on top of the dashboard, like a road sign: a slope and its
+     gradient (down in orange, up in blue). r = its right edge, b = its bottom. */
+  Renderer.prototype.drawGrade = function (r, b, k, g) {
+    const ctx = this.ctx, h = Math.round(22 * k), f = Math.round(12 * k), down = g < 0;
+    const txt = (down ? '\u2212' : '+') + Math.abs(g) + '%', col = down ? '#ff9a4d' : '#6ec1ff';
+    ctx.font = 'italic 900 ' + f + 'px ' + FONT;
+    const w = textW(ctx, txt) + 36 * k, x = r - w, y = b - h;
+    ctx.fillStyle = 'rgba(10,10,14,0.88)'; roundRect(ctx, x, y, w, h, 6 * k); ctx.fill();
+    ctx.strokeStyle = col; ctx.lineWidth = 1.5; ctx.stroke();
+    // the slope: a wedge, high on the left going down to the right (or up)
+    const ix = x + 7 * k, iy = y + h / 2 + 5 * k, iw = 16 * k, ih = 9 * k;
+    ctx.fillStyle = col; ctx.beginPath();
+    if (down) { ctx.moveTo(ix, iy - ih); ctx.lineTo(ix + iw, iy); ctx.lineTo(ix, iy); }
+    else { ctx.moveTo(ix, iy); ctx.lineTo(ix + iw, iy - ih); ctx.lineTo(ix + iw, iy); }
+    ctx.closePath(); ctx.fill();
+    ctx.fillStyle = '#fff'; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+    ctx.fillText(txt, x + 27 * k, y + h / 2 + 0.5);
   };
 
   /* Your tyres: a small sign on top of the dashboard's left-hand end (l = left edge, b = bottom): the compound and,
@@ -3620,6 +4000,8 @@
       ctx.fillText(hud.delta.text, dx + dw - 10, dy + 14.5);
     }
     if (hud.tow) this.drawTow(bx + bw, by - 6, 0.86);
+    if (hud.grade) this.drawGrade(bx + bw - (hud.tow ? 108 : 0), by - 6, 0.86, hud.grade);
+    if (hud.flood || hud.wind) this.drawDamSigns(bx, by - 6 - (hud.tyre ? 26 : 0), 0.86, hud);      // (version 26, The Dam)
     if (hud.tyre) this.drawTyrePill(bx, by - 6, 0.86, hud.tyre, false);
     if (this.tilesOn) {
       // (stored: the box and what changes only now and then kept as a picture, the numbers written over it)
@@ -3677,7 +4059,7 @@
     ctx.fillText(String(hud.speed), bx + 96, by + 28);
     ctx.font = '700 11px ' + FONT;
     const lapW = textW(ctx, sentence(hud.lapText || ''));
-    const curW = curTime(ctx, hud, bx + bw - 12, by + 46, 12, 'right');
+    const curW = hud.solo ? 0 : curTime(ctx, hud, bx + bw - 12, by + 46, 12, 'right');     // (version 26: a daily challenge's box is the clock)
     ctx.font = '700 12px ' + FONT;
     if (hud.gaps && (hud.gaps.a || hud.gaps.b)) {
       // races: the live gaps in the middle of the bottom line (ahead · behind)

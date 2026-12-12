@@ -30,6 +30,62 @@
     { grip: 0.8, traction: 0.82, roll: 0.7, drag2: 0.0012 }    // paved run-off on street circuits (dusty, less grip)
   ];
   const PIT_LIMIT = (F1.PIT_LIMIT = 80 / 3.6);
+  /* Version 26: hills (the Dam). GRAV pulls a car back up a slope and pushes it on down one; HILL_VK is how much the
+     bend of a slope changes the grip (over a crest the car goes light, in a dip it is pressed into the road - less than
+     the full physics would give, so a crest at speed is exciting, not a launch ramp); HILL_GRIP keeps it in range. */
+  const GRAV = 9.81, HILL_VK = 0.55, HILL_GRIP = [0.42, 1.45];
+  /* how much of its grip a car has on a hill (1 on the flat): the slope itself, and its bend at speed sp (m/s) */
+  F1.hillGrip = function (T, i, sp) {
+    if (!T.gr) return 1;
+    const g = T.gr[i], f = 1 / Math.sqrt(1 + g * g) + HILL_VK * sp * sp * T.vk[i] / GRAV;
+    return f < HILL_GRIP[0] ? HILL_GRIP[0] : f > HILL_GRIP[1] ? HILL_GRIP[1] : f;
+  };
+  /* Version 26, The Dam. Three things there come from the session's clock alone, so every computer in an online race
+     works out the same (damWorld, once a step): the FLOODGATES open now and then (every DAM.period s, for DAM.open s,
+     the first DAM.first s after the start) and water runs over the braking zone at the bottom of the spillway - less
+     grip there (wet tyres cope better); a light warns DAM.warn s before. The CROSSWIND on the bridge: gusts across it,
+     now from one side, now the other (calm while it turns round) - they push the car and turn its nose with them.
+     And the JUMP at the lip of the spillway: a car going over it at speed flies for a moment (flightTime): no grip at
+     all in the air - no steering, braking or throttle - so it lands as it took off, straight or not. */
+  const DAM = F1.DAM = { period: 120, open: 20, warn: 6, first: 50, floodGrip: 0.55, floodWet: 0.8, windMax: 5, windYaw: 0.009 };
+  F1.inZone = function (z, s, L) { return F1.wrapS(s - z.s0, L) <= z.s1 - z.s0; };
+  /* The AI's speeds: with the floodgates about to open or open, for the water (a ~flood profile). */
+  F1.aiLevelNow = function (S) { return S.world && (S.world.flood > 0 || S.world.warn) ? S.aiLevel + '~flood' : S.aiLevel; };
+  /* t: seconds since the start (the race's lights out; a session's start). out: an object to fill (or a new one).
+     -> { flood 0..1 (water over the road), warn (the gates about to open), wind 0..1, dir (+1 / -1: which side it
+     comes from), windX, windY (the push, m/s^2) } */
+  F1.damWorld = function (T, t, out) {
+    const W = out || {};
+    W.flood = 0; W.warn = false; W.wind = 0; W.dir = 1; W.windX = 0; W.windY = 0;
+    if (T.flood) {
+      const p = t - DAM.first;
+      if (p >= -DAM.warn) {
+        const q = ((p % DAM.period) + DAM.period) % DAM.period;           // seconds since the last opening
+        if (p >= 0 && q < DAM.open) W.flood = Math.min(1, q / 2) * Math.min(1, (DAM.open - q) / 4);
+        W.warn = p < 0 || q >= DAM.period - DAM.warn;
+      }
+    }
+    if (T.wind) {
+      const g = 0.3 + 0.7 * (0.5 + 0.5 * Math.sin(t * 1.3) * Math.sin(t * 0.47 + 1.1));     // gusts: 0.3 .. 1
+      const turn = Math.sin(t * 0.09 + 0.6);                                                // (which side: about every 35 s)
+      W.dir = turn >= 0 ? 1 : -1;
+      W.wind = g * Math.min(1, Math.abs(turn) * 4);
+      W.windX = T.wind.nx * W.dir * W.wind * DAM.windMax; W.windY = T.wind.ny * W.dir * W.wind * DAM.windMax;
+    }
+    return W;
+  };
+  /* How long a car going over the lip at v m/s is in the air (s): about 0.3 s slowly, up to 0.8 s flat out. */
+  F1.flightTime = function (v) { return Math.max(0.3, Math.min(0.8, v / 85)); };
+  /* For the pictures: how high a car is (0 on the road, 1 at the top of its flight) - from its flight (the rules' own
+     cars) or, for cars from a server, a replay or a ghost, from where it is past the lip and how fast it goes. */
+  F1.jumpLift = function (T, c) {
+    if (!T.jump) return 0;
+    if (c.air > 0 && c.airT > 0) { const u = 1 - c.air / c.airT; return 4 * u * (1 - u); }
+    const J = T.jump, dx = c.x - J.x, dy = c.y - J.y, along = dx * J.tx + dy * J.ty;
+    if (along <= 0 || along > 70 || Math.abs(-dx * J.ty + dy * J.tx) > T.hw + 4) return 0;
+    const v = Math.hypot(c.vx || 0, c.vy || 0) || 60, u = along / (v * F1.flightTime(v));
+    return u < 1 ? 4 * u * (1 - u) : 0;
+  };
   /* Version 21: damage (a switch in the race setup, off unless you turn it on). Only a real hit breaks anything: the
      front wing, when the nose of the car hits another car or a barrier at 30 km/h or more (how fast they come together,
      not the car's own speed). Light touches, kerbs, grass, gravel and normal driving never do. A broken wing costs
@@ -184,7 +240,7 @@
   }
 
   /* One physics sub-step for one car. inp: {throttle 0..1, brake 0..1, steer -1.8..1.8, drs, reset} */
-  F1.stepCar = function (c, inp, T, dt) {
+  F1.stepCar = function (c, inp, T, dt, W) {
     if (c.out) return;
     if (c.resetCd > 0) c.resetCd -= dt;
     let sp = Math.hypot(c.vx, c.vy);
@@ -196,8 +252,32 @@
     F1.queryTrack(T, c.x, c.y, c.seg, Q);
     c.seg = Q.idx; c.s = Q.s; c.d = Q.d; c.dist = Q.dist;
     if (c.locked) {
-      c.vx = 0; c.vy = 0; c.w = 0; c.drsOpen = false;
+      c.vx = 0; c.vy = 0; c.w = 0; c.drsOpen = false; c.air = 0;
       c.delta = clamp(inp.steer, -1, 1) * P.STEER_MAX * 0.6;
+      return;
+    }
+    // (version 26, The Dam) over the lip of the spillway at speed: it takes off. (c.jumpS: where it was the last time
+    // here - c.s is also set between the steps, which would hide one move in four)
+    if (T.jump) {
+      const L = T.length, d1 = wrapD(Q.s - T.jump.s, L);
+      if (!(c.air > 0) && c.jumpS !== undefined) {
+        const d0 = wrapD(c.jumpS - T.jump.s, L), v0 = c.vx * Math.cos(c.a) + c.vy * Math.sin(c.a);
+        if (d0 < 0 && d1 >= 0 && d1 - d0 < 15 && v0 > 18 && Math.abs(Q.d) < T.hw + 2 && !c.inPit) c.air = c.airT = F1.flightTime(v0);
+      }
+      c.jumpS = Q.s;
+    }
+    // in the air: no grip at all - only the air slows it, and it keeps turning as it was when it took off
+    if (c.air > 0) {
+      c.air -= dt;
+      const sp0 = Math.hypot(c.vx, c.vy), fa = Math.max(0, 1 - P.DRAG * T.airDrag * sp0 * dt / CAR.MASS);
+      c.vx *= fa; c.vy *= fa;
+      c.a += c.w * dt;
+      if (c.a > Math.PI) c.a -= 2 * Math.PI; else if (c.a < -Math.PI) c.a += 2 * Math.PI;
+      c.delta = clamp(inp.steer || 0, -1, 1) * P.STEER_MAX * 0.6;
+      c.load = 0; c.lockFx = false;
+      c.x += c.vx * dt; c.y += c.vy * dt;
+      wallCollide(c, T);
+      if (c.air <= 0) { c.air = 0; c.landed = true; c.vx *= 0.985; c.vy *= 0.985; }      // (the landing costs a little speed)
       return;
     }
     // surfaces under the left and right wheels
@@ -227,6 +307,20 @@
     // (thin air, Mexico City: T.airDown < 1, less downforce; T.airDrag < 1, less drag. Both 1 everywhere else)
     let latRef = Math.min(P.LAT_MAX, P.LAT0 + P.LAT_K * sp * sp * T.airDown);
     if (T.bank) latRef *= T.bank[Q.idx];           // a banked corner: more grip
+    // (version 26: hills - the slope along the way the car points pulls it back or pushes it on; over a crest it has
+    // less grip to turn, brake and accelerate with, in a dip more)
+    let hillA = 0, hillF = 1;
+    if (T.gr) {
+      const gh = T.gr[Q.idx] * Math.cos(c.a - T.hd[Q.idx]);
+      hillA = -GRAV * gh / Math.sqrt(1 + gh * gh);
+      hillF = F1.hillGrip(T, Q.idx, sp);
+      latRef *= hillF;
+    }
+    // (version 26, The Dam: the floodgates open - water over the road there: less grip, less on slicks)
+    if (W && W.flood > 0 && T.flood && F1.inZone(T.flood, Q.s, T.length)) {
+      const ff = 1 - W.flood * (1 - (c.tyre && !SLICK[c.tyre.c] ? DAM.floodWet : DAM.floodGrip));
+      latRef *= ff; hillF *= ff;
+    }
     let latAvail = latRef * grip;
     if (c.dirty < 1) latAvail *= c.dirty;          // dirty air behind another car
     if (c.dmg) latAvail *= DMG_GRIP[c.dmg & 3];    // (version 21: a broken front wing - see F1.DAMAGE; 25: one side or both)
@@ -265,11 +359,12 @@
       let acc = 0;
       if (c.inPit && vf > PIT_LIMIT + 0.4) acc -= Math.min(12, (vf - PIT_LIMIT) * 3);
       if (thr > 0) {
-        const tr = Math.min(P.TRACT_MAX, P.TRACT0 + P.TRACT_K * sp * sp * T.airDown) * traction;
+        const tr = Math.min(P.TRACT_MAX, P.TRACT0 + P.TRACT_K * sp * sp * T.airDown) * traction * hillF;
         acc += thr * Math.min(P.POWER * (c.perf ? c.perf.p : 1) / (CAR.MASS * Math.max(vf, 4)), tr);
       } else acc -= P.ENGINE_BRAKE;
-      if (brk > 0) acc -= brk * Math.min(P.BRAKE_MAX, P.BRAKE0 + P.BRAKE_K * sp * sp * T.airDown) * (0.35 + 0.65 * grip);
+      if (brk > 0) acc -= brk * Math.min(P.BRAKE_MAX, P.BRAKE0 + P.BRAKE_K * sp * sp * T.airDown) * (0.35 + 0.65 * grip) * hillF;
       acc -= aero + P.ROLL;
+      acc += hillA;
       vf += acc * dt;
       if (vf < 0) vf = 0;
     } else if (vf < -0.4) {
@@ -278,6 +373,7 @@
       else if (brk > 0) acc -= vf > -P.REV_MAX ? brk * P.REV_ACC : 0;
       else acc += 2.5;
       acc -= aero - P.ROLL;
+      acc += hillA;
       vf += acc * dt;
       if (thr === 0 && brk === 0 && vf > 0) vf = 0;
     } else {
@@ -294,6 +390,12 @@
 
     c.vx = vf * ca2 - vl * sa2;
     c.vy = vf * sa2 + vl * ca2;
+    // (version 26, The Dam: the crosswind on the bridge - it pushes the car, and turns its nose with it a little, so it
+    // drifts across unless you steer against it)
+    if (W && W.wind > 0 && T.wind && F1.inZone(T.wind, Q.s, T.length)) {
+      c.vx += W.windX * dt; c.vy += W.windY * dt;
+      c.a += (-Math.sin(c.a) * W.windX + Math.cos(c.a) * W.windY) * DAM.windYaw * dt;
+    }
 
     // grass / gravel resistance
     const extra = roll + drag2 * sp * sp;
@@ -503,7 +605,6 @@
     }
     return AI_LEVELS[lv] || AI_LEVELS.medium;
   }
-  F1.aiLevelLB = levelLB;
   // the AI is not the same every lap: each lap, and each corner, a touch different (Extra hard and Expert drive close to
   // what the car can do, so for them only ever a touch slower - their settings for each track allow for it; the
   // others a touch either way, so on average they are as fast as before)
@@ -520,24 +621,37 @@
     if (T._prof[key]) return T._prof[key];
     // 'hard!late': the same cornering, braking later (an attack up the inside: 12% later than usual - now and then more
     // than the car can do, and it runs wide, as people do)
-    const late = level.slice(-5) === '!late', lv0 = late ? level.slice(0, -5) : level;
+    // (version 26, The Dam: '~flood' - the floodgates open, less grip over that stretch)
+    const flood = level.indexOf('~flood') >= 0, lvl = flood ? level.replace('~flood', '') : level;
+    const late = lvl.slice(-5) === '!late', lv0 = late ? lvl.slice(0, -5) : lvl;
     const B0 = levelLB(T, lv0);
     const L0 = late ? { lat: B0.lat, brake: Math.max(1, B0.brake * 1.12) } : B0;
     const Lv = gq === 1 && dq === 1 ? L0 : { lat: L0.lat * gq * dq, brake: L0.brake * (0.35 + 0.65 * gq) };
-    const N = T.n, K = T.rlK, ds = T.ds, BK = T.bank, AD = T.airDown, AR = T.airDrag;
+    const N = T.n, K = T.rlK, ds = T.ds, BK = T.bank, AD = T.airDown, AR = T.airDrag, GR = T.gr;
+    const FZ = flood && T.flood ? T.flood : null, JZ = T.jump ? { s0: T.jump.s, s1: T.jump.s + 60 } : null;
     const v = new Float64Array(N);
     for (let i = 0; i < N; i++) {
       // banked corners can be taken faster (the AI uses a little over half of the extra grip, to keep a margin)
-      const k = Math.abs(K[i]), m = BK ? Lv.lat * (1 + (BK[i] - 1) * 0.55) : Lv.lat;
+      const k = Math.abs(K[i]), m0 = (BK ? Lv.lat * (1 + (BK[i] - 1) * 0.55) : Lv.lat) * (FZ && F1.inZone(FZ, i * ds, T.length) ? DAM.floodGrip : 1);
       let vmax = 105;
-      if (k > P.LAT_K * m * AD) vmax = Math.min(vmax, Math.sqrt((P.LAT0 * m) / (k - P.LAT_K * m * AD)));
-      vmax = Math.min(vmax, Math.sqrt((P.LAT_MAX * m) / Math.max(k, 1e-6)));
+      // (version 26: on a hill the grip depends on the speed itself - over a crest less the faster you go: a few rounds)
+      for (let it = 0; it < (GR ? 4 : 1); it++) {
+        const m = GR ? m0 * F1.hillGrip(T, i, Math.min(vmax, 105)) : m0;
+        let vm = 105;
+        if (k > P.LAT_K * m * AD) vm = Math.min(vm, Math.sqrt((P.LAT0 * m) / (k - P.LAT_K * m * AD)));
+        vm = Math.min(vm, Math.sqrt((P.LAT_MAX * m) / Math.max(k, 1e-6)));
+        vmax = vm;
+      }
       v[i] = vmax;
     }
     for (let pass = 0; pass < 2; pass++) {
       for (let k = N - 1; k >= 0; k--) {
         const i = k, nI = (i + 1) % N, vn = v[nI];
-        const dec = Math.min(P.BRAKE_MAX, P.BRAKE0 + P.BRAKE_K * vn * vn * AD) * Lv.brake + (P.DRAG * vn * vn * AR) / CAR.MASS;
+        let dec = Math.min(P.BRAKE_MAX, P.BRAKE0 + P.BRAKE_K * vn * vn * AD) * Lv.brake + (P.DRAG * vn * vn * AR) / CAR.MASS;
+        // (version 26: downhill the car takes longer to stop, uphill less; and it brakes with the grip it has there)
+        if (GR) dec = Math.max(1.5, dec * F1.hillGrip(T, i, vn) + GRAV * GR[i] / Math.sqrt(1 + GR[i] * GR[i]));
+        if (FZ && F1.inZone(FZ, i * ds, T.length)) dec *= DAM.floodGrip;           // (the floodgates open: in the water)
+        if (JZ && F1.inZone(JZ, i * ds, T.length)) dec = Math.min(dec, 1.5);         // (in the air: no brakes)
         const limv = Math.sqrt(vn * vn + 2 * dec * ds);
         if (limv < v[i]) v[i] = limv;
       }
@@ -641,7 +755,7 @@
     I: { name: 'Intermediate', col: '#19c94a', grip: 0.93, life: 9 },
     W: { name: 'Wet', col: '#2f8bff', grip: 0.9, life: 12 }
   });
-  const TYRE_KEYS = (F1.TYRE_KEYS = ['S', 'M', 'H', 'I', 'W']);
+  F1.TYRE_KEYS = ['S', 'M', 'H', 'I', 'W'];
   const SLICK = { S: true, M: true, H: true };
   /* Grip left as a tyre wears: a slow fade to 75% worn (-2.5%), then the cliff (-7% when worn out, much worse after). */
   function wearGrip(w) {
@@ -849,7 +963,7 @@
     const rk = lvl.reach || 0;          // (version 18: Hard and up set up a pass from a little further back - see AI_LEVELS)
     const sp = Math.hypot(c.vx, c.vy);
     const dAI = c.dmg ? DMG_GRIP[c.dmg & 3] : 1;           // (a broken front wing: less grip in corners - version 21)
-    const prof = F1.speedProfile(T, S.aiLevel, c.tg, dAI);  // (slower on worn or harder tyres)
+    const prof = F1.speedProfile(T, F1.aiLevelNow(S), c.tg, dAI);  // (slower on worn or harder tyres; version 26: the floodgates)
     const look = 8 + sp * 0.3;
     const i = F1.idxAt(T, c.s + look);
     const hwE = Math.min(T.hwE[i], T.hwE[c.seg]);          // usable half width (less in narrow sections)
@@ -1258,7 +1372,7 @@
       const o = S.byId[ai.pass.id];
       const dS = o ? realDS(T, c, o, wrapD(o.s - c.s, L)) : 99;
       if (dS < CAR.length + 3.5 && dS > -6 && Math.abs(o.d - c.d) > 2.2 && !(o.pitPlan && o.pitPlan.stage === 'in'))
-        vt = Math.max(vt, F1.speedProfile(T, S.aiLevel + '!late', c.tg, dAI)[iv] * ai.pace);
+        vt = Math.max(vt, F1.speedProfile(T, F1.aiLevelNow(S) + '!late', c.tg, dAI)[iv] * ai.pace);
     }
     // a place gained with all four wheels off the track: lift and let that car back past (F1's rule, as players must)
     if (c.gb && c.gb.ids.length && (race || S.gbPlaces)) {
@@ -1933,6 +2047,8 @@
     this.tick++;
     this.time += dt;
     this.updatePhase();
+    // (version 26, The Dam: the floodgates and the crosswind, from the session's clock - the one online players have too)
+    if (T.flood || T.wind) this.world = F1.damWorld(T, this.time, this.world);
     if (this.rollHold) this.rollStep();
     if (this.weatherOn) { this.weatherStep(dt); if (this.tick % 30 === 0) this.weatherNews(); }
     const cars = this.cars, L = T.length;
@@ -1960,11 +2076,12 @@
     const sub = dt / F1.SUBSTEPS;
     const contactOn = this.collisions && this.phase !== 'countdown';
     for (let k = 0; k < F1.SUBSTEPS; k++) {
-      for (let i = 0; i < cars.length; i++) if (!cars[i].out && !cars[i].gar) F1.stepCar(cars[i], cars[i].input, T, sub);
+      for (let i = 0; i < cars.length; i++) if (!cars[i].out && !cars[i].gar) F1.stepCar(cars[i], cars[i].input, T, sub, this.world);
       if (contactOn) this.resolveContacts();
     }
     for (let i = 0; i < cars.length; i++) {
       const c = cars[i];
+      if (c.landed) { c.landed = false; this.events.push({ k: 'land', id: c.id }); }       // (version 26: down from the jump)
       if (c.wallHit > 2500) this.fx.push([Math.round(c.x * 10) / 10, Math.round(c.y * 10) / 10, Math.round(c.wallHit)]);
       c.wallHit = 0;
       if (c.hitFront) {
@@ -2898,6 +3015,8 @@
   Session.prototype.retire = function (id, reason) {
     const c = this.byId[id];
     if (!c || c.out) return;
+    // (version 26: a driver who has taken the chequered flag and then leaves keeps the place they finished in)
+    if (c.finished) return;
     c.out = true;
     c.outAt = this.time;
     if (reason === 'left') c.left = true;

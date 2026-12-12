@@ -3,7 +3,6 @@
    Serves the game files and runs online sessions: rooms with codes, lobby, practice -> qualifying -> race,
    and online championships (a season of race weekends with friends).
    The server simulates every car 60 times a second (authoritative), sends snapshots 20x/s. */
-const path = require('path');
 const http = require('http');
 const crypto = require('crypto');
 const express = require('express');
@@ -589,7 +588,9 @@ function snapshot(room, keepFx) {
       (!c.isAI && c.pitPlan && c.pitPlan.entered ? 16384 : 0) |       // a player's pit stop: the car drives itself through the pits
       (c.dmg & 2 ? 32768 : 0) | (c.blue ? 65536 : 0) | (c.dmg & 1 ? 131072 : 0);   // (a broken front wing: the right / left side - 25; blue flags)
     for (let z = 0; z < c.drsElig.length; z++) if (c.drsElig[z]) flags |= 8 << z;
-    cars.push([c.id, r2(c.x), r2(c.y), r4(c.a), r2(c.vx), r2(c.vy), r3(c.w), r3(c.delta), flags, room.ack.get(c.id) || 0]);
+    const row = [c.id, r2(c.x), r2(c.y), r4(c.a), r2(c.vx), r2(c.vy), r3(c.w), r3(c.delta), flags, room.ack.get(c.id) || 0];
+    if (c.air > 0) row.push(r3(c.air), r3(c.airT));                 // (version 26, The Dam: in the air off the jump - how long still)
+    cars.push(row);
   }
   // w: when the server sent this (ms): lets players tell a slow server from a slow connection
   return { t: S.tick, tm: r3(S.time), ph: PHASE_CODE[S.phase], l: S.lights, c: cars, fx: keepFx ? [] : S.drainFx(), w: Math.round(performance.now()) };

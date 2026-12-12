@@ -137,7 +137,6 @@ module.exports = function (app, opts) {
     build: build,
     files: files.size,
     rawKB: Math.round(rawBytes / 1024),
-    sentKB: Math.round(brBytes / 1024),
-    hashOf: function (p) { const f = files.get(p); return f ? f.hash : null; }
+    sentKB: Math.round(brBytes / 1024)
   };
 };

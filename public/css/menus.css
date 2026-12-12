@@ -185,7 +185,7 @@
 .btn.red.choose { background: #34353b; border-color: #34353b; color: #fff; filter: none; }
 .seg button.on { background: transparent; color: var(--team-ink); }     /* (version 25: on a slanted band - see the end of this file) */
 .check input, input[type=checkbox] { accent-color: var(--team); }
-.set-box h3, .panel h3.box-h { margin: 0 0 8px; font-size: calc(17px * var(--tk)); font-weight: 800; font-style: italic; color: #fff; text-transform: none; letter-spacing: 0; }
+.set-box h3 { margin: 0 0 8px; font-size: calc(17px * var(--tk)); font-weight: 800; font-style: italic; color: #fff; text-transform: none; letter-spacing: 0; }
 .new { font-style: normal; background: var(--red); color: #fff; font-size: calc(11px * var(--tk)); font-weight: 800; padding: 1px 6px; border-radius: 5px; margin-left: 6px;
   vertical-align: 2px; letter-spacing: 0; text-transform: none; }
 
@@ -956,7 +956,7 @@ body.cb .lb-row .lb-t.best { color: #a855f7; }
 .pad-steer .sl-row { display: flex; align-items: center; gap: 12px; } .pad-steer .sl-row input { flex: 1; min-width: 0; } .pad-steer .sl-row b { color: #fff; margin: 0; font-weight: 800; }
 .slider b { color: #fff; }
 /* (the other menus' small headings and labels in sentence case too) */
-.dbox h3, .pk-head, .ach-head, .st-chart h3, .msg-group h4, .weekend-bar .wk-title, #namefix .nf-or, .dh-name, .vs .l, .track-card .night-badge {
+.dbox h3, .pk-head, .ach-head, .st-chart h3, .msg-group h4, #namefix .nf-or, .dh-name, .vs .l, .track-card .night-badge {
   text-transform: none; letter-spacing: 0; }
 .dbox h3, .pk-head, .ach-head, .st-chart h3 { font-size: calc(15.5px * var(--tk)); font-weight: 800; font-style: italic; color: #fff; }
 .daily-title, #busy-text, .rot-box b { text-transform: none; }
@@ -994,7 +994,7 @@ table.results th { text-transform: none; letter-spacing: 0; font-size: calc(13px
 }
 /* (the accent on the pickers' filter chips, calendar numbers and the loading bar) */
 .chip.on { background: var(--team); color: var(--team-ink); }
-.cal-chip b, .track-card .round-badge { background: var(--team); color: var(--team-ink); }
+.track-card .round-badge { background: var(--team); color: var(--team-ink); }
 #lc-fill { background: var(--team); }
 
 /* ------------------------------------------------------------------ version 22 */
@@ -1125,7 +1125,7 @@ body.glass-ok .modal-box.scrolled .modal-head { background: rgba(17,18,23,0.88);
 /* page titles and section titles: the slanted mark of the home rows */
 .panel-head h2::before { content: ''; display: inline-block; width: 6px; height: 0.7em; margin-right: 0.45em; border-radius: 1px; background: var(--team);
   transform: skewX(-16deg); vertical-align: 0.02em; }
-.set-box h3::before, .panel h3.box-h::before, .sound-head > span:first-child::before { content: ''; display: inline-block; width: 5px; height: 0.8em;
+.set-box h3::before, .sound-head > span:first-child::before { content: ''; display: inline-block; width: 5px; height: 0.8em;
   margin-right: 0.5em; border-radius: 1px; background: var(--team); transform: skewX(-16deg); vertical-align: -0.04em; }
 /* the options: like the home rows - the words at 72% white, the chosen one on the slanted band */
 .seg { background: rgba(255,255,255,0.05); border: 1px solid rgba(255,255,255,0.06); border-radius: 10px; }
@@ -1206,3 +1206,55 @@ body.touch .set-page .seg button, body.touch .set-tabs button { padding-top: 0; 
   #welcome .wl-faq { font-size: calc(13px * var(--tk)); }
 }
 
+
+/* ===================================================================== version 26: fixes from the check of the game */
+/* page titles: the Back button never breaks onto two lines (Online with friends) */
+.panel-head .btn.ghost { white-space: nowrap; }
+/* the room: the start button at the top right, like the other setup pages (at the bottom of the column it sat on
+   top of the settings) */
+#lobby .panel-head { grid-template-columns: auto minmax(0, 1fr) auto; }
+.lobby-head-r { display: flex; align-items: center; gap: 10px; justify-self: end; min-width: 0; }
+#lobby .panel-head #lobby-start { position: static; box-shadow: 0 10px 26px color-mix(in srgb, var(--team) 34%, transparent); height: 46px; padding: 0 20px; border-radius: 10px;
+  display: flex; flex-direction: column; align-items: center; justify-content: center; line-height: 1.1; font-size: calc(16px * var(--tk)); font-weight: 800; max-width: 320px; white-space: nowrap; }
+#lobby .panel-head #lobby-start:disabled { box-shadow: none; }
+#lobby .panel-head #lobby-start small { margin-top: 2px; font-size: calc(11.5px * var(--tk)); max-width: 280px; overflow: hidden; text-overflow: ellipsis; }
+#lobby .panel-head .waiting { margin: 0; font-size: calc(14px * var(--tk)); font-weight: 700; color: var(--muted); white-space: nowrap; }
+@media (max-height: 520px) {
+  #lobby .panel-head #lobby-start, #lobby .panel-head #lobby-copy { height: 38px; padding: 0 14px; font-size: calc(14px * var(--tk)); }
+}
+/* the championship calendar, still empty: all of its words (on a phone the second line was cut off) */
+.setup21 .clist .cempty { grid-row: span 2; }
+/* one column (narrow windows, phones held upright): each box as tall as it needs, none on top of the next */
+@media (max-width: 860px) {
+  .setup21 .setup-picks, .setup21 .setup-opts, .setup21.ttp .ttp-lbcol { min-height: auto; }
+}
+/* your driver: the whole name, on two lines when it is long */
+.setup21 .pick.drv .pinfo { min-width: 0; }
+.setup21 .pick.drv .pinfo b, body.big-text .setup21 .pick.drv .pinfo b { display: block; white-space: normal; overflow: visible; text-overflow: clip; line-height: 1.12; }
+/* Statistics: the whole track name - a little smaller when it is long (main.js fitNames), so every card lines up */
+.trk-name b { text-overflow: clip; }
+/* choosing a track: the length, then the country on a line of its own - every card the same */
+.track-card .tlen .tco { display: block; margin-top: 1px; }
+/* Time Trial & Practice on a wide screen: a wider middle column, so each condition fits on its line (narrower
+   windows and bigger text keep equal columns: the leaderboard's tabs need the room) */
+@media (min-width: 1260px) {
+  body:not(.big-text) .setup21.ttp .setup { grid-template-columns: 384px minmax(0, 1.32fr) minmax(0, 0.68fr); }
+}
+/* results on a narrow screen: the buttons stay on the title's row while there is room */
+@media (max-width: 860px) {
+  #results .panel-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+  #results .panel-head h2 { flex: 1 1 240px; min-width: 0; text-align: center; }
+  #results .panel-head .foot-btns { grid-column: auto; margin-left: auto; flex-wrap: wrap; justify-content: flex-end; }
+}
+/* the buttons in the corner while driving: glass like the menus, the key on the button, the words when you point at it */
+#pausebtn button, #soundbtn.ingame button, #fsbtn.ingame button { position: relative; background: rgba(14,15,19,0.6); border: 1px solid rgba(255,255,255,0.13);
+  -webkit-backdrop-filter: blur(12px) saturate(1.2); backdrop-filter: blur(12px) saturate(1.2); box-shadow: 0 8px 22px rgba(0,0,0,0.32); border-radius: 14px; }
+#pausebtn button:hover, #soundbtn.ingame button:hover, #fsbtn.ingame button:hover { background: rgba(40,42,48,0.72); border-color: rgba(255,255,255,0.24); }
+#pausebtn button span { width: 5px; height: 18px; }
+.ck { display: none; }
+#pausebtn .ck, #soundbtn.ingame .ck, #fsbtn.ingame .ck { display: block; position: absolute; right: -5px; bottom: -5px; min-width: 18px; height: 18px; padding: 0 4px; border-radius: 5px;
+  background: #eceef1; color: #121316; font: 800 calc(10.5px * var(--tk))/18px 'Titillium Web', sans-serif; text-align: center; box-shadow: 0 2px 6px rgba(0,0,0,0.4); }
+#pausebtn .lbl, #soundbtn.ingame .lbl, #fsbtn.ingame .lbl { opacity: 0; transform: translateX(6px); transition: opacity 0.15s, transform 0.15s; pointer-events: none;
+  padding: 5px 10px; border-radius: 8px; background: rgba(14,15,19,0.84); border: 1px solid rgba(255,255,255,0.1); text-shadow: none; color: #fff; }
+#pausebtn:hover .lbl, #soundbtn.ingame:hover .lbl, #fsbtn.ingame:hover .lbl { opacity: 1; transform: none; }
+body.touch .ck { display: none !important; }

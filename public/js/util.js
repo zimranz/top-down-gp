@@ -396,12 +396,6 @@
     label: function (action) {
       const b = Settings.data.keys[action].filter(function (c) { return !!c; }).map(keyName);
       return b.length ? b.join(' / ') : '—';
-    },
-    /* '← → / A D' for steering. */
-    steerLabel: function () {
-      const L = Settings.data.keys.left, R = Settings.data.keys.right, parts = [];
-      for (let i = 0; i < 2; i++) if (L[i] || R[i]) parts.push(keyName(L[i]) + ' ' + keyName(R[i]));
-      return parts.length ? parts.join(' / ') : '—';
     }
   };
 

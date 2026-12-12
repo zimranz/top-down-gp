@@ -423,7 +423,7 @@
     // (version 24: your PB in Time Trial & Practice too, as everywhere - it showed your best time trial lap)
     const pb = window.PB.get(id), line = pb ? 'PB ' + F1.fmtLap(pb.t) : tt ? 'No time yet' : 'No personal best yet', none = !pb;
     const tp = el('div', 'tpb' + (none ? ' none' : ''), line);
-    const tl = el('div', 'tlen'); tl.innerHTML = (T.length / 1000).toFixed(3) + ' km · ' + window.Flags.svg(T.country) + esc(T.country);
+    const tl = el('div', 'tlen'); tl.innerHTML = '<span class="tkm">' + (T.length / 1000).toFixed(3) + ' km</span><span class="tco">' + window.Flags.svg(T.country) + esc(T.country) + '</span>';
     b.append(cv, el('div', 'tname', T.name), tl, tp);
     if (T.night) b.appendChild(el('span', 'night-badge', 'Night'));
     b.dataset.id = id;
@@ -441,12 +441,13 @@
   function openTrackPicker(o) {
     const multi = !!o.calendar, ids = Object.keys(F1.TRACK_DEFS);
     const classic = function (id) { return !!F1.TRACK_DEFS[id].classic; };
+    const special = function (id) { return !!F1.TRACK_DEFS[id].special; };      // (version 26: the Specials)
     const timed = function (id) { return !!window.PB.get(id); };
     let filter = 'all';
     Picker.open(multi ? 'Choose your calendar' : 'Choose a track', true);
     const chips = $('picker-chips'), body = $('picker-body'), foot = $('picker-foot');
     chips.classList.remove('hidden');
-    [['all', 'All'], ['calendar', '2026 calendar'], ['classic', 'Classic tracks'], ['night', 'Night races'], ['notime', 'No time yet']].forEach(function (c) {
+    [['all', 'All'], ['calendar', '2026 calendar'], ['classic', 'Classic tracks'], ['special', 'Specials'], ['night', 'Night races'], ['notime', 'No time yet']].forEach(function (c) {
       const b = el('button', 'chip' + (c[0] === filter ? ' on' : ''), c[1]);
       b.type = 'button';
       b.addEventListener('click', function () { filter = c[0]; chips.querySelectorAll('.chip').forEach(function (x) { x.classList.toggle('on', x === b); }); draw(); });
@@ -468,12 +469,14 @@
     const draw = function () {
       body.innerHTML = '';
       let groups;
-      if (filter === 'calendar') groups = [['2026 calendar', ids.filter(function (id) { return !classic(id); })]];
+      if (filter === 'calendar') groups = [['2026 calendar', ids.filter(function (id) { return !classic(id) && !special(id); })]];
       else if (filter === 'classic') groups = [['Classic tracks', ids.filter(classic)]];
+      else if (filter === 'special') groups = [['Specials', ids.filter(special)]];
       else if (filter === 'night') groups = [['Night races', ids.filter(function (id) { return F1.TRACK_DEFS[id].night; })]];
       else if (filter === 'notime') groups = [[o.tt ? 'No time trial lap yet' : 'No personal best yet', ids.filter(function (id) { return !timed(id); })]];
       // (all: Bahrain 2 next to Bahrain 1)
-      else groups = [['2026 calendar', ids.filter(function (id) { return !classic(id) || id === 'bahrainouter'; })], ['Classic tracks', ids.filter(function (id) { return classic(id) && id !== 'bahrainouter'; })]];
+      else groups = [['2026 calendar', ids.filter(function (id) { return (!classic(id) && !special(id)) || id === 'bahrainouter'; })], ['Classic tracks', ids.filter(function (id) { return classic(id) && id !== 'bahrainouter'; })],
+        ['Specials', ids.filter(special)]];
       groups.forEach(function (g, gi) {
         body.appendChild(el('div', 'pk-head', g[0]));
         const grid = el('div', 'pk-grid');
@@ -711,6 +714,7 @@
   }
   document.querySelectorAll('#tt-lb-tabs button').forEach(function (b) { b.addEventListener('click', function () { lbTab = b.dataset.v; showLeaderboard(); }); });
   function openTT(keep) {
+    window.Account.ensure();            // (version 26: still connecting - ask again now, as the daily challenge does)
     if (!keep) ttOpts.track = null;     // (quitting a session comes back here with its track still chosen)
     ttTrackShown();
     showDriverPick('tt', ttOpts.driverId, function (id) { ttOpts.driverId = id; }, 'Choose your driver');
@@ -806,7 +810,8 @@
     join: function (code) { goHome(); openOnline(code); joinCode(); },        // (a friend's open room: straight in)
     net: function () { return ensureNet(); },
     nameChanged: function (n) { $('online-name').value = n; },
-    changed: function () { fitSetPages(); }
+    // (version 26: the Time Trial leaderboard too - it waited for the connection or a sign-in and never redrew)
+    changed: function () { fitSetPages(); if ($('tt').classList.contains('active')) showLeaderboard(); }
   });
   // the sign-in status on the home screen: opens Settings, Account
   $('home-acct').addEventListener('click', function () { window.Account.ensure(); openSettings(); $('set-tab-account').click(); });
@@ -920,6 +925,7 @@
       damage: o.damage === true,                // (version 21: front wing damage, when switched on)
       onEnd: function (results, g) {
         if (mode !== 'gp' || game.S.results !== results) return;
+        if (g) g.endHandled = true;
         const rev = type === 'quali' && !!o.reverseGrid;
         // career: races, wins, podiums, fastest laps and pole positions
         const own = results.find(function (r) { return !r.isAI; });
@@ -930,6 +936,8 @@
         if (type === 'quali') gp.grid = rev ? F1.reverseGrid(results) : results.map(function (r) { return r.driverId; });
         if (type === 'quali' && gp.champ && gp.champ.career) window.CareerMode.quali(gp.champ, results);
         if (type === 'race' && gp.champ && !gp.recorded) recordRound(gp.champ, o.track, results);
+        // (version 26: you left or restarted after taking the flag - the race has counted, now do that instead)
+        if (g && g.afterEnd) { const then = g.afterEnd; g.afterEnd = null; $('busy').classList.add('hidden'); then(); return; }
         showResults({ type: type, stage: stage, track: o.track, results: results, round: round, stats: g && g.S.stats, grid: rev ? gp.grid : null,
           chart: type === 'race' && g && g.log ? g.log.result() : null }, gp.champ ? 'champ' : 'gp');
       }
@@ -1480,6 +1488,7 @@
     $('career-page-starts').classList.toggle('hidden', t !== 'starts');
     if (t === 'friends') { window.Account.ensure(); window.Account.openFriends(); }
     if (t === 'starts') renderStarts();
+    if (t === 'stats') requestAnimationFrame(fitTrackNames);      // (version 26)
     const sc = $('career').querySelector('.career-wrap:not(.hidden)');
     if (sc) sc.scrollTop = 0;
   }
@@ -1490,8 +1499,19 @@
       if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') { e.preventDefault(); e.stopPropagation(); showCareerTab(order[(k + (e.key === 'ArrowRight' ? 1 : order.length - 1)) % order.length], true); }
     });
   });
+  /* Version 26: the tracks' names on the Statistics cards stay whole - a little smaller when a long one would not fit
+     (on a phone), so every card lines up. When the cards are showing (opening Statistics, its tab, a new order). */
+  function fitTrackNames() {
+    document.querySelectorAll('#career-tracks .trk-name b').forEach(function (b) {
+      if (!b.getClientRects().length) return;
+      b.style.fontSize = '';
+      const base = parseFloat(getComputedStyle(b).fontSize);
+      for (let f = 0.94; b.scrollWidth > b.clientWidth + 1 && f > 0.68; f -= 0.06) b.style.fontSize = (base * f).toFixed(1) + 'px';
+    });
+  }
   function openCareer(tab) {
     PlayTime.flush();
+    if (window.Ach) window.Ach.refresh();      // (version 26: a counted achievement reached elsewhere - another device - unlocks here)
     const d = window.Career.total(), box = $('career-stats'), Ach = window.Ach;      // (version 20: every device you play on)
     const got = Ach.got(), nGot = Ach.LIST.filter(function (a) { return got[a.id]; }).length;
     box.innerHTML = '';
@@ -1521,6 +1541,7 @@
     renderAchievements(got);
     showCareerTab(tab || 'stats');
     show('career');
+    requestAnimationFrame(fitTrackNames);
     // (version 22) the time played stays on one line: a little smaller when it would not fit (many hours, bigger text)
     requestAnimationFrame(function () {
       const n = box.querySelector('.stat-card.played .num');
@@ -1536,7 +1557,7 @@
     const ids = Object.keys(F1.TRACK_DEFS), cal = ids.slice();
     const tk = function (id) { return d.tracks[id] || { races: 0, wins: 0, podiums: 0, best: 0, time: 0 }; };
     const driven = ids.filter(function (id) { const t = tk(id); return t.races > 0 || t.time >= 60 || !!window.PB.get(id); });
-    segInit($('trk-sort'), trkSort, function (v) { trkSort = v; careerTracks(d); });
+    segInit($('trk-sort'), trkSort, function (v) { trkSort = v; careerTracks(d); requestAnimationFrame(fitTrackNames); });
     if (trkSort === 'raced') ids.sort(function (a, b) { const A = tk(a), B = tk(b); return (B.races - A.races) || (B.time - A.time) || (cal.indexOf(a) - cal.indexOf(b)); });
     const box = $('career-tracks');
     box.innerHTML = '';
@@ -1781,8 +1802,26 @@
   }
   window.addEventListener('resize', fitSetPages);
   new MutationObserver(fitSetPages).observe(document.body, { attributes: true, attributeFilter: ['class'] });   // (touch controls switched on)
+  /* Version 26: Done keeps your changes; the X, Esc and a click outside the window undo every change made since it
+     opened (they still show the moment you make them, so you can try them). The copy taken when it opens: */
+  const SET_UNDO = ['steering', 'camera', 'zoom', 'units', 'graphics', 'touchSteer', 'touchMode', 'vibrate', 'textSize', 'cb',
+    'menuColour', 'menuSounds', 'labels', 'ghost', 'keys', 'padMap', 'padSteer', 'padVibrate', 'audio'];
+  let setUndo = null;
+  function undoSettings() {
+    const was = setUndo, d = Settings.data;
+    setUndo = null;
+    if (!was || JSON.stringify(was.d) === JSON.stringify(SET_UNDO.map(function (k) { return d[k]; })) && JSON.stringify(was.vol) === JSON.stringify(GameAudio.vol)) return;
+    SET_UNDO.forEach(function (k, i) { if (was.d[i] === undefined) delete d[k]; else d[k] = JSON.parse(JSON.stringify(was.d[i])); });
+    Object.assign(GameAudio.vol, was.vol);
+    GameAudio.applyVolumes();
+    GameAudio.save();             // (keeps the settings too)
+    applyTextSize(); applyMenuColour(); syncColourBlind(); applyGraphics();
+    if (window.TouchUI) window.TouchUI.refresh();
+    if (window.Pad) window.Pad.refresh();
+  }
   function openSettings() {
     const d = Settings.data;
+    setUndo = { d: JSON.parse(JSON.stringify(SET_UNDO.map(function (k) { return d[k]; }))), vol: Object.assign({}, GameAudio.vol) };
     window.Account.ensure();
     window.Account.renderSettings();
     $('set-steer').value = d.steering;
@@ -2084,11 +2123,12 @@
     keyNote(null);
     renderKeys();
   }, true);
-  /* Settings are kept the moment you change them: Save, the X and a click outside the box all close it. */
+  /* Done (saved = true) keeps the changes; the X, Esc and a click outside the box undo them (see undoSettings). */
   function closeSettings(saved) {
     stopPadWait();
     keyListen = null;
     if ($('settings').classList.contains('hidden')) return;
+    if (saved) setUndo = null; else undoSettings();
     Settings.save();
     closeDropdowns();
     $('settings').classList.add('hidden');
@@ -2104,9 +2144,11 @@
   function openPause() {
     if (replay) { if (!replay.player.paused) window.ReplayUI.act('play'); return; }
     if (mode === 'menu' || !$('overlay').classList.contains('hidden') || !$('dres').classList.contains('hidden')) return;
+    if (!$('busy').classList.contains('hidden')) return;      // (version 26: the race finishing in the background)
     $('pause').classList.remove('hidden');
     if (game && game.kind === 'local') { game.paused = true; game.cancelResume(); }
-    $('pause-restart').style.display = mode === 'practice' || mode === 'gp' || mode === 'tt' || mode === 'daily' ? '' : 'none';
+    const roundDone = mode === 'gp' && gp && gp.champ && game && game.kind === 'local' && game.S && game.S.type === 'race' && game.me && game.me.finished;
+    $('pause-restart').style.display = (mode === 'practice' || mode === 'gp' || mode === 'tt' || mode === 'daily') && !roundDone ? '' : 'none';
     $('pause-restart-t').textContent = mode === 'gp' ? 'Restart this session' : mode === 'tt' ? 'Restart time trial' : mode === 'daily' ? 'Start a new attempt' : 'Restart practice';
     // end practice or qualifying early (online: the host ends it for everyone)
     const live = game && (game.kind === 'online' ? !game.ended && game.phase !== 3 : game.S && game.S.phase !== 'done');
@@ -2174,6 +2216,8 @@
     }, { passive: false });
   })();
   $('pause-restart').addEventListener('click', function () {
+    // (version 26: a Grand Prix race you have finished counts before it starts again)
+    if (mode === 'gp' && gp && !gp.champ && raceDoneThen(function () { const k = gp.idx; startGpStage(k); })) return;
     resume(true);
     if (mode === 'gp' && gp) startGpStage(gp.idx); else if (mode === 'tt') startTT(true); else if (mode === 'daily') startDaily();
   });
@@ -2224,14 +2268,37 @@
     if (!sessionLive()) return;
     if (game.kind === 'online') { if (net) net.emit('endSession'); return; }
     if (game.type === 'quali') {
+      $('busy-text').textContent = 'Finishing qualifying\u2026';
+      $('busy-sub').textContent = 'The other drivers are completing their laps';
       $('busy-fill').style.width = '0%';
       $('busy').classList.remove('hidden');
       game.endEarly(function (f) { $('busy-fill').style.width = Math.round(f * 100) + '%'; });
     } else game.endEarly();
   }
   $('pause-quit').addEventListener('click', function () {
+    if (mode === 'gp' && raceDoneThen(goHome)) return;
     if (mode === 'online') askLeaveRoom(true); else if (mode === 'tt') { goHome(); openTT(true); } else if (mode === 'daily') { goHome(); openDaily(); } else goHome();
   });
+  /* Version 26: you have taken the chequered flag, the others are still finishing, and you quit or restart: the rest
+     of the race runs at high speed in the background (as when you end qualifying), so it counts like any other race -
+     your statistics, the championship or career round - and then `after` runs instead of the podium and results.
+     false: your race isn't over (quitting before the flag is quitting early: the race doesn't count). */
+  function raceDoneThen(after) {
+    const g = game;
+    if (!(g && g.kind === 'local' && g.S && g.S.type === 'race' && g.me && g.me.finished && !g.me.out)) return false;
+    if (g.afterEnd || g.endHandled || (gp && gp.recorded)) return false;
+    g.afterEnd = after;
+    $('pause').classList.add('hidden');
+    $('settings').classList.add('hidden');
+    $('busy-text').textContent = 'Finishing the race\u2026';
+    $('busy-sub').textContent = 'The other drivers are completing their last lap';
+    $('busy-fill').style.width = '0%';
+    $('busy').classList.remove('hidden');
+    g.cancelResume(); g.paused = false;
+    Input.active = false;
+    if (g.S.phase !== 'done') g.runToEnd(function (f) { $('busy-fill').style.width = Math.round(f * 100) + '%'; });
+    return true;      // (the session has already ended: the results are on their way, and afterEnd takes their place)
+  }
   $('soundbtn').querySelector('button').addEventListener('click', function (e) { e.currentTarget.blur(); toggleSound(); });
   $('fsbtn').querySelector('button').addEventListener('click', function (e) { e.currentTarget.blur(); toggleFullscreen(); });
   // the game open in another tab, or brought back from the browser's cache: use the saved sound settings
@@ -2478,6 +2545,15 @@
   $('online-find').addEventListener('click', function () { showFinder(!finder.open); });
 
   function leaveRoom() {
+    // (version 26: you took the flag and leave before the results: the race still goes into your statistics, at the
+    // place you finished in - the server keeps that place for everyone else)
+    const g = game;
+    if (g && g.kind === 'online' && !g.ended && g.type === 'race' && g.myFin && !g.finCounted) {
+      g.finCounted = true;
+      const rs = room && room.settings;
+      Career.race({ track: g.T.id, pos: g.myFin.pos, out: false, fl: false, pts: F1.POINTS[g.myFin.pos - 1] || 0, laps: g.laps || 0, online: true,
+        cars: Object.keys(g.entries || {}).length, rain: !!g.rainSeen, level: rs && rs.aiCount > 0 ? rs.aiLevel : null });
+    }
     if (net) net.socket.emit('leaveRoom');
     room = null;
     history.replaceState(null, '', location.pathname);
@@ -3498,10 +3574,11 @@
   /* What's new (version 20): once after each update, on the home screen, for players who had played before (a new
      player just starts). The lines are this version's main changes. */
   const WHATS_NEW = [
-    '<b>A new look:</b> the home screen and every menu, with the race showing through',
-    '<b>Questions &amp; answers:</b> a new page, linked under the home buttons',
-    '<b>Four AI levels:</b> the old Easy has gone. The old Medium is now called Easy, Hard is Medium and Extra hard is Hard. Each drives as before',
-    '<b>Front wing damage:</b> the left side, the right side or both can break, and it costs more: about 2.5 s a lap, or 5 s with both sides gone'
+    '<b>Specials:</b> three tracks of our own: <b>Yawn</b> (two long straights), <b>The Dam</b> (a jump, floodgates, a Wall of Death and more) and <b>Zirkel</b> (a perfect circle)',
+    '<b>Finished, then quit or restart?</b> Your race now counts: the others finish in a moment',
+    '<b>Heavy rain:</b> a new weather panel shows how hard it rains and how wet the track is',
+    '<b>Tidier everywhere:</b> nothing cut off or on top of something else on phones, and no old New tags',
+    '<b>Daily challenges:</b> one clock and your best today on screen, and the leaderboards show your laps straight away'
   ];
   function whatsNew() {
     const KEY = 'topdowngp.seenVersion';
@@ -3545,6 +3622,7 @@
     box.appendChild(more);
   }
   function showWelcome() {
+    $('wl-n').textContent = String(Object.keys(F1.TRACK_DEFS).length);      // (version 26: the Specials too)
     // (only on the home screen, with no other window open: if a game or another window is up, a little later)
     if (mode !== 'menu' || !$('home').classList.contains('active') || $('overlay').classList.contains('hidden') || document.querySelector('.modal:not(.hidden)')) {
       setTimeout(startNotes, 3000); return;

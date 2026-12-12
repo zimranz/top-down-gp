@@ -17,7 +17,6 @@
   const TIER_NAME = ['Top team', 'Midfield', 'Back of the grid'];
   const MARK = [0.45, 0.75];                 // your name in the paddock: midfield offers, top teams
   const EXPECT = [5, 11, 16];                // where a car of each kind of team should finish (a full grid)
-  const ROUNDS = [8, 12, 16, 20, 24];
   // the 2026 grid, before any seats are swapped
   const BASE = {};
   F1.DRIVERS.forEach(function (d) { BASE[d.id] = d.team; });
@@ -196,11 +195,9 @@
   }
 
   // ------------------------------------------------------------------ the page
-  let view = 'new';
   const NEW = { self: true, team: 'cadillac', driverId: null, rounds: 12, level: 'medium', weather: true, tyres: true, damage: false };
   function title(t) { $('cm-title').textContent = t; }
   function pages(v) {
-    view = v;
     ['new', 'hub', 'offers'].forEach(function (p) { $('cm-' + p).classList.toggle('hidden', p !== v); });
     $('cm-standings').classList.toggle('hidden', v !== 'hub');
     $('cm-go').classList.toggle('hidden', v === 'offers');

@@ -132,7 +132,7 @@
         //  or a new personal best, white any other lap - every lap was green; e.col from the game, see lapColour)
         const nth = function (n) { return n + (n === 2 ? 'nd' : n === 3 ? 'rd' : 'th'); };
         const col = e.col || lapColour(e, null);
-        const sub = col === 'purple' ? (e.record ? 'FASTEST LAP · NEW PERSONAL BEST' : 'FASTEST LAP OF THE SESSION')
+        const sub = col === 'purple' ? (e.record ? 'FASTEST LAP · NEW PERSONAL BEST' : e.alone ? null : 'FASTEST LAP OF THE SESSION')
           : col === 'green' ? (e.record ? 'NEW PERSONAL BEST' : 'SESSION BEST')
           : e.ttRank > 1 ? 'YOUR ' + nth(e.ttRank).toUpperCase() + ' BEST LAP HERE' : null;
         msgs.add('LAP ' + e.n + '   ' + F1.fmtLap(e.t), {
@@ -165,12 +165,12 @@
   }
   /* The colour of a sector time (e: the rules' sector event - t, n, prev: the quickest anyone had done before, off). */
   SectorTracker.prototype.judge = function (e) {
-    let ref = e.prev === undefined || e.prev === null ? null : e.prev, fromPB = false;
-    if (this.pbSec && this.pbSec[e.n] > 0 && (ref === null || this.pbSec[e.n] < ref)) { ref = this.pbSec[e.n]; fromPB = true; }
+    let ref = e.prev === undefined || e.prev === null ? null : e.prev;
+    if (this.pbSec && this.pbSec[e.n] > 0 && (ref === null || this.pbSec[e.n] < ref)) ref = this.pbSec[e.n];
     const own = this.mine[e.n];
     const col = e.off ? 'yellow' : ref === null || e.t < ref ? 'purple' : own === null || e.t < own ? 'green' : 'yellow';
     if (!e.off && (own === null || e.t < own)) this.mine[e.n] = e.t;
-    return { col: col, gap: ref === null ? null : e.t - ref, fromPB: fromPB };
+    return { col: col, gap: ref === null ? null : e.t - ref };
   };
   SectorTracker.prototype.onSector = function (e, msgs) {
     const j = this.judge(e), col = j.col, gap = j.gap;
@@ -178,13 +178,12 @@
     this.cols[e.n] = col;
     this.clearAt = e.n === 2 ? performance.now() + 6000 : 0;      // the finished lap stays up for a moment
     if (e.n < 2 && msgs) {
-      const sub = e.off ? 'LAP DELETED' : gap === null ? 'FASTEST SO FAR'
-        : col === 'purple' ? '−' + Math.abs(gap).toFixed(3) + (j.fromPB ? '  QUICKER THAN YOUR PB' : '  FASTEST SO FAR')
-        : '+' + gap.toFixed(3) + (j.fromPB ? '  OFF YOUR PB' : '  OFF THE FASTEST');
+      // (version 26, as on F1 TV: the time, its colour and the gap to the quickest before - no words; nobody quicker
+      // before: the time alone)
+      const sub = e.off ? 'LAP DELETED' : gap === null ? null : col === 'purple' ? '\u2212' + Math.abs(gap).toFixed(3) : '+' + gap.toFixed(3);
       msgs.add('SECTOR ' + (e.n + 1) + '   ' + fmtSector(e.t), { sub: sub, color: SEC_COL[col][0], subColor: SEC_COL[col][1], key: 'sector', dur: 2600 });
     }
   };
-  SectorTracker.prototype.onLap = function () { /* (version 24: nothing to keep from a whole lap) */ };
   SectorTracker.prototype.view = function () {
     if (this.clearAt && performance.now() > this.clearAt) { this.cols = [null, null, null]; this.clearAt = 0; }
     return this.cols;
@@ -305,11 +304,15 @@
       const lw = W.wet * (1 - 0.65 * W.ld);
       const sky = W.rain > 0.55 ? 'HEAVY RAIN' : W.rain > 0.06 ? 'LIGHT RAIN' : 'DRYING';
       const trk = lw > 0.6 ? 'VERY WET' : lw > 0.14 ? 'WET' : lw > 0.05 ? 'DAMP' : 'DRY LINE';
-      hud.weather = { rain: W.rain, text: sky + ' · ' + trk, short: (W.rain > 0.06 ? 'RAIN' : 'DRYING') + ' · ' + trk };
+      hud.weather = { rain: W.rain, text: sky + ' · ' + trk, short: (W.rain > 0.06 ? 'RAIN' : 'DRYING') + ' · ' + trk,
+        // (version 26: the weather panel - how hard it rains, 0 none 1 light 2 heavy, and how wet the racing line is)
+        level: W.rain > 0.55 ? 2 : W.rain > 0.06 ? 1 : 0, lw: lw,
+        sky: W.rain > 0.55 ? 'Heavy rain' : W.rain > 0.06 ? 'Light rain' : 'Drying', track: lw > 0.6 ? 'Very wet' : lw > 0.14 ? 'Wet' : lw > 0.05 ? 'Damp' : 'Dry line' };
     }
     if (limited && o.timeLeft >= 0) {
       const m = Math.floor(o.timeLeft / 60), s = Math.floor(o.timeLeft % 60);
       hud.timeLeft = 'SESSION ' + m + ':' + (s < 10 ? '0' : '') + s;
+      hud.clock = m + ':' + (s < 10 ? '0' : '') + s;      // (version 26: the clock on its own, for the session panel)
     }
     const own = o.own;
     if (own && !own.out) {
@@ -333,6 +336,11 @@
       // slipstream: towed along by the car ahead (held on for a moment, so the sign doesn't flicker)
       if ((own.tow || 1) < 0.975 && sp > 120 && !own.inPit) towAt = performance.now();
       hud.tow = performance.now() - towAt < 450;
+      // (version 26) hills: how steep the road is where you are, the way you are pointing (in %), when it is steep
+      if (T.gr && own.seg !== undefined && !own.inPit) {
+        const g = Math.round(100 * T.gr[own.seg] * Math.cos(own.a - T.hd[own.seg]));
+        if (Math.abs(g) >= 8) hud.grade = g;
+      }
       hud.posText = 'P' + pos + ' / ' + order.length;
       hud.pos = pos; hud.of = order.length; hud.myLap = Math.min(o.laps || 0, (r.laps || 0) + 1); hud.fin = !!r.fin;
       const has = function (v) { return v !== null && v !== undefined; };
@@ -359,6 +367,20 @@
     } else if (o.myId === null) {
       hud.msgs = hud.msgs.concat([{ text: 'SPECTATING', sub: 'You will join the next session', color: '#ffd600' }]);
     }
+    // (version 26, The Dam: the floodgates' light and the wind on the bridge, as signs on top of the dashboard - the wind
+    // from a little before the bridge to its end)
+    const DW = o.world, me = o.own;
+    if (DW && T.flood && (DW.flood > 0.02 || DW.warn)) hud.flood = DW.flood > 0.02 ? 'open' : 'warn';
+    if (DW && T.wind && me && !me.out && DW.wind > 0.12) {
+      let d = me.s - T.wind.s0; d -= Math.floor(d / T.length) * T.length;
+      if (d <= T.wind.s1 - T.wind.s0 || T.length - d < 250) hud.wind = { a: Math.atan2(DW.windY, DW.windX), k: DW.wind };
+    }
+    // (version 26, a daily challenge but the two races: its box at the top is the only clock - no lap panel, no timing
+    // tower; the speed panel moves to the middle)
+    if (o.dailySolo) {
+      hud.solo = true; hud.tower = null; hud.sectors = null; hud.pos = null; hud.posText = ''; hud.lapText = '';
+      hud.cur = null; hud.curDel = false; hud.last = null; hud.best = null; hud.pb = null; hud.gaps = null;
+    }
     return hud;
   }
 
@@ -370,8 +392,27 @@
       let rel = car.s - b.s0; rel -= Math.floor(rel / T.length) * T.length;
       if (rel <= b.s1 - b.s0 && !seen[z]) {
         seen[z] = true;
-        msgs.add('BANKED CORNER', { sub: 'The slope presses the car down: more grip, carry more speed', color: '#3fb6ff', from: 'eng', key: 'bank', dur: 3800 });
+        if (b.grip >= 1.4) msgs.add('WALL OF DEATH', { sub: 'Steeply banked: far more grip than it looks - hold your line', color: '#3fb6ff', from: 'eng', key: 'bank', dur: 4200 });   // (version 26, The Dam)
+        else msgs.add('BANKED CORNER', { sub: 'The slope presses the car down: more grip, carry more speed', color: '#3fb6ff', from: 'eng', key: 'bank', dur: 3800 });
       }
+    }
+  }
+
+  /* Version 26, The Dam: on the radio once a session each - the jump coming up, the crosswind on the bridge, the
+     floodgates the first time their light comes on. W: the floodgates and the wind now (or null). seen = {} kept by the
+     game. */
+  function damHint(T, car, msgs, seen, W) {
+    if (!T.jump || !car || car.out) return;
+    const L = T.length, ahead = function (sv) { let d = sv - car.s; d -= Math.floor(d / L) * L; return d; };
+    if (!seen.jump && ahead(T.jump.s) < 260) {
+      seen.jump = true;
+      msgs.add('JUMP AHEAD', { sub: 'Keep it straight: no steering or brakes in the air', color: '#ffd600', from: 'eng', key: 'dam', dur: 4200 });
+    } else if (!seen.wind && T.wind && W && W.wind > 0.2 && ahead(T.wind.s0) < 220) {
+      seen.wind = true;
+      msgs.add('CROSSWIND ON THE BRIDGE', { sub: 'Gusts push you sideways: the windsock shows which way', color: '#3fb6ff', from: 'eng', key: 'dam', dur: 4200 });
+    } else if (!seen.flood && T.flood && W && W.warn) {
+      seen.flood = true;
+      msgs.add('FLOODGATES OPENING', { sub: 'Water over the braking zone at the bottom of the spillway', color: '#3fb6ff', from: 'eng', key: 'dam', dur: 4500 });
     }
   }
 
@@ -409,6 +450,6 @@
       color: RCOL[window.Starts.band(t, false)], from: 'eng', key: 'react', dur: 8000, quiet: true });
   };
 
-  window.HUD = { eventMessage: eventMessage, lapColour: lapColour, build: buildHud, bankHint: bankHint, airHint: airHint, GapTracker: GapTracker, StartWatch: StartWatch };
+  window.HUD = { eventMessage: eventMessage, lapColour: lapColour, build: buildHud, bankHint: bankHint, damHint: damHint, airHint: airHint, GapTracker: GapTracker, StartWatch: StartWatch };
   window.SectorTracker = SectorTracker;
 })();

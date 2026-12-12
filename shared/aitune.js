@@ -42,6 +42,9 @@
     magnycours: { extrahard: 1.0402, expert: 1.0857, limit: 1.1625 },
     kyalami: { extrahard: 1.0515, expert: 1.1146, limit: 1.1625 },
     jacarepagua: { extrahard: 1.0665, expert: 1.1527, limit: 1.2 },
-    watkinsglen: { extrahard: 1.0193, expert: 1.0432, limit: 1.125 }
+    watkinsglen: { extrahard: 1.0193, expert: 1.0432, limit: 1.125 },
+    // (version 26: the Specials - the Circle needs none: it is flat out whatever the level)
+    longstraight: { extrahard: 1.0001, expert: 1.0012, limit: 1.15 },
+    dam: { extrahard: 1.1587, expert: 1.3413, limit: 1.3875 }
   };
 })();

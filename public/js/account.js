@@ -223,8 +223,12 @@
     if (!Account.signedIn()) return;
     const r = window.Daily.day(ch.key);
     if (!r || r.s === null) return;
-    api('POST', '/daily', { key: ch.key, score: r.s, attempts: r.a }).then(function (b) { Account.lastBoard = b; }).catch(function () { /* (kept here; synced later) */ });
+    // (version 26: the board waits for this - going back to the challenge before the server had your result showed the
+    // board without you, and it never came back to it)
+    const post = dailyPost = api('POST', '/daily', { key: ch.key, score: r.s, attempts: r.a }).then(function (b) { Account.lastBoard = b; }).catch(function () { /* (kept here; synced later) */ })
+      .then(function () { if (dailyPost === post) dailyPost = null; });
   };
+  let dailyPost = null;
   /* What friends see of you: totals, achievements, daily medals and your best lap on each track. */
   let statsAt = 0;
   function pushStats(now) {
@@ -278,7 +282,7 @@
     table.appendChild(tb); box.appendChild(table);
     const foot = el('p', 'mu board-foot', 'Loading…');
     box.appendChild(foot);
-    api('GET', '/daily?key=' + encodeURIComponent(ch.key)).then(function (b) {
+    (dailyPost || Promise.resolve()).then(function () { return api('GET', '/daily?key=' + encodeURIComponent(ch.key)); }).then(function (b) {
       if (!$('daily-board').contains(table)) return;
       Account.lastBoard = b;
       if (Account.boardTab === 'friends') {
@@ -311,8 +315,10 @@
       return;
     }
     list.appendChild(el('p', 'lb-msg', 'Loading…'));
+    // (version 26: only the newest request's answer is shown - an older, slower one came in last and showed the other tab)
+    const seq = ++ttSeq;
     const show = function (b) {
-      if (!list.isConnected || list.dataset.track !== o.track) return;
+      if (seq !== ttSeq || !list.isConnected || list.dataset.track !== o.track) return;
       list.innerHTML = '';
       const rows = o.tab === 'friends' ? b.friends : b.top;
       if (!rows.length) list.appendChild(el('p', 'lb-msg', o.tab === 'friends' ? 'No laps from you or your friends here yet.' : 'No laps here yet: set the first one!'));
@@ -348,8 +354,9 @@
         return api('POST', '/tt', { track: o.track, t: o.local.t, d: o.local.d }).then(show, function () { show(b); });
       }
       show(b);
-    }).catch(function (e) { if (list.dataset.track === o.track) { list.innerHTML = ''; list.appendChild(el('p', 'lb-msg', e.message)); } });
+    }).catch(function (e) { if (seq === ttSeq && list.dataset.track === o.track) { list.innerHTML = ''; list.appendChild(el('p', 'lb-msg', e.message)); } });
   };
+  let ttSeq = 0;
   /* A new best lap in a time trial: onto the board (signed in). */
   Account.ttLap = function (track, t, d) {
     if (!Account.signedIn() || !F1.ttPlausible(track, t)) return;
@@ -531,7 +538,6 @@
     inp.type = 'checkbox'; inp.id = 'set-crash';
     inp.checked = !(S.data && S.data.crashReports === false);
     inp.addEventListener('change', function () { S.data.crashReports = inp.checked; S.save(); });
-    b.appendChild(el('em', 'new', 'New'));
     t.append(b, el('span', null, 'Only when something breaks. No names or emails.'));
     lab.append(inp, t);
     box.appendChild(lab);

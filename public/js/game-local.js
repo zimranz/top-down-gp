@@ -127,6 +127,24 @@
     chunk();
   };
 
+  /* Version 26: your race is over (you have taken the chequered flag) and you leave or restart: the others finish
+     their laps at high speed in the background, then the session ends as usual, so the race counts (onProgress gets
+     0..1, the share of the cars still running that have finished). */
+  LocalGame.prototype.runToEnd = function (onProgress) {
+    const S = this.S, self = this;
+    if (S.phase === 'done' || this.ff) return;
+    this.ff = true;
+    const running = function () { return S.cars.filter(function (c) { return !c.finished && !c.out; }).length; };
+    const n0 = Math.max(1, running());
+    const chunk = function () {
+      const t0 = performance.now();
+      while (S.phase !== 'done' && performance.now() - t0 < 25) self.step(true);
+      if (onProgress) onProgress(S.phase === 'done' ? 1 : 1 - running() / n0);
+      if (S.phase !== 'done') setTimeout(chunk, 0);
+    };
+    chunk();
+  };
+
   /* Resume after a pause: the game stays frozen for 3 seconds (3, 2, 1) so you can see where you are first. */
   LocalGame.prototype.startResume = function () {
     this.paused = true;
@@ -167,17 +185,18 @@
       if (this.startWatch) this.startWatch.event(e, this.myId);
       if (e.k === 'dmg' && e.x !== undefined) this.fx.push([e.x, e.y, -1]);      // (version 21: bits of the broken wing)
       if (e.k === 'tl' && e.del && e.id === this.myId) this.lapDel = e.ls;        // (this lap deleted: track limits)
-      if (e.k === 'sec' && e.id === this.myId) this.sectors.onSector(e, this.msgs);
+      // (version 26: a daily challenge's box is its only clock - no sector pop-ups of the session's own there)
+      if (e.k === 'sec' && e.id === this.myId) this.sectors.onSector(e, this.run && this.run.noPanel ? null : this.msgs);
       if (e.k === 'lap' && this.log) this.log.lap(e.id, e.t, this.S.time, this.S.byId[e.id] ? this.S.byId[e.id].stops : 0);
+      if (e.k === 'lap' && e.id === this.myId && this.run && this.run.noPanel) e.alone = true;    // (version 26: no "fastest lap of the session" alone)
       if (e.k === 'lap' && e.id === this.myId && !e.del) {      // (a deleted lap: all four wheels off - not kept)
         // (version 20: a lap in a daily challenge never counts as your best lap - not your best lap or sectors, nor the
         // best laps your friends see)
         e.record = this.run ? false : window.PB.offer(this.T.id, e.t, F1.seatOf(this.me.driverId), e.pen ? null : e.sec);
         e.col = window.HUD.lapColour(e, this.pbStart);          // (version 24: purple, green or white, as in F1)
-        this.sectors.onLap(e);
         // (version 24: your time trial laps and the leaderboard - only with no AI cars on track)
         if (this.tt && !this.aiOut) e.ttRank = window.TTBoard.offer(this.T.id, e.t, this.me.driverId);
-        if (this.tt && !this.aiOut && e.ttRank === 1 && !e.pen && window.Account) window.Account.ttLap(this.T.id, e.t, this.me.driverId);   // (version 21: the leaderboard)
+        if (this.tt && !this.aiOut && e.ttRank === 1 && window.Account) window.Account.ttLap(this.T.id, e.t, this.me.driverId);   // (version 21: the leaderboard; version 26: with a penalty too - its time includes it, and the page sent it later anyway)
         this.saveGhost(e.t);
       }
       window.HUD.eventMessage(this.msgs, e, this.myId, function (id) { return self.S.byId[id].driverId; }, function (id) {
@@ -186,12 +205,14 @@
       });
       window.GameAudio.event(e, this.myId);
       if (window.Haptics && this.kind !== 'attract') window.Haptics.event(e);
+      if (e.k === 'land' && e.id === this.myId && window.Haptics && this.kind !== 'attract') window.Haptics.buzz(45);   // (version 26: down from the jump)
     }
     if (this.run) this.run.step(evs);
     const fx = this.S.drainFx();
     for (let i = 0; i < fx.length; i++) this.fx.push(fx[i]);
     if (this.me) {
       if (this.T.bank && this.kind !== 'attract' && !this.ff) window.HUD.bankHint(this.T, this.me, this.msgs, this.bankSeen || (this.bankSeen = {}));
+      if (this.T.jump && this.kind !== 'attract' && !this.ff) window.HUD.damHint(this.T, this.me, this.msgs, this.damSeen || (this.damSeen = {}), this.S.world);   // (version 26, The Dam)
       // (not while the garage panel is up: it would hide the message)
       if (this.T.airDown < 1 && this.kind !== 'attract' && !this.ff && !this.garageState()) window.HUD.airHint(this.T, this.msgs, this.airSeen || (this.airSeen = {}), this.S.time);
       this.wrongT = F1.isWrongWay(this.me, this.T) ? this.wrongT + F1.DT : 0;
@@ -295,7 +316,7 @@
     }
     const frame = { track: T, cars: cars, garage: garage, labels: this.kind !== 'attract' && window.Settings.data.labels,     // (version 22: none behind the menus)
       lights: S.phase === 'countdown' ? S.lights : 0, pitRed: S.phase === 'countdown' && this.type === 'race',
-      weather: S.weatherOn ? { rain: S.rain, wet: S.wet, ld: S.lineDry } : null };
+      weather: S.weatherOn ? { rain: S.rain, wet: S.wet, ld: S.lineDry } : null, world: S.world || null };
     // behind the menus the picture turns with the track, not with the car (a car pulling out of its grid slot or changing
     // lanes does not swing the whole screen one way and back)
     let camFocus = focus;
@@ -382,7 +403,8 @@
       timeLeft: isFinite(S.timeLimit) ? Math.max(0, S.timeLimit - S.time) : -1, timeTotal: isFinite(S.timeLimit) ? S.timeLimit : 0,
       fastestId: S.fastest ? S.fastest.id : null, own: this.me, msgs: this.msgs, tyres: S.tyres, tyresShow: this.tyresShown(),
       weather: S.weatherOn ? { rain: S.rain, wet: S.wet, ld: S.lineDry } : null,
-      started: this.started, wrongT: this.wrongT, stuckT: this.stuckT, sectors: this.sectors.view(), lapDel: this.lapDel, ttPB: this.pbStart
+      started: this.started, wrongT: this.wrongT, stuckT: this.stuckT, sectors: this.sectors.view(), lapDel: this.lapDel, ttPB: this.pbStart,
+      dailySolo: !!(this.run && this.run.noPanel), world: S.world || null
     });
     if (this.resumeT > 0) hud.resume = Math.ceil(this.resumeT);
     if (this.run && this.run.boxBottom > 0) hud.msgTop = this.run.boxBottom;      // (the daily challenge box at the top)
