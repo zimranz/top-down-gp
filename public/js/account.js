@@ -63,7 +63,10 @@
   // (opening Friends, the board or the Account tab while it is still connecting: ask again now)
   Account.ensure = function () { if (!Account.cfg) Account.start(); };
   function loadMe() {
-    api('GET', '/me').then(function (j) { meTries = 0; setMe(j.me); hello(); syncDaily(); cloudSync('start'); pushStats(true); refreshAll(); }).catch(function (e) {
+    api('GET', '/me').then(function (j) {
+      meTries = 0; setMe(j.me);
+      claim(j.me, function () { hello(); syncDaily(); cloudSync('start'); pushStats(true); refreshAll(); });
+    }).catch(function (e) {
       // (the server still waking up, or offline: try again in a little while; signed out (401) is handled in api)
       if (e.status !== 401 && meTries < 6) { meTries++; setTimeout(loadMe, 4000 * meTries); }
     });
@@ -81,10 +84,13 @@
   /* The connection the online rooms use: it tells the server who you are, so friends see you online (and your room). */
   function hello() {
     if (!Account.signedIn() || !Account.hooks.net) return;
-    const n = Account.hooks.net(), s = n.socket;
+    const n = Account.hooks.net();
+    if (!n) return;                            // (version 27: no connection to the server yet - the online screen says so)
+    const s = n.socket;
     if (!s.__tdgpHello) { s.__tdgpHello = true; s.on('connect', function () { if (Account.token) s.emit('hello', { token: Account.token }); }); }
     if (s.connected) s.emit('hello', { token: Account.token });
   }
+  Account.hello = hello;          // (version 27: also when the connection comes later - see main.js ensureNet)
 
   // ------------------------------------------------------------- Google's sign-in button
   let gisLoading = null, gisReady = false;
@@ -121,24 +127,58 @@
       setMe(j.me);
       Account.hooks.toast('Signed in as ' + j.me.name);
       // (the name you use in the game is taken, or blocked: you have another one for now)
-      if (j.taken || j.blocked) Account.nameFix({ kind: j.blocked ? 'blocked' : 'taken', name: j.taken || j.blocked, now: j.me.name });
-      hello(); syncDaily(); cloudSync('signin'); pushStats(true);
-      refreshAll();
+      claim(j.me, function () {
+        if (j.taken || j.blocked) Account.nameFix({ kind: j.blocked ? 'blocked' : 'taken', name: j.taken || j.blocked, now: j.me.name });
+        hello(); syncDaily(); cloudSync('signin'); pushStats(true);
+        refreshAll();
+      });
     }).catch(function (e) { Account.hooks.toast(e.message || 'Sign-in did not work'); });
+  }
+  /* Version 27: this browser's progress is one player's (cloud.js). Signed in as someone else, the progress here is set
+     aside first and the page starts again (everything from the new player's progress); then go. */
+  let claimed = null;
+  function claim(me, go) {
+    if (!window.Cloud || !me) { go(); return; }
+    if (claimed === me.code) { go(); return; }
+    window.Cloud.claim(me).then(function (switched) {
+      // (the same switch again straight after its reload - the owner could not be written: no second reload)
+      let again = false;
+      try { const w = JSON.parse(window.sessionStorage.getItem('topdowngp.switchTo') || 'null'); again = !!(w && w.to === me.code && w.at > Date.now() - 30000); } catch (e) { /* ignore */ }
+      if (switched && !again) {
+        try { window.sessionStorage.setItem('topdowngp.switchTo', JSON.stringify({ to: me.code, at: Date.now() })); } catch (e) { /* ignore */ }
+        window.location.reload();
+        return;
+      }
+      claimed = me.code;
+      // (just after the switch: who's progress is where)
+      const sw = window.Cloud.switched();
+      if (sw) {
+        const who = sw.from || 'The other player';
+        Account.hooks.toast(sw.back ? 'Your progress is back. ' + who + '\u2019s is set aside in this browser until they sign in again.'
+          : who + '\u2019s progress is set aside in this browser until they sign in again. Yours comes from your account.');
+      }
+      go();
+    });
   }
   Account.signOut = function () {
     const done = function () {
       forget();
+      claimed = null;
       try { if (gisReady) window.google.accounts.id.disableAutoSelect(); } catch (e) { /* ignore */ }
-      if (Account.hooks.net) { const s = Account.hooks.net().socket; if (s.connected) s.emit('bye'); }
+      const n = Account.hooks.net ? Account.hooks.net() : null;
+      if (n && n.socket.connected) n.socket.emit('bye');
       Account.hooks.toast('Signed out');
       refreshAll();
     };
-    api('POST', '/signout').then(done, done);
+    // (version 27: your progress is saved first - at most a few seconds, then signed out whatever happens)
+    const save = window.Cloud && Account.signedIn() ? Promise.race([window.Cloud.sync('signout'), new Promise(function (ok) { setTimeout(ok, 8000); })]) : Promise.resolve();
+    save.then(null, function () { /* (not saved: signed out anyway - the progress stays in this browser) */ }).then(function () {
+      return api('POST', '/signout');
+    }).then(done, done);
   };
   Account.deleteData = function () {
     const go = function () {
-      api('DELETE', '/me').then(function () { forget(); Account.hooks.toast('Your online data is deleted'); refreshAll(); })
+      api('DELETE', '/me').then(function () { forget(); claimed = null; if (window.Cloud) window.Cloud.disown(); Account.hooks.toast('Your online data is deleted'); refreshAll(); })
         .catch(function (e) { Account.hooks.toast(e.message); });
     };
     if (Account.hooks.confirm) Account.hooks.confirm({ title: 'Delete your online data?', text: 'Your name, friend code, friends, daily challenge results and the copy of your progress (cloud save) on the server are deleted, and you are signed out. Your progress in this browser stays.', yes: 'Delete', go: go });
@@ -595,7 +635,7 @@
     let when = '';
     if (C && C.lastAt) { const m = Math.floor((Date.now() - C.lastAt) / 60000); when = ' Last saved ' + (m < 1 ? 'just now' : m === 1 ? '1 min ago' : m < 60 ? m + ' min ago' : 'today') + '.'; }
     else if (C && C.error) when = ' Not saved yet: ' + C.error + '.';
-    cs.textContent = 'Cloud save is on: your best laps and ghosts, time trial laps, achievements, career and race starts are kept with your account, and come back on any device you sign in on. Settings stay on each device.' + when;
+    cs.textContent = 'Cloud save is on: your best laps and ghosts, time trial laps, achievements, statistics, race starts, Career mode, a championship in progress, your online seasons and your settings are kept with your account, and come back on any device you sign in on. Graphics and sound volumes stay on each device.' + when;
   }
   Account.hooks.cloud = cloudLine;
 

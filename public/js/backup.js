@@ -3,7 +3,8 @@
    wheels off the track doesn't count. Each saved ghost (the replay of your best lap) is checked; a lap with all four
    wheels off is taken out. A best lap with no replay to prove it (from a race, qualifying or online) and your other
    time trial laps are taken out too. Version 19: its gentler rule, and the laps 18 put aside checked again (Back19).
-   Version 22: the stricter rule (Check22, CheckTT). Version 24: only checked laps stay (Check24). What is taken out is
+   Version 22: the stricter rule (Check22, CheckTT). Version 24: only checked laps stay (Check24). Version 27: best laps
+   with a tow (Check27). What is taken out is
    kept aside, out of sight (topdowngp.aside), so a later version could put laps back if a check was ever wrong. */
 (function () {
   'use strict';
@@ -316,9 +317,54 @@
     }
   };
 
+  /* Version 27: a lap with a tow (slipstream) doesn't count as a best lap any more (game-local.js / game-online.js). Once
+     on each device, the replay of the best lap on each track (its ghost) is checked for a tow (F1.replayTow, sim.js): a
+     lap that had one is put aside like the checks before (putAside: its ghost, your best lap and time trial copies of
+     it, the list of laps put aside that goes with your cloud save; off the leaderboards), and your best lap there is
+     then the quickest lap left (a time trial lap - those never had other cars on track - or none). A replay can't tell
+     where a tow came from (a car you couldn't hit, or one in a race), so every lap with one goes. Best laps with no
+     replay (online laps) stay. onEnd(report or null if done before): { tracks, out, rebuilt } */
+  const FLAG27 = 'topdowngp.v27check';
+  const Check27 = {
+    done: function () { try { return !!LS.getItem(FLAG27); } catch (e) { return true; } },
+    run: function (onEnd, gap) {
+      if (this.done()) { if (onEnd) onEnd(null); return; }
+      const ids = [];
+      for (let i = 0; i < LS.length; i++) { const k = LS.key(i); if (k && k.indexOf('topdowngp.ghost.') === 0 && F1.TRACK_DEFS[k.slice(16)]) ids.push(k.slice(16)); }
+      ids.sort();
+      const report = { tracks: ids.length, out: 0, rebuilt: 0 };
+      let i = 0;
+      const step = function () {
+        if (i >= ids.length) {
+          try { LS.setItem(FLAG27, String(Date.now())); } catch (e) { /* ignore */ }
+          if (onEnd) onEnd(report);
+          return;
+        }
+        try { Check27.track(ids[i++], report); } catch (e) { /* (a broken entry: left as it is) */ }
+        setTimeout(step, gap === undefined ? 120 : gap);
+      };
+      step();
+    },
+    /* One track's saved replay: put aside if its lap had a tow (the report is added to). */
+    track: function (id, report) {
+      report = report || { out: 0, rebuilt: 0 };
+      const g = load('topdowngp.ghost.' + id, null);
+      if (!(g && g.t > 0 && Array.isArray(g.p) && g.p.length >= 6)) return report;
+      const built = F1.trackBuilt(id), keepB = Object.keys(F1.TRACK_DEFS).filter(function (k) { return F1.trackBuilt(k); });
+      const tow = F1.replayTow(F1.getTrack(id), g);
+      if (!built) F1.forgetTracks(keepB);
+      if (tow > F1.TOW_CHECK && Check22.putAside(id, msOf(g.t))) {
+        report.out++;
+        if (Check24.rebuild(id)) report.rebuilt++;
+      }
+      return report;
+    }
+  };
+
   window.LapCheck18 = Cleanup;
   window.LapBack19 = Back19;
   window.LapCheck22 = Check22;
   window.LapCheckTT = CheckTT;
   window.LapCheck24 = Check24;
+  window.LapCheck27 = Check27;
 })();

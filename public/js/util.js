@@ -4,25 +4,76 @@
   const F1 = window.F1;
 
   // ------------------------------------------------------------- settings
+  /* Version 27: your settings go with your account (cloud.js), all but these, which stay with each device: graphics,
+     sound volumes, the full-screen and turn-your-phone notices, and the name (signed in, your account's name). For the
+     others the time each was last changed here is kept (sat: { setting: ms }): of two devices, the more recent change
+     to each setting wins. */
+  const DEVICE_ONLY = ['graphics', 'audio', 'fsNotice', 'rotNotice', 'name', 'sat'];
+  const BASE_SETTINGS = function () { return { steering: 5, camera: 'rotate', zoom: 'normal', labels: true, name: '', units: 'kmh', touchSteer: 5 }; };
+  function snapOf(s) { const o = {}; Object.keys(s).forEach(function (k) { o[k] = JSON.stringify(s[k]); }); return o; }
+  function tidySettings(d) {
+    d.steering = F1.clamp(Math.round(Number(d.steering) || 5), 1, 15);
+    if (['close', 'normal', 'far'].indexOf(d.zoom) < 0) d.zoom = 'normal';
+    if (typeof d.ghost !== 'boolean') d.ghost = true;
+    if (d.units !== 'mph') d.units = 'kmh';
+    d.touchSteer = F1.clamp(Math.round(Number(d.touchSteer) || 5), 1, 10);
+    if (d.touchMode !== 'slide') d.touchMode = 'arrows';      // phones: arrow buttons unless the slider was chosen
+    if (['auto', 'sharp', 'light'].indexOf(d.graphics) < 0) d.graphics = 'auto';   // lighter graphics: by itself / never / always
+    if (d.vibrate !== 'off') d.vibrate = 'on';                                      // phones: a buzz on contact, kerbs, lights out
+    d.keys = cleanKeys(d.keys);
+    return d;
+  }
   const Settings = {
-    data: { steering: 5, camera: 'rotate', zoom: 'normal', labels: true, name: '', units: 'kmh', touchSteer: 5 },
+    data: BASE_SETTINGS(),
+    snap: null,                   // (each synced setting as it was last saved: to see which ones change)
     load: function () {
+      let raw = null;
       try {
-        const raw = window.localStorage.getItem('topdowngp.settings');
+        raw = window.localStorage.getItem('topdowngp.settings');
         if (raw) Object.assign(this.data, JSON.parse(raw));
       } catch (e) { /* storage unavailable: keep defaults */ }
-      this.data.steering = F1.clamp(Math.round(Number(this.data.steering) || 5), 1, 15);
-      if (['close', 'normal', 'far'].indexOf(this.data.zoom) < 0) this.data.zoom = 'normal';
-      if (typeof this.data.ghost !== 'boolean') this.data.ghost = true;
-      if (this.data.units !== 'mph') this.data.units = 'kmh';
-      this.data.touchSteer = F1.clamp(Math.round(Number(this.data.touchSteer) || 5), 1, 10);
-      if (this.data.touchMode !== 'slide') this.data.touchMode = 'arrows';      // phones: arrow buttons unless the slider was chosen
-      if (['auto', 'sharp', 'light'].indexOf(this.data.graphics) < 0) this.data.graphics = 'auto';   // lighter graphics: by itself / never / always
-      if (this.data.vibrate !== 'off') this.data.vibrate = 'on';                                      // phones: a buzz on contact, kerbs, lights out
-      this.data.keys = cleanKeys(this.data.keys);
+      tidySettings(this.data);
+      // (settings from before version 27: the ones you had changed count as changed long ago, the others as never)
+      if (!this.data.sat || typeof this.data.sat !== 'object' || Array.isArray(this.data.sat)) {
+        const sat = {}, s = this.synced(), def = tidySettings(BASE_SETTINGS());
+        Object.keys(s).forEach(function (k) { if (JSON.stringify(s[k]) !== JSON.stringify(def[k])) sat[k] = 1; });
+        this.data.sat = sat;
+      }
+      this.snap = snapOf(this.synced());
     },
     save: function () {
+      // (a setting that goes with your account has changed: when, for the cloud save)
+      const s = this.synced(), was = this.snap || snapOf(s), sat = this.data.sat || (this.data.sat = {}), now = Date.now();
+      Object.keys(Object.assign({}, s, was)).forEach(function (k) { if (JSON.stringify(s[k]) !== was[k]) sat[k] = now; });
+      this.snap = snapOf(s);
       try { window.localStorage.setItem('topdowngp.settings', JSON.stringify(this.data)); } catch (e) { /* ignore */ }
+    },
+    /* The settings that go with your account: { setting: value }. */
+    synced: function () {
+      const d = this.data, out = {};
+      Object.keys(d).forEach(function (k) { if (DEVICE_ONLY.indexOf(k) < 0 && d[k] !== undefined) out[k] = d[k]; });
+      return out;
+    },
+    /* From your account (cloud.js): o = { s: { setting: value }, t: { setting: ms } } - kept as they are (no new
+       times). The device's own settings stay. */
+    take: function (o) {
+      const d = this.data;
+      Object.keys(o.s || {}).forEach(function (k) { if (DEVICE_ONLY.indexOf(k) < 0) d[k] = JSON.parse(JSON.stringify(o.s[k])); });
+      d.sat = Object.assign({}, d.sat || {}, o.t || {});
+      tidySettings(d);
+      this.snap = snapOf(this.synced());
+      try { window.localStorage.setItem('topdowngp.settings', JSON.stringify(d)); } catch (e) { /* ignore */ }
+    },
+    /* (another player's progress set aside in this browser, or yours brought back: cloud.js) the synced settings back to
+       how a new browser has them, or to o = { s, t } */
+    reset: function (o) {
+      const d = this.data;
+      Object.keys(d).forEach(function (k) { if (DEVICE_ONLY.indexOf(k) < 0) delete d[k]; });
+      Object.keys(BASE_SETTINGS()).forEach(function (k) { if (DEVICE_ONLY.indexOf(k) < 0) d[k] = BASE_SETTINGS()[k]; });
+      d.sat = {};
+      tidySettings(d);
+      if (o) this.take(o);
+      else { this.snap = snapOf(this.synced()); try { window.localStorage.setItem('topdowngp.settings', JSON.stringify(d)); } catch (e) { /* ignore */ } }
     },
     // how fast the steering input ramps up (per second) and how much lock it reaches (sensitivity 1-15; 13-15 carry on
     // the same steps as 1-12, so each one is a little quicker again)

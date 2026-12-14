@@ -191,13 +191,15 @@
       if (e.k === 'lap' && e.id === this.myId && this.run && this.run.noPanel) e.alone = true;    // (version 26: no "fastest lap of the session" alone)
       if (e.k === 'lap' && e.id === this.myId && !e.del) {      // (a deleted lap: all four wheels off - not kept)
         // (version 20: a lap in a daily challenge never counts as your best lap - not your best lap or sectors, nor the
-        // best laps your friends see)
-        e.record = this.run ? false : window.PB.offer(this.T.id, e.t, F1.seatOf(this.me.driverId), e.pen ? null : e.sec);
+        // best laps your friends see; version 27: nor a lap with a tow - the SLIPSTREAM sign came on: your best lap is
+        // your own speed)
+        const towed = !!this.lapTow;
+        e.record = this.run || towed ? false : window.PB.offer(this.T.id, e.t, F1.seatOf(this.me.driverId), e.pen ? null : e.sec);
         e.col = window.HUD.lapColour(e, this.pbStart);          // (version 24: purple, green or white, as in F1)
         // (version 24: your time trial laps and the leaderboard - only with no AI cars on track)
         if (this.tt && !this.aiOut) e.ttRank = window.TTBoard.offer(this.T.id, e.t, this.me.driverId);
         if (this.tt && !this.aiOut && e.ttRank === 1 && window.Account) window.Account.ttLap(this.T.id, e.t, this.me.driverId);   // (version 21: the leaderboard; version 26: with a penalty too - its time includes it, and the page sent it later anyway)
-        this.saveGhost(e.t);
+        if (!towed) this.saveGhost(e.t);
       }
       window.HUD.eventMessage(this.msgs, e, this.myId, function (id) { return self.S.byId[id].driverId; }, function (id) {
         const d = F1.driver(self.S.byId[id].driverId), t = d && F1.team(d.team);
@@ -208,6 +210,11 @@
       if (e.k === 'land' && e.id === this.myId && window.Haptics && this.kind !== 'attract') window.Haptics.buzz(45);   // (version 26: down from the jump)
     }
     if (this.run) this.run.step(evs);
+    // (version 27: a tow on this lap - from the line (a new lap starts) until the next; see the lap event above)
+    if (this.me) {
+      if (this.me.lapStart !== this.towLapStart) { this.towLapStart = this.me.lapStart; this.lapTow = false; }
+      if (F1.towed(this.me)) this.lapTow = true;
+    }
     const fx = this.S.drainFx();
     for (let i = 0; i < fx.length; i++) this.fx.push(fx[i]);
     if (this.me) {
@@ -284,7 +291,7 @@
     v.vx = c.vx; v.vy = c.vy; v.delta = c.delta; v.drsOpen = c.drsOpen; v.surf = c.surf; v.lock = c.lockFx; v.dmg = c.dmg | 0;
     v.tyreC = this.tyresShown() && c.tyre ? c.tyre.c : null;          // (coloured sidewalls)
     v.me = this.me === c;
-    v.ghost = this.type === 'quali' && !v.me;
+    v.ghost = (this.type === 'quali' || !this.S.collisions) && !v.me;     // (version 27: any car you can't hit is see-through)
     v.lvl = this.T.bridge ? F1.levelAt(this.T, c.s) : 0;      // on / under a bridge (drawing order)
     return v;
   };

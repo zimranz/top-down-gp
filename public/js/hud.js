@@ -334,7 +334,7 @@
       // your tyres: compound, and how worn (when tyre wear is on)
       if (o.tyresShow && r.ty) hud.tyre = { c: r.ty, w: o.tyres ? r.tw || 0 : null };
       // slipstream: towed along by the car ahead (held on for a moment, so the sign doesn't flicker)
-      if ((own.tow || 1) < 0.975 && sp > 120 && !own.inPit) towAt = performance.now();
+      if (F1.towed(own)) towAt = performance.now();         // (version 27: the same test as "this lap had a tow")
       hud.tow = performance.now() - towAt < 450;
       // (version 26) hills: how steep the road is where you are, the way you are pointing (in %), when it is steep
       if (T.gr && own.seg !== undefined && !own.inPit) {

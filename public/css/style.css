@@ -378,10 +378,6 @@ table.standings td.big { font-weight: 900; font-size: calc(17px * var(--tk)); }
 .busy-bar span { display: block; height: 100%; width: 0; background: #e10600; transition: width 0.15s; }
 
 /* time trial */
-table.tt-board { margin-bottom: 6px; }
-table.tt-board td { padding: 6px 8px; font-size: calc(15px * var(--tk)); }
-table.tt-board tr.best td { color: #c77dff; }
-table.tt-board td.empty { color: var(--muted); font-weight: 600; text-align: center; padding: 18px 8px; }
 
 /* night race badge on a track card */
 .track-card .night-badge { position: absolute; top: 6px; right: 6px; font-size: calc(10px * var(--tk)); font-weight: 800; letter-spacing: 1px; text-transform: uppercase; color: #d6e2ff;
@@ -504,12 +500,17 @@ body.touch #msgpop { bottom: 78px; }
   .cols { padding: 14px 12px 16px; }
   #overlay { padding: 10px; }
 }
-/* narrow screens: the less important columns of the results make room */
+/* narrow screens: the less important columns of the results make room - the tyres and the number of laps (version 27:
+   by name - counting columns hid the drivers' names after a column was added in version 21) */
 @media (max-width: 700px) {
-  #results-table th:nth-child(3), #results-table td:nth-child(3), #results-table th:nth-child(6), #results-table td:nth-child(6) { display: none; }
+  #results-table .ty-col, #results-table .laps-col { display: none; }
+  #results-table .drv .tm { display: none; }                  /* (version 27: the team's colour bar stays) */
   .results-foot { flex-wrap: wrap; }
   .panel-head { gap: 6px; }
   .career-table th:nth-child(3), .career-table td:nth-child(3) { display: none; }
+}
+@media (max-width: 420px) {
+  #results-table .best-col { display: none; }                 /* (a race on a small phone: the fastest lap is in its award card) */
 }
 
 
@@ -677,7 +678,6 @@ body.touch .tp-title { font-size: calc(13px * var(--tk)); }
 .pick .pinfo .dteam { color: #cfd3d8; font-weight: 700; }
 .btn.choose { background: #34353b; border-color: #34353b; }
 .start-bar { display: none; }
-.tt-board td.empty { color: var(--muted); }
 @media (max-width: 860px) {
   .setup { grid-template-columns: minmax(0, 1fr); padding: 12px 12px 0; }
   .panel-head .start-head { visibility: hidden; }
@@ -971,6 +971,15 @@ ul.can { padding-left: 20px; margin: 6px 0 0; } ul.can li { margin: 0 0 8px; fon
 /* ---- version 18: a name that is taken or blocked */
 #namefix { z-index: 30; }
 #namefix .confirm-box { max-width: 440px; }
+/* version 27: two careers (or championships), one on this device and one in your account - each a card to tap */
+.ts-box { gap: 12px; }
+.ts-opt { display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "where keep" "what keep" "sub keep"; align-items: center; column-gap: 12px; row-gap: 2px;
+  padding: 12px 14px; border-radius: 10px; border: 1px solid rgba(255,255,255,0.16); background: rgba(255,255,255,0.05); color: #fff; font-family: var(--font); text-align: left; cursor: pointer; }
+.ts-opt:hover, .ts-opt:focus-visible { border-color: var(--red); background: rgba(225,6,0,0.08); }
+.ts-where { grid-area: where; font-size: calc(13px * var(--tk)); font-weight: 700; color: var(--muted); }
+.ts-opt b { grid-area: what; font-size: calc(19px * var(--tk)); font-weight: 900; font-style: italic; }
+.ts-sub { grid-area: sub; font-size: calc(14px * var(--tk)); font-weight: 600; color: #dfe3e8; }
+.ts-keep { grid-area: keep; padding: 9px 12px; border-radius: 8px; background: var(--red); font-size: calc(14px * var(--tk)); font-weight: 800; white-space: nowrap; }
 #namefix h2 { margin: 2px 0 6px; font-size: calc(26px * var(--tk)); overflow-wrap: anywhere; }
 #namefix .nf-use { width: 100%; margin: 2px 0 14px; }
 #namefix .nf-use.hidden, #namefix .nf-keep.hidden, #namefix .nf-note.hidden { display: none; }

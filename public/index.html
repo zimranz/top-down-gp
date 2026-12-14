@@ -113,14 +113,10 @@
             <div class="lb-head">
               <h3 id="tt-board-title">Leaderboard</h3>
               <div class="seg lb-tabs" id="tt-lb-tabs" role="tablist" aria-label="Leaderboard">
-                <button type="button" role="tab" data-v="all" class="on" aria-selected="true">Everyone</button><button type="button" role="tab" data-v="friends" aria-selected="false">Friends</button><button type="button" role="tab" data-v="mine" aria-selected="false">Your laps</button>
+                <button type="button" role="tab" data-v="all" class="on" aria-selected="true">Everyone</button><button type="button" role="tab" data-v="friends" aria-selected="false">Friends</button>
               </div>
             </div>
             <div class="lb-list" id="tt-lb"></div>
-            <table class="results tt-board hidden" id="tt-mine">
-              <thead><tr><th>#</th><th class="r">Lap time</th><th class="r">Gap</th><th>Car</th><th class="r">Date</th></tr></thead>
-              <tbody id="tt-board"></tbody>
-            </table>
             <div class="lb-foot"><span id="tt-lb-note"></span><span id="tt-lb-friends"></span></div>
             <p class="ttp-note">Only laps driven with no AI cars on track go on the leaderboard.</p>
           </div>
@@ -516,7 +512,7 @@
   <div id="whatsnew" class="modal hidden">
     <div class="modal-box wn-box" role="dialog" aria-labelledby="wn-title">
       <div class="wn-tag">What's new</div>
-      <h2 id="wn-title">Version 26.0</h2>
+      <h2 id="wn-title">Version 27.0</h2>
       <ul id="wn-list"></ul>
       <button class="btn red big" id="wn-ok">Got it</button>
     </div>
@@ -572,6 +568,15 @@
       <p id="confirm-text"></p>
       <button class="btn red big" id="confirm-yes">End qualifying</button>
       <button class="btn" id="confirm-no">Keep driving</button>
+    </div>
+  </div>
+  <!-- version 27 (cloud save): this device and your account each have a career (or a championship) - which to keep -->
+  <div id="twosaves" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="ts-title">
+    <div class="modal-box confirm-box ts-box">
+      <h2 id="ts-title">You have two careers</h2>
+      <p id="ts-text"></p>
+      <button class="ts-opt" id="ts-here" type="button"><span class="ts-where">On this device</span><b id="ts-here-what"></b><span class="ts-sub" id="ts-here-sub"></span><span class="ts-keep">Keep this one</span></button>
+      <button class="ts-opt" id="ts-acct" type="button"><span class="ts-where">In your account</span><b id="ts-acct-what"></b><span class="ts-sub" id="ts-acct-sub"></span><span class="ts-keep">Keep this one</span></button>
     </div>
   </div>
   <div id="namefix" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="nf-title">
@@ -750,6 +755,20 @@
       <button class="btn red big" id="fsn-go">Go full screen</button>
       <button class="btn" id="fsn-skip">Continue anyway</button>
       <label class="check fsn-never"><input type="checkbox" id="fsn-never"> Don't show this again</label>
+    </div>
+  </div>
+
+  <!-- version 27: the game opened on a phone held upright - it works best sideways -->
+  <div id="rotnotice" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="rn-title">
+    <div class="modal-box fsn-box">
+      <div class="fsn-icon" aria-hidden="true">
+        <svg viewBox="0 0 64 64" width="50" height="50"><rect x="7" y="5" width="24" height="42" rx="4" fill="none" stroke="rgba(255,255,255,0.5)" stroke-width="3.2"/><rect x="17" y="35" width="42" height="24" rx="4" fill="var(--red)" stroke="#fff" stroke-width="3.2"/><path d="M38 8c10 1 16 8 17 17" fill="none" stroke="#fff" stroke-width="3.2" stroke-linecap="round"/><path d="M50 20l5 6 5-7" fill="none" stroke="#fff" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      </div>
+      <h2 id="rn-title">Best played sideways</h2>
+      <p>The game works best with your phone turned sideways.</p>
+      <button class="btn red big" id="rn-go">Rotate</button>
+      <button class="btn" id="rn-skip">Continue as is</button>
+      <label class="check fsn-never"><input type="checkbox" id="rn-never"> Don't show this again</label>
     </div>
   </div>
 

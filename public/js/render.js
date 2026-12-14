@@ -1022,12 +1022,15 @@
   Renderer.prototype.updateCamera = function (focus, dt, rotate, distance) {
     const cam = this.cam, W = this.w, H = this.h;
     const sp = focus ? Math.hypot(focus.vx || 0, focus.vy || 0) : 0;
-    const base = F1.clamp(Math.min(W, H) / 88, 4.2, 13) * (ZOOM[distance] || 1);
+    const TL = window.TouchUI ? window.TouchUI.L : null;
+    // (version 27: on a phone one step closer - Normal there is a computer's Close, so the cars aren't tiny on a small
+    //  screen; Far shows about what Normal did)
+    const near = TL && TL.phone ? ZOOM.close : 1;
+    const base = F1.clamp(Math.min(W, H) / 88, 4.2, 13) * near * (ZOOM[distance] || 1);
     const zT = base * (1 - 0.3 * Math.min(1, sp / 85));
     this.camBase = base;                                 // (the zoom with the car standing still: how sharp the tiles are)
     const cv = this.camV || (this.camV = [0, 0]);        // (and where the camera is heading: the tiles painted ahead)
     cv[0] = focus ? focus.vx || 0 : 0; cv[1] = focus ? focus.vy || 0 : 0;
-    const TL = window.TouchUI ? window.TouchUI.L : null;
     const slim = !!(TL && TL.dash === 'slim');
     const dash = slim ? 78 : 130;                       // space taken by the dashboard at the bottom
     const gap = slim ? 60 : 100;                        // and between the car and the dashboard
@@ -1434,12 +1437,37 @@
     if (rain > 0.01 || this.rainP.length) this.drawRain(ctx, rain, wet, dt);
     const small = !!(window.TouchUI && window.TouchUI.L && window.TouchUI.L.phone);     // a phone: smaller name tags
     const tagged = frame.garage && frame.garage.length ? cars.concat(frame.garage.filter(function (c) { return c.me; })) : cars;
-    for (let i = 0; i < tagged.length; i++) {
-      const c = tagged[i];
+    // (version 27: in a pack the tags no longer pile up - nearest the camera first, and a tag that would cover one
+    //  already shown is left out; yours always shows)
+    const order = tagged.slice().sort(function (a, b) {
+      if (a.me !== b.me) return a.me ? -1 : 1;
+      return ((a.x - cam.x) * (a.x - cam.x) + (a.y - cam.y) * (a.y - cam.y)) - ((b.x - cam.x) * (b.x - cam.x) + (b.y - cam.y) * (b.y - cam.y));
+    });
+    const shown = [], tw = this.tagW || (this.tagW = new Map());
+    const free = function (x0, y0, x1, y1) {
+      for (let j = 0; j < shown.length; j++) { const r = shown[j]; if (x0 < r[2] && x1 > r[0] && y0 < r[3] && y1 > r[1]) return false; }
+      shown.push([x0, y0, x1, y1]);
+      return true;
+    };
+    for (let i = 0; i < order.length; i++) {
+      const c = order[i];
       const sp = this.toScreen(c.x, c.y);
       if (sp[0] < -60 || sp[1] < -60 || sp[0] > this.w + 60 || sp[1] > this.h + 60) continue;
-      if (c.me) this.drawYouTag(ctx, sp[0], sp[1] - 3.6 * cam.z - (small ? 10 : 14), small);
-      else if (frame.labels) this.drawLabel(ctx, sp[0], sp[1] - 3.2 * cam.z - (small ? 6 : 8), c, small);
+      if (c.me) {
+        const y = sp[1] - 3.6 * cam.z - (small ? 10 : 14), hw = small ? 15 : 19;           // (as drawYouTag draws it)
+        free(sp[0] - hw, y - (small ? 14 : 18), sp[0] + hw, y + (small ? 6 : 7));
+        this.drawYouTag(ctx, sp[0], y, small);
+      } else if (frame.labels) {
+        const txt = c.label || c.code, key = txt + (small ? '|s' : '|n');
+        let w = tw.get(key);
+        if (w === undefined) {
+          ctx.save(); ctx.font = '700 ' + (small ? 9 : 11) + 'px "Titillium Web", system-ui, sans-serif'; w = textW(ctx, txt) + (small ? 10 : 14); ctx.restore();
+          if (tw.size > 300) tw.clear();
+          tw.set(key, w);
+        }
+        const y = sp[1] - 3.2 * cam.z - (small ? 6 : 8), hh = (small ? 13 : 16) / 2;
+        if (free(sp[0] - w / 2 - 1, y - hh - 1, sp[0] + w / 2 + 1, y + hh + 1)) this.drawLabel(ctx, sp[0], y, c, small);
+      }
     }
   };
 

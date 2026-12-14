@@ -68,7 +68,9 @@
     this.views = {};
     this.tmpA = {}; this.tmpB = {}; this.tmpC = {};
     this.started = performance.now();
-    this.collide = info.type === 'race';
+    // cars can hit each other: in practice and races, as on the server (version 27: practice too - the server has always
+    // had contact there, your screen didn't expect it, so a touch showed late, as a jump); qualifying: see-through
+    this.collide = info.type !== 'quali';
     this.drafting = info.drafting !== false;     // slipstream on straights (the host's switch)
     this.tyresOn = !!info.tyres;                  // tyre wear (the host's switch); in a race of 3+ laps a compulsory stop
     this.weatherOn = !!info.weather;
@@ -213,21 +215,20 @@
     const first = !own;
     if (first) {
       own = this.own = { x: a[1], y: a[2], a: a[3], vx: 0, vy: 0, w: 0, delta: 0, seg: -1, s: 0, d: 0, dist: 0, surf: 0,
-        slide: false, drsOpen: false, drsAllowed: false, locked: true, resetCd: 0, wallHit: 0, out: false, drsElig: [false, false] };
+        slide: false, drsOpen: false, drsAllowed: false, locked: true, resetCd: 0, wallHit: 0, out: false, drsElig: this.T.drs.map(function () { return false; }) };
     }
     const ox = own.x, oy = own.y, oa = own.a;
     own.x = a[1]; own.y = a[2]; own.a = a[3]; own.vx = a[4]; own.vy = a[5]; own.w = a[6]; own.delta = a[7];
     own.drsOpen = !!(flags & 1); own.locked = !!(flags & 2); own.slide = !!(flags & 4);
     own.gar = flags & 2048 ? { k: flags & 4096 ? 'park' : 'move' } : null;      // in the garage: the server moves the car
     own.auto = !!(flags & 16384);                 // a pit stop: the car drives itself through the pits (the server drives)
-    own.drsElig[0] = !!(flags & 8); own.drsElig[1] = !!(flags & 16);
+    for (let z = 0; z < own.drsElig.length; z++) own.drsElig[z] = !!(flags & F1.drsBit(z));    // (version 27: any number of zones)
     own.finished = !!(flags & 32);
     own.dmg = (flags & 131072 ? 1 : 0) | (flags & 32768 ? 2 : 0);   // (a broken front wing - the car's own physics need it too; 25: the side)
     own.blue = !!(flags & 65536);
     own.air = a[10] > 0 ? a[10] : 0; own.airT = a[11] || 0;       // (version 26, The Dam: in the air off the jump, as the server has it)
     F1.queryTrack(this.T, own.x, own.y, own.seg, Q);
     own.seg = Q.idx; own.s = Q.s; own.d = Q.d; own.dist = Q.dist; own.jumpS = own.s;
-    if (this.T.flood || this.T.wind) this.dworld = F1.damWorld(this.T, this.serverTime, this.dworld);    // (the floodgates and the wind)
     for (let k = 0; k < this.pending.length; k++) this.simulate(this.pending[k].inp, k + 1, t);
     if (first || !this.ownPrev) { this.ownPrev = { x: own.x, y: own.y, a: own.a }; return; }
     const dx = own.x - ox, dy = own.y - oy, da = F1.wrapAngle(own.a - oa);
@@ -250,6 +251,9 @@
       return;
     }
     own.locked = this.phase === 0;
+    // (The Dam: the floodgates and the wind at the moment of this tick - k ticks after the last snapshot - as the server
+    //  has them then; version 27: was the snapshot's moment for every tick ahead, so small nudges on the bridge)
+    if (T.flood || T.wind) this.dworld = F1.damWorld(T, this.serverTime + k * DT, this.dworld);
     const r = this.rows[this.myId];
     let wetHere = this.wet;
     if (wetHere > 0) wetHere *= 1 - 0.65 * this.lineDry * F1.clamp(1 - (Math.abs(own.d - T.rlOff[own.seg]) - 1) / 3, 0, 1);
@@ -257,8 +261,9 @@
     const z = T.drsZone[F1.idxAt(T, own.s)];
     own.drsAllowed = z >= 0 && own.drsElig[z] && this.phase !== 0;
     const sub = DT / F1.SUBSTEPS;
-    const nearN = this.collide || this.drafting ? this.ownNear(baseTick + k) : 0;
-    own.dirty = this.collide && nearN ? this.ownAir(F1.dirtyAir) : 1;
+    // dirty air and a tow only from cars you could hit (version 27: no tow in qualifying - as on the server)
+    const nearN = this.collide ? this.ownNear(baseTick + k) : 0;
+    own.dirty = nearN ? this.ownAir(F1.dirtyAir) : 1;
     own.tow = this.drafting && nearN ? this.ownAir(F1.slipstream) : 1;
     for (let i = 0; i < F1.SUBSTEPS; i++) {
       F1.stepCar(own, inp, T, sub, this.dworld);
@@ -267,7 +272,7 @@
         const myLv = T.bridge ? F1.levelAt(T, own.s) : 0;
         for (const id in this.remote) {
           const r = this.remote[id];
-          if (!r.st || r.out) continue;
+          if (!r.st || r.out || (r.flags & 2048)) continue;           // (a car in its garage: not on the track)
           const dx = r.st.x - own.x, dy = r.st.y - own.y;
           if (dx * dx + dy * dy > 1600) continue;
           if (myLv * (r.flags & 512 ? 1 : r.flags & 1024 ? -1 : 0) < 0) continue;     // one on the bridge, one underneath
@@ -344,7 +349,9 @@
       if (e.k === 'finish' && e.id === this.myId) this.myFin = { pos: e.pos };      // (version 26: for leaving before the results)
       if (e.k === 'lap' && this.log) this.log.lap(e.id, e.t, this.serverTime, this.rows[e.id] ? this.rows[e.id].st || 0 : 0);
       if (e.k === 'lap' && e.id === this.myId && !e.del) {      // (a deleted lap: all four wheels off - not kept)
-        e.record = window.PB.offer(this.T.id, e.t, this.code(this.myId), e.pen ? null : e.sec);
+        // (version 27: not a lap with a tow - the lap ran from e.t ago until now, by the server's clock)
+        const end = this.serverTime + 3 * DT, towed = (this.towT || []).some(function (t) { return t > end - e.t + 0.1 && t <= end; });
+        e.record = towed ? false : window.PB.offer(this.T.id, e.t, this.code(this.myId), e.pen ? null : e.sec);
       }
       window.HUD.eventMessage(this.msgs, e, this.myId, function (id) { return self.code(id); }, function (id) {
         // (a person who wins: their own name, with the team of the car they drove)
@@ -362,6 +369,8 @@
     const own = this.own;
     if (this.frozen || this.myId === null || !own || own.out || this.ended) return;
     const inp = window.Input.sample(DT);
+    // (version 27: your car is predicted with the steering the server gets - to a thousandth - not finer)
+    inp.steer = F1.clamp(Math.round((inp.steer || 0) * 1000) / 1000, -1.8, 1.8);
     if (this.startWatch) this.startWatch.input(inp, this.msgs);
     this.seq++;
     if (this.goOut) { inp.garageOut = true; this.goOut = false; }        // the garage's "Go back out" button
@@ -375,6 +384,12 @@
     if (this.pending.length > 90) this.pending.shift();
     this.ownPrev = { x: own.x, y: own.y, a: own.a };
     this.simulate(inp, this.pending.length, this.snapT);
+    // (version 27: when your car had a tow, by the server's clock - a lap with one doesn't become your best lap)
+    if (F1.towed(own)) {
+      const tt = this.towT || (this.towT = []), at = this.serverTime + this.pending.length * DT;
+      if (!tt.length || at - tt[tt.length - 1] > 0.1) tt.push(at);
+      while (tt.length && at - tt[0] > 400) tt.shift();
+    }
     if (this.T.bank) window.HUD.bankHint(this.T, own, this.msgs, this.bankSeen || (this.bankSeen = {}));
     if (this.T.jump) window.HUD.damHint(this.T, own, this.msgs, this.damSeen || (this.damSeen = {}), this.fworld);   // (version 26, The Dam)
     if (this.T.airDown < 1 && !this.garageState()) window.HUD.airHint(this.T, this.msgs, this.airSeen || (this.airSeen = {}), this.serverTime);   // (not under the garage panel)

@@ -135,7 +135,9 @@ const SCHEMA = [
 ];
 /* Cloud save (version 20): the parts of a player's progress that are kept, and how big each may be. */
 // (version 22: rej - the lap times of laps put aside by the stricter track limits check, see public/js/cloud.js)
-const SAVE_KEY = /^(pb|tt|ach|rej|ghost\.[a-z0-9_]{2,32}|career@[a-z0-9]{12}|starts@[a-z0-9]{12})$/;
+// (version 27: cmode - Career mode, champ - the championship in progress, oseason / jseason - the online season you
+//  host and a friend's season you race in, settings - your settings but graphics and sound volumes; "null": none)
+const SAVE_KEY = /^(pb|tt|ach|rej|cmode|champ|oseason|jseason|settings|ghost\.[a-z0-9_]{2,32}|career@[a-z0-9]{12}|starts@[a-z0-9]{12})$/;
 const SAVE_ONE = 400 * 1024, SAVE_ALL = 8 * 1024 * 1024, SAVE_KEYS = 240;
 const NAME_INDEX = 'CREATE UNIQUE INDEX IF NOT EXISTS tdgp_users_name ON tdgp_users (lower(name))';
 
@@ -456,6 +458,20 @@ module.exports = function setupAccounts(app, express, F1, roomOf) {
       if (!ok) return res.status(400).json({ error: 'That lap time could not be kept' });
       return ttBoard(track, req.user.id).then(function (x) { res.json(x); });
     }).catch(next);
+  });
+
+  /* Version 27: your best time trial lap on every track at once, as you sign in or open the game (the board of each
+     track also gets it when you open it, as before). { laps: { track: { t, d } } } -> { ok, kept: [tracks] } */
+  api.post('/tt/all', auth, function (req, res, next) {
+    const laps = req.body && req.body.laps;
+    if (!laps || typeof laps !== 'object' || Array.isArray(laps)) return res.status(400).json({ error: 'No laps' });
+    const ids = Object.keys(laps).filter(function (id) { return F1.TRACK_DEFS[id] && laps[id] && typeof laps[id] === 'object'; }).slice(0, 100);
+    const kept = [];
+    let p = Promise.resolve();
+    ids.forEach(function (id) {
+      p = p.then(function () { return ttKeep(req.user.id, id, Number(laps[id].t), String(laps[id].d || '')); }).then(function (ok) { if (ok) kept.push(id); });
+    });
+    p.then(function () { res.json({ ok: true, kept: kept }); }).catch(next);
   });
 
   /* Version 22: laps put aside by the stricter track limits check (in the game, public/js/backup.js) come off the

@@ -36,7 +36,13 @@
       return k && k.v === 1 && k.c && Array.isArray(k.c.calendar) && F1.team(k.team) ? k : null;
     } catch (e) { return null; }
   }
-  function save(k) { try { window.localStorage.setItem(KEY, JSON.stringify(k)); } catch (e) { /* ignore */ } }
+  // (version 27, for the cloud save - two copies of the same career, see cloud.js: its id, kept for good, and when it
+  //  was last saved)
+  function save(k) {
+    if (!k.id) { let was = null; try { was = JSON.parse(window.localStorage.getItem(KEY) || 'null'); } catch (e) { /* ignore */ } k.id = was && was.id ? was.id : Math.random().toString(36).slice(2, 12); }
+    k.at = Date.now();
+    try { window.localStorage.setItem(KEY, JSON.stringify(k)); } catch (e) { /* ignore */ }
+  }
   /* The season (a championship) saved with its career. */
   function saveSeason(c) {
     const k = load();
@@ -299,7 +305,7 @@
     if (o.self && !nameOk(name, function (v) { $('cm-name').value = v; start(); })) return;
     const num = clamp(parseInt($('cm-number').value, 10) || 7, 0, 99);
     const k = { v: 1, me: null, myId: null, team: null, seats: {}, bench: null, level: o.level, weather: o.weather, tyres: o.tyres, damage: o.damage,
-      rounds: o.rounds, season: 1, rep: 0.1, hist: [], offers: null, startTeam: o.team };
+      rounds: o.rounds, season: 1, rep: 0.1, hist: [], offers: null, startTeam: o.team, id: Math.random().toString(36).slice(2, 12) };
     seat(k, o.team, o.self ? { self: true, name: name, number: num, country: $('cm-country').value } : { id: o.driverId });
     newSeason(k);
     save(k);

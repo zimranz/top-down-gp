@@ -193,6 +193,27 @@
     if (go && fsSupported && !fsElement()) toggleFullscreen();
     if (next) next();
   }
+  /* Version 27: the game opened on a phone held upright - it works best sideways. Rotate: full screen, turned sideways
+     where the phone allows it (an iPhone doesn't let a website turn its screen: there the button is OK). Turning the
+     phone closes it too. Every time the game opens upright, unless "Don't show this again" was ticked (on this phone). */
+  function rotNotice() {
+    const touch = !!(window.matchMedia && window.matchMedia('(hover: none) and (pointer: coarse)').matches);
+    const upright = window.innerHeight > window.innerWidth && window.innerWidth < 600;
+    if (!touch || !upright || Settings.data.rotNotice === false) return;
+    if (params.get('debug') === '1' && params.get('rotate') !== '1') return;      // (the tests: only when asked for)
+    $('rn-go').textContent = fsSupported ? 'Rotate' : 'OK';
+    $('rn-never').checked = false;
+    $('rotnotice').classList.remove('hidden');
+  }
+  function rotClose(go) {
+    if ($('rotnotice').classList.contains('hidden')) return;
+    $('rotnotice').classList.add('hidden');
+    if ($('rn-never').checked) { Settings.data.rotNotice = false; Settings.save(); }
+    if (go && fsSupported && !fsElement()) toggleFullscreen();
+  }
+  $('rn-go').addEventListener('click', function () { rotClose(true); });
+  $('rn-skip').addEventListener('click', function () { rotClose(false); });
+  window.addEventListener('resize', function () { if (window.innerWidth > window.innerHeight) rotClose(false); });
   $('fsn-go').addEventListener('click', function () { fsNoticeClose(true); });
   $('fsn-skip').addEventListener('click', function () { fsNoticeClose(false); });
   clickOutside($('fsnotice'), function (t) { return t === $('fsnotice'); }, function () { fsNoticeClose(null); });
@@ -355,6 +376,7 @@
     startAttract();
     show('home');
     Home.refresh();
+    askWhichSave();                        // (version 27: two careers or championships - asked on the menu)
     smoothTip();
     if (window.App) window.App.home();     // (version 21: a new version waiting - switch to it now, on the home screen)
   }
@@ -580,8 +602,9 @@
       });
       if (cal.length > shown) list.appendChild(el('div', 'citem more', '+' + (cal.length - shown) + ' more'));
     }
-    const note = el('p', 'cnote', 'Points for the top 10: 25, 18, 15, 12, 10, 8, 6, 4, 2, 1.');
-    note.append(el('br'), document.createTextNode('The same rivals race you all season.'));
+    // (version 27: the points on one line - on a phone the last one was left on a line of its own)
+    const note = el('p', 'cnote', 'Points for the top 10: ');
+    note.append(el('span', 'nw', '25, 18, 15, 12, 10, 8, 6, 4, 2, 1.'), el('br'), document.createTextNode('The same rivals race you all season.'));
     const change = el('button', 'btn small' + (cal.length ? '' : ' red'), cal.length ? 'Change tracks' : 'Choose the tracks');
     change.type = 'button';
     const y26 = el('button', 'btn small', '2026 calendar');
@@ -655,59 +678,21 @@
   if (!F1.isAILevel(ttOpts.aiLevel)) ttOpts.aiLevel = 'medium';
   ttOpts.aiCount = Math.max(0, Math.min(21, Math.round(Number(ttOpts.aiCount) || 0)));
   if (ttOpts.start !== 'garage') ttOpts.start = 'flying';
-  function showTTBoard(track) {
-    const body = $('tt-board');
-    body.innerHTML = '';
-    if (!track) {
-      const tr = el('tr'), td = el('td', 'empty', 'Choose a track to see your best laps on it');
-      td.colSpan = 5; tr.appendChild(td); body.appendChild(tr);
-      return;
-    }
-    if (track === 'random') {
-      const tr = el('tr'), td = el('td', 'empty', 'A random track: you find out which one when you start');
-      td.colSpan = 5; tr.appendChild(td); body.appendChild(tr);
-      return;
-    }
-    const list = window.TTBoard.list(track);
-    if (!list.length) {
-      const pb = window.PB.get(track);
-      const tr = el('tr'), td = el('td', 'empty', pb ? 'No time trial laps yet — your best lap here in other sessions is ' + F1.fmtLap(pb.t) : 'No laps yet — set the first time on this track');
-      td.colSpan = 5; tr.appendChild(td); body.appendChild(tr);
-      return;
-    }
-    list.forEach(function (e, i) {
-      const d = F1.driver(e.d) || F1.driver('NOR'), t = F1.team(d.team);
-      const tr = el('tr', i === 0 ? 'best' : '');
-      tr.appendChild(el('td', 'pos', String(i + 1)));
-      tr.appendChild(el('td', 'r', F1.fmtLap(e.t)));
-      tr.appendChild(el('td', 'r', i === 0 ? '' : '+' + (e.t - list[0].t).toFixed(3)));
-      const td = el('td', 'drv'), bar = el('span', 'bar');
-      bar.style.background = teamColor(t);
-      td.append(bar, document.createTextNode(d.name + ' · ' + t.name));
-      tr.appendChild(td);
-      tr.appendChild(el('td', 'r', new Date(e.at).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' })));
-      body.appendChild(tr);
-    });
-  }
   // (the track cards in the picker show your best time trial lap on each track, or if you have none there yet, your best
   // lap there in any other session: see trackCard)
   function ttPickTrack() { return { selected: ttOpts.track, surprise: true, tt: true, onPick: function (id) { ttOpts.track = id; ttTrackShown(); } }; }
   function ttTrackShown() {
     showTrackPick('tt', ttOpts.track, ttPickTrack());
-    showTTBoard(ttOpts.track);
     showLeaderboard();
     setStart('tt', !!ttOpts.track, 'Start', 'Choose a track');
   }
-  /* Version 21: the leaderboard tabs - Everyone, Friends (signed in, see account.js) and Your laps (this device). */
+  /* Version 21: the leaderboard tabs - Everyone and Friends (signed in, see account.js). (Version 27: the third tab, Your
+     laps - this device's 10 best - has gone.) */
   let lbTab = 'all';
   function showLeaderboard() {
     const tr = ttOpts.track, real = tr && tr !== 'random';
     document.querySelectorAll('#tt-lb-tabs button').forEach(function (b) { const on = b.dataset.v === lbTab; b.classList.toggle('on', on); b.setAttribute('aria-selected', on ? 'true' : 'false'); });
-    const mine = lbTab === 'mine';
-    $('tt-mine').classList.toggle('hidden', !mine);
-    $('tt-lb').classList.toggle('hidden', mine);
     $('tt-lb-note').textContent = ''; $('tt-lb-friends').textContent = '';
-    if (mine) { $('tt-lb-note').textContent = 'Your 10 best laps here, on this device'; return; }
     if (!real) { $('tt-lb').innerHTML = ''; $('tt-lb').dataset.track = ''; $('tt-lb').appendChild(el('p', 'lb-msg', tr ? 'A random track: its leaderboard shows when you know which one it is.' : 'Choose a track to see its leaderboard.')); return; }
     const best = window.TTBoard.list(tr)[0];
     window.Account.ttBoard({ track: tr, tab: lbTab, list: $('tt-lb'), note: $('tt-lb-note'), friendsNote: $('tt-lb-friends'), local: best ? { t: best.t, d: F1.seatOf(best.d) } : null });
@@ -724,14 +709,30 @@
       $('tt-ai-val').textContent = ttOpts.aiCount;
       $('tt-ai').style.setProperty('--p', (ttOpts.aiCount / 21 * 100) + '%');
       $('tt-ai-note').textContent = ttOpts.aiCount ? 'The rest of the field stays in the garages.' : 'None: a time trial, just you and your ghost.';
+      ttLinked();
     };
-    aiShown();
     $('tt-ai').oninput = function () { ttOpts.aiCount = Number(this.value); aiShown(); };
     segInit($('tt-level'), ttOpts.aiLevel, function (v) { ttOpts.aiLevel = v; });
     $('tt-coll').checked = ttOpts.collisions;
-    $('tt-coll').onchange = function () { ttOpts.collisions = this.checked; };
+    $('tt-coll').onchange = function () { ttOpts.collisions = this.checked; ttLinked(); };
     condInit('tt', ttOpts);
+    aiShown();
     show('tt');
+  }
+  /* Version 27: the switches that can't do anything are greyed out, with a word on why: with no AI cars the AI difficulty,
+     contact and drafting; with contact off drafting too (a tow only comes from a car you could hit). */
+  function ttLinked() {
+    const none = !ttOpts.aiCount, noTow = none || !ttOpts.collisions;
+    $('tt-level').classList.toggle('dim', none);
+    $('tt-level').querySelectorAll('button').forEach(function (b) { b.disabled = none; });
+    const dim = function (box, on, line) {
+      box.disabled = on;
+      const lab = box.closest('.tog');
+      lab.classList.toggle('dim', on);
+      lab.querySelector('.t > span').textContent = line;
+    };
+    dim($('tt-coll'), none, none ? 'No AI cars on track' : 'Turn it off to practise without contact');
+    dim($('tt-draft'), noTow, none ? 'No cars to follow' : noTow ? 'Only when cars can hit' : 'Slipstream on the straights');
   }
   let ttTrack = null;             // the track of the time trial on now (a restart keeps a surprise pick)
   function startTT(again) {
@@ -811,7 +812,65 @@
     net: function () { return ensureNet(); },
     nameChanged: function (n) { $('online-name').value = n; },
     // (version 26: the Time Trial leaderboard too - it waited for the connection or a sign-in and never redrew)
-    changed: function () { fitSetPages(); if ($('tt').classList.contains('active')) showLeaderboard(); }
+    changed: function () { fitSetPages(); if ($('tt').classList.contains('active')) showLeaderboard(); },
+    // version 27 (cloud save): settings from your account, shown at once (and in the Settings window if it is open)
+    settings: function () {
+      applyTextSize(); applyMenuColour(); syncColourBlind(); applyGraphics(); syncSoundUI();
+      if (window.TouchUI) window.TouchUI.refresh();
+      if (window.Pad) window.Pad.refresh();
+      if (!$('settings').classList.contains('hidden')) openSettings();
+    },
+    // version 27: a career, a championship or a season came from your account - the home screen says so
+    progress: function () { if (mode === 'menu') { Home.refresh(); updateSeasonButtons(); } },
+    // version 27: this device and your account each have a career (or championship) with races - which to keep
+    choose: function () { askWhichSave(); }
+  });
+  /* Version 27: a career, championship or online season being played now is not replaced by your account's copy under
+     it (cloud.js takes it at the next save). */
+  window.Cloud.inUse = function (k) {
+    const on = function (id) { return $(id).classList.contains('active'); };
+    if (k === 'cmode') return !!(mode !== 'menu' && gp && gp.champ && gp.champ.career) || on('cmode');
+    if (k === 'champ') return !!(mode !== 'menu' && gp && gp.champ && !gp.champ.career) || on('champ');
+    return mode === 'online';
+  };
+  /* Version 27 (cloud save): asked once, on the menu - this device and your account each have a career (or a
+     championship) with races in it. The one kept goes on, the other is replaced. */
+  function askWhichSave() {
+    const C = window.Cloud, x = C && C.pending[0];
+    if (!x || mode !== 'menu' || !$('twosaves').classList.contains('hidden')) return;
+    let lo = null, co = null;
+    try { lo = JSON.parse(x.L); co = JSON.parse(x.C); } catch (e) { return; }
+    if (!lo || !co) return;
+    const career = x.k === 'cmode';
+    const fill = function (pre, o) {
+      if (career) {
+        const t = F1.team(o.team), d = o.me && o.me.self ? o.me.name : (F1.driver(o.myId) || {}).name;
+        const races = (Array.isArray(o.hist) ? o.hist.length : 0) * (Number(o.rounds) || 0) + (o.c && Array.isArray(o.c.rounds) ? o.c.rounds.length : 0);
+        $(pre + '-what').textContent = (t ? t.name : 'Career') + (d ? ' \u00b7 ' + d : '');
+        $(pre + '-sub').textContent = 'Season ' + (o.season || 1) + ' \u00b7 ' + races + (races === 1 ? ' race' : ' races');
+      } else {
+        const n = o.rounds.length, of = o.calendar.length, next = !o.done && F1.TRACK_DEFS[o.calendar[n]];
+        $(pre + '-what').textContent = n + ' of ' + of + ' races done';
+        $(pre + '-sub').textContent = o.done ? 'Season over' : next ? 'Next: ' + next.name : '';
+      }
+    };
+    $('ts-title').textContent = career ? 'You have two careers' : 'You have two championships';
+    $('ts-text').textContent = 'One on this device and one in your account. Which do you want to keep? The other one is replaced.';
+    fill('ts-here', lo); fill('ts-acct', co);
+    $('twosaves').dataset.k = x.k;
+    $('twosaves').classList.remove('hidden');
+  }
+  ['here', 'acct'].forEach(function (w) {
+    $('ts-' + w).addEventListener('click', function () {
+      const k = $('twosaves').dataset.k;
+      $('twosaves').classList.add('hidden');
+      if (!k || !window.Cloud) return;
+      window.Cloud.choose(k, w === 'here' ? 'here' : 'account').then(function () {
+        if (mode === 'menu') { Home.refresh(); updateSeasonButtons(); }
+        toast(w === 'here' ? 'Kept: the one on this device' : 'Kept: the one from your account');
+        askWhichSave();
+      });
+    });
   });
   // the sign-in status on the home screen: opens Settings, Account
   $('home-acct').addEventListener('click', function () { window.Account.ensure(); openSettings(); $('set-tab-account').click(); });
@@ -855,7 +914,7 @@
       lapOptions($('gp-' + k), 1, 3, gpOpts[k], 'Skip');
       $('gp-' + k).onchange = function () { gpOpts[k] = Number(this.value); };
     });
-    lapOptions($('gp-quali'), 1, 5, gpOpts.qualiLaps, 'None (random grid)');
+    lapOptions($('gp-quali'), 1, 5, gpOpts.qualiLaps, 'Random grid');
     lapOptions($('gp-race'), 1, MAX_RACE_LAPS, gpOpts.raceLaps);
     reverseInit('gp', gpOpts);
     condInit('gp', gpOpts);
@@ -974,7 +1033,12 @@
         return c && c.v === 1 && Array.isArray(c.calendar) && Array.isArray(c.rounds) ? c : null;
       } catch (e) { return null; }
     },
-    save: function (c) { try { window.localStorage.setItem('topdowngp.champ', JSON.stringify(c)); } catch (e) { /* ignore */ } }
+    // (version 27, for the cloud save: an id kept for good - two copies of the same season, see cloud.js - and when)
+    save: function (c) {
+      if (!c.id) { let was = null; try { was = JSON.parse(window.localStorage.getItem('topdowngp.champ') || 'null'); } catch (e) { /* ignore */ } c.id = was && was.id ? was.id : Math.random().toString(36).slice(2, 12); }
+      c.at = Date.now();
+      try { window.localStorage.setItem('topdowngp.champ', JSON.stringify(c)); } catch (e) { /* ignore */ }
+    }
   };
 
   /* The calendar: picked in the track picker, several tracks in race order (the 2026 or 2027 calendar in one click). */
@@ -995,7 +1059,7 @@
       lapOptions($('champ-' + k), 1, 3, champOpts[k], 'Skip');
       $('champ-' + k).onchange = function () { champOpts[k] = Number(this.value); };
     });
-    lapOptions($('champ-quali'), 1, 5, champOpts.qualiLaps, 'None (random grid)');
+    lapOptions($('champ-quali'), 1, 5, champOpts.qualiLaps, 'Random grid');
     lapOptions($('champ-race'), 1, MAX_RACE_LAPS, champOpts.raceLaps);
     reverseInit('champ', champOpts);
     condInit('champ', champOpts);
@@ -1029,7 +1093,7 @@
     const c = { v: 1, opts: { driverId: o.driverId, aiCount: o.aiCount, aiLevel: o.aiLevel, p1: o.p1, p2: o.p2, p3: o.p3, qualiLaps: o.qualiLaps, raceLaps: o.raceLaps,
       reverseGrid: !!o.reverseGrid && o.qualiLaps > 0, drafting: o.drafting !== false, tyres: o.tyres !== false, weather: o.weather !== false,
       teamPace: o.teamPace === true, damage: o.damage === true },
-      calendar: o.calendar.slice(), aiDrivers: shuffled(pool).slice(0, o.aiCount), rounds: [], done: false };
+      calendar: o.calendar.slice(), aiDrivers: shuffled(pool).slice(0, o.aiCount), rounds: [], done: false, id: Math.random().toString(36).slice(2, 12) };
     Champ.save(c);
     startRound(c);
   }
@@ -1491,6 +1555,7 @@
     if (t === 'stats') requestAnimationFrame(fitTrackNames);      // (version 26)
     const sc = $('career').querySelector('.career-wrap:not(.hidden)');
     if (sc) sc.scrollTop = 0;
+    $('career').scrollTop = 0;                     // (version 27: on a phone the whole window scrolls - each tab opens at its top)
   }
   document.querySelectorAll('#career-tabs button').forEach(function (b) {
     b.addEventListener('click', function () { showCareerTab(b.dataset.v); });
@@ -2160,6 +2225,9 @@
     // (version 22: nothing above Resume, except online: the session keeps running there)
     $('pause-note').textContent = mode === 'online' ? 'The session keeps running while this menu is open.' : '';
     $('pause-quit').textContent = mode === 'online' ? 'Leave the room' : mode === 'tt' ? 'Quit time trial' : mode === 'daily' ? 'Quit this attempt' : 'Quit to menu';
+    // (version 27: on a phone the buttons go two to a row - one left on its own takes the whole row)
+    const half = ['pause-settings', 'pause-fs', 'pause-restart', 'pause-end'].map($).filter(function (b) { return getComputedStyle(b).display !== 'none'; });
+    half.forEach(function (b, i) { b.classList.toggle('wide', half.length % 2 === 1 && i === half.length - 1); });
     Input.active = false;
   }
   /* Back to the game. Offline sessions count down 3-2-1 first (still frozen) so you can see where you are;
@@ -2357,8 +2425,29 @@
   });
 
   // ------------------------------------------------------------- online
+  /* Version 27: the online connection's own script (socket.io) always comes from the game's server, never from the copy
+     kept for playing offline - with no connection (or the server still waking up) it isn't there. The online screen
+     then says so and the game tries again every few seconds (it said nothing and the buttons did nothing). */
+  let ioTry = null;
+  function ioMissing() {
+    if (typeof window.io === 'function') return false;
+    $('online-error').textContent = 'Can’t reach the game’s server. Check your internet connection: trying again…';
+    if (!ioTry) {
+      ioTry = setTimeout(function () { ioTry = null; if (!net && $('online').classList.contains('active')) ensureNet(); }, 4000);
+      const sc = document.createElement('script');
+      sc.src = '/socket.io/socket.io.js?t=' + Date.now();
+      sc.onload = function () {
+        if (typeof window.io !== 'function' || net) return;
+        if ($('online').classList.contains('active')) { $('online-error').textContent = ''; ensureNet(); showFinder(finder.open); }
+      };
+      sc.onerror = function () { sc.remove(); };
+      document.body.appendChild(sc);
+    }
+    return true;
+  }
   function ensureNet() {
     if (net) return net;
+    if (ioMissing()) return null;
     const socket = window.io({ transports: ['websocket', 'polling'], tryAllTransports: true });
     net = { socket: socket, ping: null, jitWorst: 0, id: function () { return socket.id; }, emit: function () { socket.emit.apply(socket, arguments); } };
     socket.on('room', onRoom);
@@ -2408,6 +2497,7 @@
       socket.emit('lat', { p: net.ping || 0, j: net.jitWorst || 0 }, function () { net.ping = Math.round(performance.now() - t0); });
       net.jitWorst = 0;
     }, 2000);
+    if (window.Account && window.Account.hello) window.Account.hello();     // (signed in: friends see you online)
     return net;
   }
 
@@ -2454,6 +2544,7 @@
   }
   $('online-create').addEventListener('click', function () {
     const n = ensureNet();
+    if (!n) return;                      // (no connection: the screen says so)
     $('online-error').textContent = '';
     const nm = playerName();
     if (nm === null) return;
@@ -2464,6 +2555,7 @@
   });
   function joinCode() {
     const n = ensureNet();
+    if (!n) return;
     const code = $('online-code').value.trim().toUpperCase();
     if (code.length !== 4) { $('online-error').textContent = 'Room codes have 4 characters'; return; }
     $('online-error').textContent = '';
@@ -2524,7 +2616,9 @@
   }
   function findRooms() {
     if (!$('online').classList.contains('active')) { clearInterval(finder.timer); finder.timer = null; return; }
-    ensureNet().socket.emit('listRooms', function (res) {
+    const n = ensureNet();
+    if (!n) return;
+    n.socket.emit('listRooms', function (res) {
       if (res && res.ok) renderRooms(res.rooms || []);
       else if (finder.open && !finder.retry) finder.retry = setTimeout(function () { finder.retry = null; findRooms(); }, 600);   // (asked too soon)
     });
@@ -2579,6 +2673,7 @@
     if (!sv) { rejoinFriendSeason(); return; }
     openOnline();
     const n = ensureNet();
+    if (!n) return;
     $('online-error').textContent = 'Opening your season…';
     const nm = playerName();
     if (nm === null) return;
@@ -2595,6 +2690,7 @@
     if (!fr) { updateSeasonButtons(); return; }
     openOnline(fr.code);
     const n = ensureNet();
+    if (!n) return;
     $('online-error').textContent = 'Joining the season…';
     const nm = playerName();
     if (nm === null) return;
@@ -2622,6 +2718,7 @@
       text: 'The championship ends for everyone and can\'t be continued. Results so far are not kept.',
       onYes: function () {
         const n = ensureNet();
+        if (!n) { toast('Can’t reach the game’s server: try again when you’re online'); return; }
         n.socket.emit('endSeason', { code: sv.code, key: sv.key });
         OnlineSeason.clear();
         updateSeasonButtons();
@@ -2773,7 +2870,7 @@
     fillSelect($('set-track'), [['random', 'Surprise me']].concat(Object.keys(F1.TRACK_DEFS).map(function (id) { return [id, F1.TRACK_DEFS[id].name]; })), s.track);
     if (!champ) showLobbyTrack(s.track, isHost);
     ['p1', 'p2', 'p3'].forEach(function (k) { fillSelect($('set-' + k), [[0, 'Skip'], [1, '1 lap'], [2, '2 laps'], [3, '3 laps']], s[k] || 0); });
-    fillSelect($('set-quali'), [[0, 'None (random grid)'], [1, '1 lap'], [2, '2 laps'], [3, '3 laps'], [4, '4 laps'], [5, '5 laps']], s.qualiLaps);
+    fillSelect($('set-quali'), [[0, 'Random grid'], [1, '1 lap'], [2, '2 laps'], [3, '3 laps'], [4, '4 laps'], [5, '5 laps']], s.qualiLaps);
     const raceOpts = []; for (let i = 1; i <= MAX_RACE_LAPS; i++) raceOpts.push([i, i + (i === 1 ? ' lap' : ' laps')]);
     fillSelect($('set-race'), raceOpts, Math.min(MAX_RACE_LAPS, s.raceLaps));
     $('set-reverse').value = s.reverseGrid && s.qualiLaps > 0 ? '1' : '0';
@@ -2968,7 +3065,7 @@
     m.results.forEach(function (r) { if (r.best !== null && (fastest === null || r.best < fastest)) fastest = r.best; });
     const tyres = race && m.results.some(function (r) { return !!r.tyres; });
     // (version 21: the columns of the pictures - a race: place, places gained, driver and team, time, best lap, tyres, points)
-    const cols = [['Pos', 'pos'], race ? ['', 'chg'] : null, ['Driver', ''], [race ? 'Time' : 'Gap', 'r'], ['Best lap', 'r'], race ? null : ['Laps', 'r'],
+    const cols = [['Pos', 'pos'], race ? ['', 'chg'] : null, ['Driver', ''], [race ? 'Time' : 'Gap', 'r'], ['Best lap', race ? 'r best-col' : 'r'], race ? null : ['Laps', 'r laps-col'],
       tyres ? ['Tyres', 'ty-col'] : null, revGrid ? ['Starts', 'r'] : null, race ? ['Points', 'r pts-col'] : null].filter(Boolean);
     const head = $('results-head');
     head.innerHTML = '';
@@ -2994,8 +3091,8 @@
       const gapTd = el('td', 'r', r.gap);
       if (r.pen) gapTd.appendChild(el('span', 'pen', '+' + r.pen + 's pen'));
       tr.appendChild(gapTd);
-      tr.appendChild(el('td', 'r' + (r.best !== null && r.best === fastest && race ? ' purple' : ''), r.best !== null ? F1.fmtLap(r.best) : '—'));
-      if (!race) tr.appendChild(el('td', 'r', String(r.laps)));
+      tr.appendChild(el('td', 'r' + (race ? ' best-col' : '') + (r.best !== null && r.best === fastest && race ? ' purple' : ''), r.best !== null ? F1.fmtLap(r.best) : '—'));
+      if (!race) tr.appendChild(el('td', 'r laps-col', String(r.laps)));
       if (tyres) {
         const tyTd = el('td', 'ty-col');
         (r.tyres || '').split('').forEach(function (k) {
@@ -3323,7 +3420,10 @@
     const soft = !touch && !perf.autoSoft && graphicsChip() === false;
     if (Settings.data.graphics !== 'auto' || (touch ? R.lite : !rainy && !soft)) { perf.t = 0; perf.slow = 0; return; }
     perf.t += raw;
-    if (raw > 0.022) perf.slow += raw;
+    // (version 27: a phone held to a steady 30 pictures a second - battery saver, or Low Power Mode on an iPhone - with
+    //  the game's own work done in good time is not too slow: Low graphics can't make it smoother, so it stays as it is)
+    const capped = pace.beat > 0.031 && pace.beat < 0.036 && work < 0.008;
+    if (raw > (capped ? pace.beat * 1.5 : 0.022)) perf.slow += raw;
     if (perf.t < 6) return;                            // (about 6 seconds of steady trouble, not a brief stutter)
     if (perf.slow / perf.t > 0.45) {
       if (touch) {
@@ -3569,16 +3669,18 @@
   }
   graphicsChip();
   goHome();
+  rotNotice();                             // (version 27: a phone held upright - best played sideways)
   window.Account.start();
   setTimeout(startNotes, 1500);
   /* What's new (version 20): once after each update, on the home screen, for players who had played before (a new
      player just starts). The lines are this version's main changes. */
   const WHATS_NEW = [
-    '<b>Specials:</b> three tracks of our own: <b>Yawn</b> (two long straights), <b>The Dam</b> (a jump, floodgates, a Wall of Death and more) and <b>Zirkel</b> (a perfect circle)',
-    '<b>Finished, then quit or restart?</b> Your race now counts: the others finish in a moment',
-    '<b>Heavy rain:</b> a new weather panel shows how hard it rains and how wet the track is',
-    '<b>Tidier everywhere:</b> nothing cut off or on top of something else on phones, and no old New tags',
-    '<b>Daily challenges:</b> one clock and your best today on screen, and the leaderboards show your laps straight away'
+    '<b>Slipstream makes sense:</b> you only get a tow from a car you could hit. None in qualifying, and none in Time Trial &amp; Practice with contact off, where the AI cars are now see-through',
+    '<b>Your best lap is your own speed:</b> a lap with a tow no longer counts as your best lap, and saved best laps that had one were taken out',
+    '<b>Online:</b> no more jumping back after a connection hiccup, and a touch in practice no longer makes your car jump',
+    '<b>Time Trial leaderboard:</b> wide enough again for every name and gap; switches that can do nothing are greyed out',
+    '<b>Everything that is yours goes with your account:</b> signed in, your career, championship, online seasons and settings now come back on any device too',
+    '<b>Phones:</b> tidier screens upright and sideways, a closer camera, and the results show every driver\u2019s name again'
   ];
   function whatsNew() {
     const KEY = 'topdowngp.seenVersion';
@@ -3593,7 +3695,7 @@
     const done = function () { try { window.localStorage.setItem(KEY, F1.VERSION); } catch (e) { /* ignore */ } };
     if (!played) { done(); return; }
     // (only on the home screen: if a game or another menu is up, ask again a little later)
-    if (mode !== 'menu' || !$('home').classList.contains('active') || $('overlay').classList.contains('hidden')) { setTimeout(whatsNew, 3000); return; }
+    if (mode !== 'menu' || !$('home').classList.contains('active') || $('overlay').classList.contains('hidden') || !$('rotnotice').classList.contains('hidden')) { setTimeout(whatsNew, 3000); return; }
     $('wn-title').textContent = 'Version ' + F1.VERSION;
     $('wn-list').innerHTML = WHATS_NEW.map(function (t) { return '<li>' + t + '</li>'; }).join('');
     $('whatsnew').classList.remove('hidden');
@@ -3670,8 +3772,19 @@
               }
               if (n) toast('Your saved laps were checked for the track limits: ' + n + (n === 1 ? ' lap was' : ' laps were') + ' taken out, as ' +
                 (n === 1 ? 'it' : 'they') + ' broke the rule or had no replay to check ' + (n === 1 ? 'it' : 'them') + ' with', 6000);
-              if (changed && window.Cloud && window.Cloud.on()) window.Cloud.sync('check');      // (off the leaderboards, and on your other devices)
-              if (r || back || changed) window.Account.pushStats(true);
+              // version 27: then, once, best laps with a tow (slipstream) - your best lap is your own speed now
+              window.LapCheck27.run(function (r27) {
+                const t = r27 ? r27.out : 0, changed27 = changed || t > 0;
+                if (t) {
+                  window.PB.load();
+                  if (window.TTBoard) window.TTBoard.data = null;
+                  setTimeout(function () {
+                    toast('A lap with a tow (slipstream) no longer counts as your best lap: ' + t + (t === 1 ? ' of your best laps was' : ' of your best laps were') + ' taken out', 6000);
+                  }, n ? 6500 : 0);
+                }
+                if (changed27 && window.Cloud && window.Cloud.on()) window.Cloud.sync('check');      // (off the leaderboards, and on your other devices)
+                if (r || back || changed27) window.Account.pushStats(true);
+              });
             });
           });
         });

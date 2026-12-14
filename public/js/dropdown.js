@@ -145,6 +145,7 @@
   function syncOther(sel, dd) {
     const i = idx(sel), o = sel.options[i], n = sel.options.length;
     dd.text.textContent = o ? o.textContent : '';
+    dd.text.classList.toggle('long', !!o && o.textContent.length > 8);     // (version 27: "Random grid" - smaller, two lines if need be)
     dd.wrap.classList.toggle('disabled', sel.disabled);
     if (dd.kind === 'step') {
       dd.minus.disabled = sel.disabled || i <= 0;

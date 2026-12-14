@@ -742,6 +742,14 @@
     }
     return f;
   };
+  /* Version 27: is this car in a tow right now - the moment the SLIPSTREAM sign is on (at least 2.5% less drag, above
+     120 km/h, not in the pit lane). A lap with any such moment never becomes your best lap. */
+  F1.towed = function (c) {
+    return (c.tow || 1) < 0.975 && c.vx * c.vx + c.vy * c.vy > 1111.1 && !c.inPit;
+  };
+  /* Version 27: which bit of a car's flags (online snapshots) says it may open DRS in zone z. Zones 0 and 1: 8 and 16, as
+     before; a third zone or more: bits clear of the others (it was 32 and 64 - "finished" and "out"). */
+  F1.drsBit = function (z) { return z < 2 ? 8 << z : 1 << (16 + z); };
 
   // ---------------------------------------------------------------- tyres
   /* Soft, medium and hard for the dry; intermediate (green) and full wet (blue) for the rain.
@@ -2063,7 +2071,9 @@
         continue;
       }
       c.dirty = this.collisions ? F1.dirtyAir(c, cars, L) : 1;
-      c.tow = this.drafting ? F1.slipstream(c, cars, L) : 1;
+      // (version 27: a tow only from a car you could hit, as with dirty air - none in qualifying, or in Time Trial &
+      //  Practice with "Cars can hit each other" off, where the other cars are see-through)
+      c.tow = this.drafting && this.collisions ? F1.slipstream(c, cars, L) : 1;
       c.locked = this.phase === 'countdown' || !!c.pitStop || !!c.boxPush;      // (held still while the tyres are changed, or wheeled into the box)
       if (c.isAI || c.held) c.input = c.pitPlan && c.pitPlan.entered ? aiPitDrive(c, this) : c.held && this.type !== 'race' ? HOLD_STOP : F1.aiDrive(c, this);
       else if (c.pitPlan && c.pitPlan.entered) c.input = aiPitDrive(c, this);   // a player's pit stop: the car drives itself
@@ -2586,6 +2596,47 @@
   };
   /* A lap's replay (g.p: x, y, heading, 20 times a second): a cut in it that counts, as above? (The laps kept aside
      by version 18's check are checked again with this, and those that pass come back: backup.js.) */
+  /* Version 27: did the lap in this replay (g.p: x, y, angle 20 times a second) get a tow? On its own a car can't cover
+     more ground in a few seconds than full power allows against the whole drag of the air (DRS open in a DRS zone, the
+     hills, thin air); behind another car it can. Returns the most ground (m) the lap gained over that limit, over any
+     stretch of up to 3 s above 162 km/h - left out: the Dam's crosswind (it pushes the car) and its jump (the car is in
+     the air), the pit lane and off the track. Laps on their own stay under about 0.2 m (rounding); a tow worth a tenth
+     gives well over F1.TOW_CHECK. (Tested on about 7,900 laps on every track, see the version 27 notes.) */
+  F1.TOW_CHECK = 0.4;
+  F1.replayTow = function (T, g) {
+    const p = g.p, n = Math.floor(p.length / 3), dt = 0.05, L = T.length, Q = {}, SUB = 4, VMIN = 45, W = 60;
+    const I = new Int32Array(n), ok = new Uint8Array(n), v = new Float64Array(n), DR = new Float64Array(n), HA = new Float64Array(n);
+    let hint = -1;
+    for (let k = 0; k < n; k++) {
+      const x = p[3 * k], y = p[3 * k + 1], a = p[3 * k + 2];
+      F1.queryTrack(T, x, y, hint, Q, a);
+      hint = Q.idx; I[k] = Q.idx;
+      let good = Q.dist < T.hw + 0.5;
+      if (good && T.wind && F1.inZone(T.wind, Q.s, L)) good = false;
+      if (good && T.jump) { const d = wrapD(Q.s - T.jump.s, L); if (d > -15 && d < 95) good = false; }
+      ok[k] = good ? 1 : 0;
+      DR[k] = P.DRAG * (T.drsZone && T.drsZone[Q.idx] >= 0 ? P.DRS_DRAG : 1) * T.airDrag / CAR.MASS;
+      if (T.gr) { const gh = T.gr[Q.idx] * Math.cos(a - T.hd[Q.idx]); HA[k] = -GRAV * gh / Math.sqrt(1 + gh * gh); }
+    }
+    for (let k = 2; k < n - 2; k++) v[k] = Math.hypot(p[3 * k + 6] - p[3 * k - 6], p[3 * k + 7] - p[3 * k - 5]) / (4 * dt);
+    let most = 0;
+    for (let k0 = 2; k0 < n - 3; k0++) {
+      if (!ok[k0] || v[k0] < VMIN) continue;
+      let vb = v[k0], dB = 0, dM = 0;
+      for (let k = k0; k < Math.min(n - 1, k0 + W); k++) {
+        if (!ok[k] || !ok[k + 1]) break;
+        const hillF = T.gr ? Math.max(1, F1.hillGrip(T, I[k], vb)) : 1, h = dt / SUB;
+        for (let j = 0; j < SUB; j++) {
+          const tr = Math.min(P.TRACT_MAX, P.TRACT0 + P.TRACT_K * vb * vb * T.airDown) * hillF;
+          const vn = vb + (Math.min(P.POWER / (CAR.MASS * Math.max(vb, 4)), tr) - DR[k] * vb * vb - P.ROLL + HA[k]) * h;
+          dB += (vb + vn) / 2 * h; vb = vn;
+        }
+        dM += Math.hypot(p[3 * k + 3] - p[3 * k], p[3 * k + 4] - p[3 * k + 1]);
+        if (dM - dB > most) most = dM - dB;
+      }
+    }
+    return most;
+  };
   F1.replayCut = function (T, g) {
     const p = g.p, n = Math.floor(p.length / 3), dt = 0.05, L = T.length, Q = {}, c = { inPit: false, seg: 0 };
     let hint = -1, prevS = null, rd = 0, off = null;

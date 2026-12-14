@@ -170,7 +170,7 @@ function newRoom(code, hostId) {
     state: 'lobby',
     open: false,                     // open: listed with its code under Find a room, anyone can join; else the code only
     session: null,
-    carOf: new Map(), ownerOf: new Map(), inputQ: new Map(), lastIn: new Map(), ack: new Map(), lastSeq: new Map(),
+    carOf: new Map(), ownerOf: new Map(), inputQ: new Map(), lastIn: new Map(), ack: new Map(), lastSeq: new Map(), inSync: new Map(),
     qualiOrder: null, weekendAI: null, stages: null, stageIdx: 0, stage: null, timer: null, lastResults: null,
     // this weekend's track (settings.track can be 'random': "Surprise me", picked when the weekend starts)
     weekendTrack: null, surprise: false, lastSurprise: null,
@@ -469,7 +469,7 @@ function hostBack(room, p) {
     const id = room.awayCar, c = id !== null ? room.session.byId[id] : null;
     if (c && !c.out) {
       room.carOf.set(p.id, id); room.ownerOf.set(id, p.id);
-      room.inputQ.set(id, []); room.ack.set(id, 0); room.lastSeq.set(id, 0); room.lastIn.set(id, F1.NEUTRAL);
+      freshInput(room, id);
     }
     room.awayCar = null;
     room.resumeAt = Date.now() + RESUME_MS;
@@ -560,6 +560,7 @@ function startSession(room, stage) {
   room.lastIn = new Map();
   room.ack = new Map();
   room.lastSeq = new Map();
+  room.inSync = new Map();
   room.tyrePick = new Map();
   room.awayCar = null;
   room.resumeAt = 0;
@@ -587,7 +588,7 @@ function snapshot(room, keepFx) {
       (c.gar ? 2048 : 0) | (c.gar && c.gar.k === 'park' ? 4096 : 0) | (c.inPit ? 8192 : 0) |    // in the garage (or rolling in / out), parked, in the pit lane
       (!c.isAI && c.pitPlan && c.pitPlan.entered ? 16384 : 0) |       // a player's pit stop: the car drives itself through the pits
       (c.dmg & 2 ? 32768 : 0) | (c.blue ? 65536 : 0) | (c.dmg & 1 ? 131072 : 0);   // (a broken front wing: the right / left side - 25; blue flags)
-    for (let z = 0; z < c.drsElig.length; z++) if (c.drsElig[z]) flags |= 8 << z;
+    for (let z = 0; z < c.drsElig.length; z++) if (c.drsElig[z]) flags |= F1.drsBit(z);    // (version 27: zone 3+ clear of other bits)
     const row = [c.id, r2(c.x), r2(c.y), r4(c.a), r2(c.vx), r2(c.vy), r3(c.w), r3(c.delta), flags, room.ack.get(c.id) || 0];
     if (c.air > 0) row.push(r3(c.air), r3(c.airT));                 // (version 26, The Dam: in the air off the jump - how long still)
     cars.push(row);
@@ -679,6 +680,51 @@ function onSessionEnd(room) {
   broadcastRoom(room);
 }
 
+/* Version 27: a player's driving input for tick T. Each input has a number (seq: one a tick of the player's own game);
+   the server keeps a fixed offset between its ticks and those numbers (tick T takes input T - off), set a couple of
+   ticks behind the first input, so a little unevenness on the way doesn't leave it short.
+   - No input for this tick yet (a hiccup on the way): the car carries on with the last one, and when the late inputs
+     come, the ones for ticks already run are left out (a one-off press in them - reset, out of the garage - is kept
+     for the next tick). Nothing shifts in time, so the player's game, which predicts the car, only has to make up the
+     small difference. (Before: the late inputs were used afterwards, a tick late each, and when too many had piled up
+     they were thrown away - the car jumped back up to about 10 m at speed.)
+   - Inputs well ahead for a while (the player's game a little quicker than the server): one is left out now and then.
+   - Far behind (a hidden tab, a long freeze): it starts again from the input that is there. */
+const IN_BUF = 2, IN_LATE = 30, IN_AHEAD = 4;
+function nextInput(room, carId, q, T) {
+  let sy = room.inSync.get(carId);
+  if (!sy) { sy = { off: null, carry: 0, ahead: 0 }; room.inSync.set(carId, sy); }
+  if (sy.off === null) {
+    if (!q.length) return room.lastIn.get(carId) || F1.NEUTRAL;
+    sy.off = T - (q[0].seq - IN_BUF);
+  }
+  if (q.length && T - sy.off - q[0].seq > IN_LATE) sy.off = T - q[0].seq;
+  const want = T - sy.off;
+  let inp = null;
+  while (q.length && q[0].seq <= want) {
+    const x = q.shift();
+    room.lastIn.set(carId, { throttle: x.throttle, brake: x.brake, steer: x.steer, drs: x.drs, reset: false });
+    if (x.seq === want) inp = x;
+    else sy.carry |= (x.reset ? 2 : 0) | (x.garageOut ? 4 : 0);
+  }
+  if (!inp) inp = room.lastIn.get(carId) || F1.NEUTRAL;
+  // what the player's game is told (with every snapshot): the car is at input number "want" now - with that input or,
+  // short of it, the last one again. Its game then replays only its inputs after that one on top (it used to be told
+  // the last input used: after a hiccup it replayed inputs for ticks already run, and the car jumped ahead, then back)
+  room.ack.set(carId, want);
+  if (sy.carry) {
+    inp = Object.assign({}, inp, { reset: !!(inp.reset || (sy.carry & 2)), garageOut: !!(inp.garageOut || (sy.carry & 4)) });
+    sy.carry = 0;
+  }
+  if (q.length > IN_BUF + IN_AHEAD) { if (++sy.ahead >= 30) { sy.ahead = 0; sy.off--; } } else sy.ahead = 0;
+  return inp;
+}
+/* A player's car gets its inputs afresh (a new session, back in after a dropped connection, the host back). */
+function freshInput(room, carId) {
+  room.inputQ.set(carId, []); room.ack.set(carId, 0); room.lastSeq.set(carId, 0); room.lastIn.set(carId, F1.NEUTRAL);
+  room.inSync.delete(carId);
+}
+
 function tickRoom(room) {
   const S = room.session;
   if (!S || S.phase === 'done') return;
@@ -687,20 +733,8 @@ function tickRoom(room) {
     if (Date.now() < room.resumeAt) return;            // 3-2-1 after the host came back
     room.resumeAt = 0;
   }
-  const inputs = {};
-  room.inputQ.forEach(function (q, carId) {
-    let inp = room.lastIn.get(carId) || F1.NEUTRAL;
-    if (q.length > 0) {
-      if (q.length > 6) {
-        const dropped = q.splice(0, q.length - 3);
-        room.ack.set(carId, dropped[dropped.length - 1].seq);
-      }
-      inp = q.shift();
-      room.ack.set(carId, inp.seq);
-      room.lastIn.set(carId, { throttle: inp.throttle, brake: inp.brake, steer: inp.steer, drs: inp.drs, reset: false });
-    }
-    inputs[carId] = inp;
-  });
+  const inputs = {}, T = S.tick + 1;                    // (the tick about to be run)
+  room.inputQ.forEach(function (q, carId) { inputs[carId] = nextInput(room, carId, q, T); });
   S.step(inputs);
   const evs = S.drainEvents().filter(function (e) { return e.k !== 'end'; });
   if (evs.length) io.to(room.code).emit('ev', evs);
@@ -747,7 +781,7 @@ function holdPlayer(socket, reason) {
   if (!c || c.out || c.finished) return false;
   socket.leave(code);
   socket.data.room = null;
-  room.players.delete(socket.id); room.carOf.delete(socket.id); room.ownerOf.delete(carId); room.inputQ.delete(carId);
+  room.players.delete(socket.id); room.carOf.delete(socket.id); room.ownerOf.delete(carId); room.inputQ.delete(carId); room.inSync.delete(carId);
   if (room.held && room.held.has(p.token)) clearTimeout(room.held.get(p.token).timer);
   room.held = room.held || new Map();
   const h = { p: p, carId: carId, session: room.session, timer: null };
@@ -796,7 +830,7 @@ function rejoinHeld(socket, room, token) {
   if (c && !c.out) {
     S.hold(h.carId, false);
     room.carOf.set(socket.id, h.carId); room.ownerOf.set(h.carId, socket.id);
-    room.inputQ.set(h.carId, []); room.ack.set(h.carId, 0); room.lastSeq.set(h.carId, 0); room.lastIn.set(h.carId, F1.NEUTRAL);
+    freshInput(room, h.carId);
   }
   broadcastRoom(room);
   broadcastSeason(room);
@@ -827,7 +861,7 @@ function leaveRoom(socket) {
     if (carId !== undefined) {
       room.carOf.delete(socket.id); room.ownerOf.delete(carId);
       room.awayCar = carId;
-      room.inputQ.set(carId, []); room.lastIn.set(carId, F1.NEUTRAL);
+      room.inputQ.set(carId, []); room.lastIn.set(carId, F1.NEUTRAL); room.inSync.delete(carId);
     }
     if (room.timer) { clearTimeout(room.timer); room.timer = null; }
     room.resumeAt = 0;
@@ -835,7 +869,7 @@ function leaveRoom(socket) {
   } else if (carId !== undefined && room.session) {
     room.session.retire(carId, 'left');
     room.carOf.delete(socket.id);
-    room.inputQ.delete(carId);
+    room.inputQ.delete(carId); room.inSync.delete(carId);
     room.ownerOf.delete(carId);
   }
   if (room.players.size === 0 && !(room.held && room.held.size)) {
