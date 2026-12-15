@@ -18,7 +18,11 @@
     // shadows, parapets and rooftop units
     grassM: '#357a3c', tree3: '#18442a', treeShade: 'rgba(4,18,8,0.42)', gravelEdge: '#a68f62', gravelRake: 'rgba(118,96,60,0.20)',
     standShade: 'rgba(0,0,0,0.30)', standFrame: '#8e949c', standSeat: '#2d5aa6', standAisle: '#c9ced4', standRoof: '#e9edf1', standRoofLine: 'rgba(0,0,0,0.16)',
-    bldShade: 'rgba(0,0,0,0.30)', bldRim: 'rgba(255,255,255,0.13)', bldUnit: '#62676f'
+    bldShade: 'rgba(0,0,0,0.30)', bldRim: 'rgba(255,255,255,0.13)', bldUnit: '#62676f',
+    // (version 29) tarmac run-off: a little lighter than the track; the barriers' kinds
+    runoffTar: '#70757d', water: '#2f6d98', waterHi: 'rgba(255,255,255,0.08)', shore: '#cbbd94',
+    tyreWall: '#1d1e21', tyreRim: '#45474c', tyreBelt: '#d8dde2', tyreBelt2: '#c8342c',
+    wallShade: '#8d9196', wallTop: '#d5d8db', fence: 'rgba(30,34,40,0.75)', tecA: '#2556a8', tecB: '#cf3a30'
   };
   /* Night races: everything away from the floodlit track is dark. */
   const COL_NIGHT = Object.assign({}, COL, {
@@ -28,7 +32,10 @@
     city: '#0c0d11', runoffSt: '#4b4f56', bld: ['#17191e', '#1c1f25', '#22252c'], roof: 'rgba(255,255,255,0.035)',
     grassM: '#20442a', tree3: '#0a1a11', treeShade: 'rgba(0,0,0,0.38)', gravelEdge: '#857452', gravelRake: 'rgba(70,58,38,0.22)',
     standShade: 'rgba(0,0,0,0.4)', standFrame: '#454b53', standSeat: '#1d3a6e', standAisle: '#6b7178', standRoof: '#9aa1a9', standRoofLine: 'rgba(0,0,0,0.2)',
-    bldShade: 'rgba(0,0,0,0.4)', bldRim: 'rgba(255,255,255,0.05)', bldUnit: '#2b2f36'
+    bldShade: 'rgba(0,0,0,0.4)', bldRim: 'rgba(255,255,255,0.05)', bldUnit: '#2b2f36',
+    runoffTar: '#50545b', water: '#0e2436', waterHi: 'rgba(255,255,255,0.04)', shore: '#3b3829',
+    tyreWall: '#121315', tyreRim: '#2a2c30', tyreBelt: '#9aa0a6', tyreBelt2: '#8a2620',
+    wallShade: '#4e5258', wallTop: '#8a8f95', fence: 'rgba(0,0,0,0.6)', tecA: '#183a75', tecB: '#8e2821'
   });
   /* Version 26, the Dam: a canyon in the desert - sandstone instead of the forest, dusty run-off, a few shrubs. */
   const COL_DESERT = Object.assign({}, COL, {
@@ -36,6 +43,115 @@
     grassA: '#c8a97b', grassB: '#c2a274', gravel: '#a98d63', gravelDot: '#8f7552',
     grassM: '#bd9d70', tree3: '#6d6b3f', treeShade: 'rgba(60,40,20,0.3)', gravelEdge: '#8f7552', gravelRake: 'rgba(90,70,40,0.18)'
   });
+
+  /* ---- Version 29: each track's own look. ground - what lies beyond the barriers: 'park' (as before: grass and
+     woods), 'pine' (a dark forest, mostly conifers), 'fields' (farmland, a few trees), 'dry' (sunburnt grass, scattered
+     trees and shrubs), 'tropical' (lush, with palms), 'dunes' (pale sand, dune grass, a few pines), 'desert' (sand, a
+     few palms and shrubs). crowd: the colours in the grandstands. Street circuits keep their buildings (palms: some
+     along the streets). Trees: [kind, share] - 0 and 1 broad-leaved (two greens), 2 conifer, 3 palm, 4 shrub. */
+  const THEMES = {
+    australia: { ground: 'park', water: [{ inside: true, margin: 34 }] }, china: { ground: 'park' },
+    suzuka: { ground: 'park', wheel: [0.02, 95] },
+    bahrain: { ground: 'desert' }, bahrainouter: { ground: 'desert' }, jeddah: { palms: true, water: [{ west: true, margin: 40, boats: 4 }] },
+    miami: { palms: true }, montreal: { ground: 'park', water: [{ inside: true, margin: 26 }] },
+    monaco: { water: [{ inside: false, s: [[0.6, 0.84]], margin: 12, max: 420, boats: 46 }], tunnel: [0.467, 0.563] }, barcelona: { ground: 'dry' },
+    redbullring: { ground: 'pine', crowd: 'orange' }, silverstone: { ground: 'fields' }, spa: { ground: 'pine' },
+    hungaroring: { ground: 'dry' }, zandvoort: { ground: 'dunes', crowd: 'orange' },
+    monza: { ground: 'park', crowd: 'red', banking: [0.15, 0.24, 48] },
+    madring: {}, baku: { water: [{ inside: false, s: [[0.86, 1], [0, 0.08]], margin: 90, boats: 6 }] }, singapore: { palms: true },
+    austin: { ground: 'dry', tower: [0.8, 62] }, mexico: { ground: 'dry', stadium: [0.855, 0.93] },
+    interlagos: { ground: 'park' }, lasvegas: { palms: true }, lusail: { ground: 'desert' },
+    abudhabi: { ground: 'desert', water: [{ inside: true, s: [[0.78, 0.97]], margin: 26, max: 230, boats: 22 }], hotel: 0.86 },
+    imola: { ground: 'park', crowd: 'red' }, paulricard: { ground: 'dry', stripes: true }, portimao: { ground: 'dry' },
+    istanbul: { ground: 'dry' }, sochi: {}, mugello: { ground: 'park', crowd: 'red' }, nurburgring: { ground: 'pine' },
+    hockenheim: { ground: 'pine' }, sepang: { ground: 'tropical' }, magnycours: { ground: 'fields' }, kyalami: { ground: 'dry' },
+    jacarepagua: { ground: 'tropical' }, watkinsglen: { ground: 'pine' }
+  };
+  const GROUNDS = {
+    park: { skip: 0.18, mix: [[0, 0.39], [1, 0.39], [2, 0.22]] },
+    pine: { skip: 0.06, mix: [[2, 0.7], [0, 0.15], [1, 0.15]],
+      day: { forest: '#10301d', tree3: '#143d26' }, night: { forest: '#08140d' } },
+    fields: { skip: 0.87, mix: [[0, 0.5], [1, 0.5]], fields: ['#7c9a4c', '#9ea35a', '#6b8f43', '#b6ae68', '#86a050'],
+      day: { forest: '#7a9a4b' }, night: { forest: '#1d2a17' } },
+    dry: { skip: 0.5, mix: [[0, 0.3], [1, 0.25], [4, 0.45]], blot: ['rgba(214,196,120,0.16)', 'rgba(60,50,10,0.14)'],
+      day: { forest: '#6d7641', tree1: '#4c672e', tree2: '#5b7736', shrub: '#77773f', grassA: '#4f8a40', grassM: '#46803a' },
+      night: { forest: '#1b1e10', shrub: '#2b2c18' } },
+    tropical: { skip: 0.1, mix: [[0, 0.35], [1, 0.35], [3, 0.3]],
+      day: { forest: '#163f25', tree1: '#1e5c34', tree2: '#2a7340', palm: '#3f8a3e' }, night: { forest: '#0a1a10', palm: '#1d3a20' } },
+    dunes: { skip: 0.3, mix: [[4, 0.78], [2, 0.22]], small: true, blot: ['rgba(255,250,225,0.22)', 'rgba(120,100,60,0.12)'],
+      day: { forest: '#cdbf95', tree3: '#3d5c37', shrub: '#8fa862', treeShade: 'rgba(90,70,40,0.25)' }, night: { forest: '#3b3527', shrub: '#3c4a2a' } },
+    desert: { skip: 0.9, mix: [[4, 0.7], [3, 0.3]], small: true, ripples: true, blot: ['rgba(255,240,200,0.2)', 'rgba(110,80,40,0.14)'],
+      day: { forest: '#cfb384', grassA: '#c8ab7a', grassM: '#c0a272', gravel: '#ad9065', gravelEdge: '#917856', gravelRake: 'rgba(110,85,50,0.2)',
+        palm: '#4f7a35', shrub: '#8b8550', treeShade: 'rgba(90,60,25,0.28)' },
+      night: { forest: '#3a2f20', grassA: '#5e4f37', grassM: '#564933', gravel: '#6a5a40', gravelEdge: '#54472f', palm: '#2c4220', shrub: '#4a4630' } }
+  };
+  const CROWDS = {
+    orange: ['#ff7a00', '#ff8c1a', '#f26a00', '#ffa040', '#ff7a00', '#ff8c1a', '#f26a00', '#ffffff', '#1f3d8c'],
+    red: ['#d40000', '#e82020', '#b80000', '#d40000', '#e82020', '#b80000', '#ffd700', '#ffffff', '#1b7a2e'],
+    mixed: ['#d62b2b', '#2c5ab0', '#f4f4f4', '#ffb300', '#1f8a3a', '#ff7a00', '#7a3cc8', '#111111']
+  };
+  /* The colours for track T: night, the Dam's desert, or the day's - then its ground's own. */
+  function paletteFor(T) {
+    const base = T.night ? COL_NIGHT : T.scene === 'dam' ? COL_DESERT : COL;
+    const th = THEMES[T.id] || {}, gr = GROUNDS[th.ground];
+    const pal = Object.assign({ palm: '#3f7a3a', shrub: '#6f7a40' }, base);
+    if (gr) Object.assign(pal, T.night ? Object.assign({}, gr.day, gr.night) : gr.day || {});
+    return pal;
+  }
+
+  /* Version 29: the closed lines round the parts of a grid (W x H points, h metres apart, from x0, y0) where V <= 0,
+     traced square by square (marching squares) - each a list [x0, y0, x1, y1, ...], then smoothed (Taubin: no
+     shrinking) with points about 3 m apart. */
+  function isoLoops(V, W, H, x0, y0, h, iters) {
+    const pt = function (e) {
+      const k = e >> 1, k2 = (e & 1) ? k + W : k + 1, a = V[k], b = V[k2], t = a / (a - b);
+      const ax = x0 + (k % W) * h, ay = y0 + Math.floor(k / W) * h, bx = x0 + (k2 % W) * h, by = y0 + Math.floor(k2 / W) * h;
+      return [ax + (bx - ax) * t, ay + (by - ay) * t];
+    };
+    const next = new Map();
+    for (let cy = 0; cy < H - 1; cy++) for (let cx = 0; cx < W - 1; cx++) {
+      const k0 = cy * W + cx, k1 = k0 + 1, k2 = k0 + W + 1, k3 = k0 + W;
+      const c = (V[k0] <= 0 ? 1 : 0) | (V[k1] <= 0 ? 2 : 0) | (V[k2] <= 0 ? 4 : 0) | (V[k3] <= 0 ? 8 : 0);
+      if (c === 0 || c === 15) continue;
+      const E = [2 * k0, 2 * k1 + 1, 2 * k3, 2 * k0 + 1];
+      if (c === 5 || c === 10) {
+        const mid = (V[k0] + V[k1] + V[k2] + V[k3]) / 4 <= 0;
+        if (c === 5) { if (mid) { next.set(E[0], E[1]); next.set(E[2], E[3]); } else { next.set(E[0], E[3]); next.set(E[2], E[1]); } }
+        else if (mid) { next.set(E[3], E[0]); next.set(E[1], E[2]); } else { next.set(E[1], E[0]); next.set(E[3], E[2]); }
+        continue;
+      }
+      let ex = -1, en = -1;
+      for (let q = 0; q < 4; q++) { const a = (c >> q) & 1, b = (c >> ((q + 1) & 3)) & 1; if (a && !b) ex = E[q]; else if (!a && b) en = E[q]; }
+      next.set(ex, en);
+    }
+    const out = [], seen = new Set();
+    next.forEach(function (to, from) {
+      if (seen.has(from)) return;
+      const p = [];
+      let e = from;
+      while (e !== undefined && !seen.has(e)) { seen.add(e); const q = pt(e); p.push(q[0], q[1]); e = next.get(e); }
+      if (p.length < 12) return;
+      // smoothed: resampled every ~3 m, then Taubin passes
+      const n0 = p.length / 2, rs = [];
+      for (let a = 0; a < n0; a++) {
+        const b = (a + 1) % n0, ax = p[2 * a], ay = p[2 * a + 1], bx = p[2 * b], by = p[2 * b + 1], l = Math.hypot(bx - ax, by - ay), m = Math.max(1, Math.round(l / 3));
+        for (let q = 0; q < m; q++) rs.push(ax + (bx - ax) * q / m, ay + (by - ay) * q / m);
+      }
+      let P = Float64Array.from(rs), Q = new Float64Array(rs.length);
+      const n = rs.length / 2;
+      for (let it = 0; it < (iters || 30) * 2; it++) {
+        const k = it % 2 ? -0.53 : 0.5;
+        for (let a = 0; a < n; a++) {
+          const pa = (a - 1 + n) % n, na = (a + 1) % n;
+          Q[2 * a] = P[2 * a] + k * ((P[2 * pa] + P[2 * na]) / 2 - P[2 * a]);
+          Q[2 * a + 1] = P[2 * a + 1] + k * ((P[2 * pa + 1] + P[2 * na + 1]) / 2 - P[2 * a + 1]);
+        }
+        const t = P; P = Q; Q = t;
+      }
+      out.push(P);
+    });
+    return out;
+  }
 
   const NEON = ['#ff3fa4', '#3fe0ff', '#a66bff', '#ffb03f'];
   let lampSprite = null;
@@ -196,7 +312,7 @@
 
     // ground: concrete apron around the lanes, paddock behind the garages, the pit road itself
     pit.apron = strip(S1, S2, konst(P.wallOff + 0.3), konst(P.garFront + 0.2), 4);
-    pit.ground = strip(P.gA - 10, P.gB + 10, konst(P.garBack - 0.5), konst(P.garBack + 28), 6);
+    pit.ground = strip(P.gA - 10, P.gB + 10, konst(P.garBack - 0.5), konst(P.garBack + (P.paddock === false ? 2 : 28)), 6);   // (version 29: no paddock where there is no room)
     pit.road = strip(S0, S3, inner, outer, 2);
     let run = false;
     // pit wall between the track and the pit lane
@@ -255,7 +371,8 @@
       });
       const a = pt(g1 + 0.4, P.garFront), b = pt(g1 + 0.4, P.garBack);
       if (k > 0) { pit.dividers.moveTo(a.x, a.y); pit.dividers.lineTo(b.x, b.y); }
-      // paddock: motorhome and two trucks behind the garage
+      // paddock: motorhome and two trucks behind the garage (version 29: none at Monaco - no room for them)
+      if (P.paddock === false) return;
       pit.paddock.push({ color: col, kind: 'home', q: quad(g0 + 1.6, g1 - 1.6, P.garBack + 4.5, P.garBack + 13.5), roof: quad(g0 + 2.6, g1 - 2.6, P.garBack + 5.5, P.garBack + 12.5) });
       [P.garBack + 17, P.garBack + 21.6].forEach(function (dd, q) {
         const t0 = g0 + 2 + q * 2.5;
@@ -309,32 +426,17 @@
     if (this.tracks[T.id]) return this.tracks[T.id];
     const N = T.n, X = T.x, Y = T.y, NX = T.nx, NY = T.ny, hw = T.hw;
     const G = { chunks: [], trees: new Map(), deco: [] };
-    const PAL = T.night ? COL_NIGHT : T.scene === 'dam' ? COL_DESERT : COL;
+    const PAL = paletteFor(T), TH = THEMES[T.id] || {}, GR = GROUNDS[TH.ground] || GROUNDS.park;     // (version 29: its own look)
     G.pal = PAL;
     const CH = 40;
     function off(i, d) { return [X[i] + NX[i] * d, Y[i] + NY[i] * d]; }
-    // how far the run-off reaches from the centre line at each sample, on each side: the run-off is a line as wide as
-    // the barrier distance (rounded to a metre) with round ends, so next to a wider part it reaches a bit further (but
-    // never past the halfway line to another part of the track that comes close: see sideWalls in tracks.js)
-    const edgeOf = function (W, Lim) {
-      const RW = new Float32Array(N), E = new Float32Array(N), J = Math.ceil(T.maxWall / T.ds) + 1;
-      for (let i = 0; i < N; i++) RW[i] = Math.round(W[i]);
-      for (let i = 0; i < N; i++) {
-        let e = RW[i];
-        for (let j = -J; j <= J; j++) {
-          const w = RW[(i + j + N) % N], d = Math.abs(j) * T.ds;
-          if (w > e && d < w) e = Math.max(e, Math.sqrt(w * w - d * d));
-        }
-        E[i] = Math.min(e, Math.max(W[i], Lim[i]));
-      }
-      return E;
-    };
-    const edgeN = edgeOf(T.wallN, T.limN), edgeP = edgeOf(T.wallP, T.limP);
-    const edgeAt = function (i, side) { return side < 0 ? edgeN[i] : edgeP[i]; };
     const wallS = function (i, side) { return side < 0 ? T.wallN[i] : T.wallP[i]; };
+    // (version 29: how far a point's own ground reaches - the barrier, or where another part's ground begins)
+    const reachS = function (i, side) { return side < 0 ? T.reachN[i] : T.reachP[i]; };
+    const gravS = function (i, side) { return side < 0 ? T.gravN[i] : T.gravP[i]; };
     for (let c0 = 0; c0 < N; c0 += CH) {
       const c1 = Math.min(N, c0 + CH);
-      const ch = { center: new Path2D(), edges: new Path2D(), kerbR: new Path2D(), kerbAll: new Path2D(), gravel: new Path2D(),
+      const ch = { center: new Path2D(), edges: new Path2D(), kerbR: new Path2D(), kerbAll: new Path2D(), gravel: new Path2D(), tarmac: new Path2D(),
         gravelEdge: new Path2D(), rake: new Path2D(),
         narrowFill: new Path2D(), narrowLine: new Path2D(), cx: 0, cy: 0, r: 0, c0: c0, c1: c1, pudL: [], k: G.chunks.length };
       const HWE = T.hwE;
@@ -347,37 +449,39 @@
       ch.cx = sx / (c1 - c0 + 1); ch.cy = sy / (c1 - c0 + 1);
       for (let k = c0; k <= c1; k++) { const i = k % N; ch.r = Math.max(ch.r, Math.hypot(X[i] - ch.cx, Y[i] - ch.cy)); }
       ch.r += T.maxWall + 6;
-      // night races: floodlights behind the barriers on both sides, every 44 m
-      if (T.night) {
-        ch.lamps = [];
-        for (let k = c0; k < c1; k++) {
-          if (k % 22) continue;
-          const i = k % N, side = (k / 22) % 2 ? 1 : -1, d = side * (wallS(i, side) + 2.2);
-          ch.lamps.push([X[i] + NX[i] * d, Y[i] + NY[i] * d]);
-        }
-      }
-      // the barrier along the edge of the run-off: a grey (armco) line outside a coloured one, both sides
-      // (at the edge of the run-off as drawn: where its width changes, the wider part's round edge reaches a little
-      // further along, see edgeAt)
-      ch.armcoLine = new Path2D(); ch.barrierLine = new Path2D();
-      for (const side of [-1, 1]) {
-        for (let k = c0; k <= c1; k++) {
-          const i = k % N, w = edgeAt(i, side), a = off(i, side * (w + 0.9)), b = off(i, side * (w + 0.3));
-          if (k === c0) { ch.armcoLine.moveTo(a[0], a[1]); ch.barrierLine.moveTo(b[0], b[1]); }
-          else { ch.armcoLine.lineTo(a[0], a[1]); ch.barrierLine.lineTo(b[0], b[1]); }
-        }
-      }
-      // the run-off (grass) as one outline: out to the edge on one side, back along the other. On the inside of a bend
-      // tighter than the run-off is wide, the edge is kept short of the bend's centre (the outline would fold over
-      // itself there); the parts of the track either side of the bend cover that ground anyway.
+      if (T.night) ch.lamps = [];
+      // (version 29) the run-off: out to the barrier along each point's sideways line, in triangles each turned the same
+      // way round (on the inside of a bend the lines cross; turned alike, overlapping triangles still fill)
       ch.grass = new Path2D();
-      const edgeOff = function (i, side) {
-        const k = T.curv[i], inner = k !== 0 && Math.sign(k) === -side;
-        return inner ? Math.min(edgeAt(i, side), 0.9 / Math.abs(k)) : edgeAt(i, side);
+      const tri = function (ax, ay, bx, by, cx, cy) {
+        if ((bx - ax) * (cy - ay) - (by - ay) * (cx - ax) < 0) { const tx = bx, ty = by; bx = cx; by = cy; cx = tx; cy = ty; }
+        ch.grass.moveTo(ax, ay); ch.grass.lineTo(bx, by); ch.grass.lineTo(cx, cy); ch.grass.closePath();
       };
-      for (let k = c0; k <= c1; k++) { const i = k % N, a = off(i, edgeOff(i, 1)); if (k === c0) ch.grass.moveTo(a[0], a[1]); else ch.grass.lineTo(a[0], a[1]); }
-      for (let k = c1; k >= c0; k--) { const i = k % N, a = off(i, -edgeOff(i, -1)); ch.grass.lineTo(a[0], a[1]); }
-      ch.grass.closePath();
+      for (const side of [-1, 1]) {
+        // (one outline - out along the centre line, back along the edge - unless the lines out to the edge cross,
+        // as on the inside of a tight bend: then triangles, so it still fills; one outline is far quicker to fill)
+        const E = [];
+        let folded = false;
+        for (let k = c0; k <= c1; k++) { const i = k % N; E.push(off(i, side * (side < 0 ? T.fillN[i] : T.fillP[i]))); }
+        for (let k = c0; k < c1 && !folded; k++) {
+          const i = k % N, j = (k + 1) % N, a = E[k - c0], b = E[k - c0 + 1];
+          // (the edge runs the same way as the centre line, and the two lines out don't cross)
+          if ((b[0] - a[0]) * (X[j] - X[i]) + (b[1] - a[1]) * (Y[j] - Y[i]) <= 0) folded = true;
+          const cr1 = (X[j] - X[i]) * (a[1] - Y[i]) - (Y[j] - Y[i]) * (a[0] - X[i]), cr2 = (X[j] - X[i]) * (b[1] - Y[i]) - (Y[j] - Y[i]) * (b[0] - X[i]);
+          if (Math.sign(cr1) !== side || Math.sign(cr2) !== side) folded = true;
+        }
+        if (!folded) {
+          for (let k = c0; k <= c1; k++) { const i = k % N; if (k === c0) ch.grass.moveTo(X[i], Y[i]); else ch.grass.lineTo(X[i], Y[i]); }
+          for (let k = c1; k >= c0; k--) { const e = E[k - c0]; ch.grass.lineTo(e[0], e[1]); }
+          ch.grass.closePath();
+          continue;
+        }
+        for (let k = c0; k < c1; k++) {
+          const i = k % N, j = (k + 1) % N, a = E[k - c0], b = E[k - c0 + 1];
+          tri(X[i], Y[i], X[j], Y[j], b[0], b[1]);
+          tri(X[i], Y[i], b[0], b[1], a[0], a[1]);
+        }
+      }
       // white edge lines (closer together where the track narrows)
       for (const side of [-1, 1]) {
         for (let k = c0; k <= c1; k++) {
@@ -399,22 +503,24 @@
       // kerbs + gravel quads
       for (let k = c0; k < c1; k++) {
         const i = k % N, j = (k + 1) % N;
-        if (T.kerb[i] && T.kerb[j]) {
+        // (version 29: each side's kerb on its own - on the inside at the apex, on the outside at the exit)
+        const red = k % 2 === 0;
+        for (const side of [-1, 1]) {
+          const bit = side < 0 ? 1 : 2;
+          if (!(T.kerb[i] & bit) || !(T.kerb[j] & bit)) continue;
           // the whole kerb is filled white, then the red blocks (every other one) go on top: no seams between blocks
-          const red = k % 2 === 0;
-          for (const side of [-1, 1]) {
-            const a = off(i, side * (HWE[i] - 0.2)), b = off(j, side * (HWE[j] - 0.2)), c = off(j, side * (HWE[j] + T.kerbW)), d = off(i, side * (HWE[i] + T.kerbW));
-            for (const pth of red ? [ch.kerbR, ch.kerbAll] : [ch.kerbAll]) { pth.moveTo(a[0], a[1]); pth.lineTo(b[0], b[1]); pth.lineTo(c[0], c[1]); pth.lineTo(d[0], d[1]); pth.closePath(); }
-          }
+          const a = off(i, side * (HWE[i] - 0.2)), b = off(j, side * (HWE[j] - 0.2)), c = off(j, side * (HWE[j] + T.kerbW)), d = off(i, side * (HWE[i] + T.kerbW));
+          for (const pth of red ? [ch.kerbR, ch.kerbAll] : [ch.kerbAll]) { pth.moveTo(a[0], a[1]); pth.lineTo(b[0], b[1]); pth.lineTo(c[0], c[1]); pth.lineTo(d[0], d[1]); pth.closePath(); }
         }
         for (const side of [-1, 1]) {
           const bit = side < 0 ? 1 : 2;
           if ((T.gravel[i] & bit) && (T.gravel[j] & bit)) {
-            const w1 = wallS(i, side) - 1.2, w2 = wallS(j, side) - 1.2;
+            // (version 29: as far out as the bed goes - gravel, or a tarmac run-off)
+            const w1 = gravS(i, side), w2 = gravS(j, side);
             // starts just under the track edge (the kerbs are drawn on top), so no grass shows next to the kerbs or the track
-            const g0 = hw - 0.25;
+            const g0 = hw - 0.25, pth = (T.tarmac[i] & bit) ? ch.tarmac : ch.gravel;
             const a = off(i, side * g0), b = off(j, side * g0), c = off(j, side * w2), d = off(i, side * w1);
-            ch.gravel.moveTo(a[0], a[1]); ch.gravel.lineTo(b[0], b[1]); ch.gravel.lineTo(c[0], c[1]); ch.gravel.lineTo(d[0], d[1]); ch.gravel.closePath();
+            pth.moveTo(a[0], a[1]); pth.lineTo(b[0], b[1]); pth.lineTo(c[0], c[1]); pth.lineTo(d[0], d[1]); pth.closePath();
           }
         }
       }
@@ -424,7 +530,7 @@
         const lineAt = function (path, dOf) {
           let on = false;
           for (let k = c0; k <= c1; k++) {
-            const i = k % N, j = (k + 1) % N, g = (T.gravel[i] & bit) && (k === c1 || (T.gravel[j] & bit));
+            const i = k % N, j = (k + 1) % N, g = (T.gravel[i] & bit) && !(T.tarmac[i] & bit) && (k === c1 || ((T.gravel[j] & bit) && !(T.tarmac[j] & bit)));
             if (!g) { on = false; continue; }
             const d = dOf(i);
             if (d === null) { on = false; continue; }
@@ -432,9 +538,9 @@
             if (on) path.lineTo(a[0], a[1]); else { path.moveTo(a[0], a[1]); on = true; }
           }
         };
-        lineAt(ch.gravelEdge, function (i) { return wallS(i, side) - 1.2; });
+        lineAt(ch.gravelEdge, function (i) { return gravS(i, side); });
         for (let r = 0; r < 8; r++) {
-          lineAt(ch.rake, function (i) { const d = hw + T.kerbW + 1.6 + r * 1.7; return d < wallS(i, side) - 2.4 ? d : null; });
+          lineAt(ch.rake, function (i) { const d = hw + T.kerbW + 1.6 + r * 1.7; return d < gravS(i, side) - 1.2 ? d : null; });
         }
       }
       // where water collects in heavy rain (near the edges)
@@ -446,6 +552,117 @@
       }
       G.chunks.push(ch);
     }
+
+    // (version 29) the barriers: the lines round the edge of the run-off and between parts of the track (tracks.js
+    // buildBarriers), each piece in the section of the track it belongs to (so only those in view are drawn), and of
+    // its kind: concrete walls with a debris fence on the street circuits; on the others a metal rail, a tyre wall
+    // behind the gravel (or tarmac) beds, and red and blue impact barriers where cars arrive fastest - at the end of the
+    // long straights before the slow corners. A barrier round the edge is drawn half its width further out: its inner
+    // face is where the cars hit it. Night races: floodlights behind the barriers round the edge, every 44 m.
+    const KINDS = ['bRail', 'bTyre', 'bWall', 'bTec'], HALF = [0.45, 0.75, 0.4, 0.6];
+    G.chunks.forEach(function (ch) { KINDS.forEach(function (k) { ch[k] = new Path2D(); }); ch.bTyreF = new Path2D(); ch.bFence = new Path2D(); });
+    // where the impact barriers go: the outside of a corner at the end of a straight of 300 m or more, if it is a
+    // slow one, from 60 m before it to its middle (bits per side as the kerbs: 1 the - side, 2 the + side)
+    const tec = new Uint8Array(N), CL = T.cornerList || [];
+    CL.forEach(function (c, k) {
+      const prev = CL[(k - 1 + CL.length) % CL.length], run = F1.wrapS(c.s0 - prev.s1, T.length);
+      if (T.street || run < 300 || c.r > 40 || Math.abs(c.turn) < 50) return;
+      const bit = c.sign > 0 ? 1 : 2;
+      for (let s = c.s0 - 60; s <= (c.s0 + c.s1) / 2; s += T.ds) tec[F1.idxAt(T, s)] |= bit;
+    });
+    const kindOf = function (ln, q) {
+      if (T.street) return 2;
+      if (!ln.loop) return 0;
+      const o = ln.o[q], bit = ln.sd[q] < 0 ? 1 : 2;
+      if (tec[o] & bit) return 3;
+      for (let m = -8; m <= 8; m += 2) if (T.gravel[(o + m + N) % N] & bit) return 1;
+      return 0;
+    };
+    (T.barriers || []).forEach(function (ln) {
+      const p = ln.p, n = p.length / 2, CHn = G.chunks.length;
+      const kind = new Uint8Array(n);
+      for (let a = 0; a < n; a++) kind[a] = kindOf(ln, a);
+      // (no bits of another kind shorter than 6 m)
+      for (let a = 0; a < n; a++) {
+        if (kind[a] === kind[(a - 1 + n) % n]) continue;
+        let len = 1;
+        while (len < 5 && kind[(a + len) % n] === kind[a]) len++;
+        if (len < 5) for (let m = 0; m < len; m++) kind[(a + m) % n] = kind[(a - 1 + n) % n];
+      }
+      // outwards: to the right of the way a line round the edge runs (the run-off is on its left)
+      const ox = new Float64Array(n), oy = new Float64Array(n);
+      for (let a = 0; a < n; a++) {
+        const pa = ln.loop ? (a - 1 + n) % n : Math.max(0, a - 1), na = ln.loop ? (a + 1) % n : Math.min(n - 1, a + 1);
+        const dx = p[2 * na] - p[2 * pa], dy = p[2 * na + 1] - p[2 * pa + 1], l = Math.hypot(dx, dy) || 1;
+        ox[a] = dy / l; oy[a] = -dx / l;
+      }
+      const at = function (a, k, d) { const h = ln.loop ? HALF[k] + d : d; return [p[2 * a] + ox[a] * h, p[2 * a + 1] + oy[a] * h]; };
+      const last = ln.loop ? n : n - 1;
+      let cur = -1, ck = -1, run = 0;
+      for (let a = 0; a <= last; a++) {
+        const q = a % n, c = Math.min(CHn - 1, Math.floor(ln.o[q] / CH)), k = kind[q];
+        const ch = G.chunks[c];
+        if (c !== cur || k !== ck || a === 0) {
+          const from = a > 0 ? (a - 1) % n : q, kk = a > 0 && k !== ck ? k : k;
+          const s0 = at(from, kk, 0);
+          ch[KINDS[kk]].moveTo(s0[0], s0[1]);
+          if (kk === 1) { const f = at(from, kk, -0.62); ch.bTyreF.moveTo(f[0], f[1]); }
+          if (kk === 2) { const f = at(from, kk, ln.loop ? 0.62 : 0); ch.bFence.moveTo(f[0], f[1]); }
+          cur = c; ck = k;
+        }
+        const pt = at(q, k, 0);
+        ch[KINDS[k]].lineTo(pt[0], pt[1]);
+        if (k === 1) { const f = at(q, k, -0.62); ch.bTyreF.lineTo(f[0], f[1]); }
+        if (k === 2 && ln.loop) { const f = at(q, k, 0.62); ch.bFence.lineTo(f[0], f[1]); }
+        if (T.night && ln.loop && a < n) {
+          run += a ? Math.hypot(p[2 * q] - p[2 * ((a - 1 + n) % n)], p[2 * q + 1] - p[2 * ((a - 1 + n) % n) + 1]) : 0;
+          if (run >= 44) { run = 0; ch.lamps.push([p[2 * q] + ox[q] * 2.6, p[2 * q + 1] + oy[q] * 2.6]); }
+        }
+      }
+      // the free end of a barrier between two parts of the track: a bundle of tyres
+      if (!ln.loop) {
+        for (const e of [0, n - 1]) {
+          const ch = G.chunks[Math.min(CHn - 1, Math.floor(ln.o[e] / CH))];
+          let bd = Infinity;
+          (T.barriers || []).forEach(function (l2) { if (!l2.loop) return; for (let m = 0; m < l2.p.length; m += 6) bd = Math.min(bd, Math.hypot(l2.p[m] - p[2 * e], l2.p[m + 1] - p[2 * e + 1])); });
+          if (bd > 4) { ch.bTyre.moveTo(p[2 * e] + 0.9, p[2 * e + 1]); ch.bTyre.arc(p[2 * e], p[2 * e + 1], 0.9, 0, TAU); }
+        }
+      }
+    });
+    // (version 29) brake boards: 150, 100 and 50 m before the slow corners at the end of the longer straights, on the
+    // outside; marshal posts: behind the barrier on the outside of the corners
+    G.boards = []; G.marshals = [];
+    const outsideAt = function (x, y) {
+      // (beyond the barrier on that side of the nearest point of the track)
+      let best = Infinity, bi = -1;
+      for (let i = 0; i < N; i += 2) { const d = (X[i] - x) * (X[i] - x) + (Y[i] - y) * (Y[i] - y); if (d < best) { best = d; bi = i; } }
+      const side = (x - X[bi]) * NX[bi] + (y - Y[bi]) * NY[bi] > 0 ? 1 : -1;
+      return Math.sqrt(best) > wallS(bi, side) + 1.5;
+    };
+    CL.forEach(function (c, k) {
+      const prev = CL[(k - 1 + CL.length) % CL.length], run = F1.wrapS(c.s0 - prev.s1, T.length);
+      const out = c.sign > 0 ? -1 : 1;
+      if (run >= 260 && c.r < 70 && Math.abs(c.turn) >= 40) {
+        [150, 100, 50].forEach(function (m, q) {
+          const s = c.s0 - m, i = F1.idxAt(T, s), d = out * (T.hwE[i] + (T.kerb[i] & (out < 0 ? 1 : 2) ? T.kerbW : 0) + (T.street ? 0.9 : 2.2));
+          if (!T.street && Math.abs(d) > wallS(i, out) - 1) return;
+          const pt = F1.trackPoint(T, s, d);
+          G.boards.push({ x: pt.x, y: pt.y, a: T.hd[i], n: 3 - q });
+        });
+      }
+      if (!T.street && Math.abs(c.turn) >= 30) {
+        const i = F1.idxAt(T, (c.s0 + c.s1) / 2), d = out * (wallS(i, out) + 4.5), pt = F1.trackPoint(T, (c.s0 + c.s1) / 2, d);
+        if (outsideAt(pt.x, pt.y)) G.marshals.push({ x: pt.x, y: pt.y, a: T.hd[i] });
+      }
+    });
+
+    // (and the little patches of ground left inside the run-off: grass too)
+    (T.runoffPatches || []).forEach(function (pt) {
+      const ch = G.chunks[Math.min(G.chunks.length - 1, Math.floor(pt.o / CH))], p = pt.p;
+      ch.grass.moveTo(p[0], p[1]);
+      for (let a = 2; a < p.length; a += 2) ch.grass.lineTo(p[a], p[a + 1]);
+      ch.grass.closePath();
+    });
 
     // a bridge (Suzuka): the upper road over the crossing, drawn after the cars underneath it
     if (T.bridge) {
@@ -521,47 +738,6 @@
 
     // (version 26) the Dam's scenery first: the stands and the shrubs keep off its water
     if (T.scene === 'dam') G.dam = buildDamScene(T);
-    // grandstands opposite the pits
-    const rand = F1.rng(T.n * 7 + 3);
-    function block(s0, s1, d0, d1, color, stripe) {
-      const pts = [F1.trackPoint(T, s0, d0), F1.trackPoint(T, s1, d0), F1.trackPoint(T, s1, d1), F1.trackPoint(T, s0, d1)];
-      if (G.dam && pts.some(function (p) { return G.dam.wet(p.x, p.y); })) return;      // (not on the water)
-      G.deco.push({ pts: pts, color: color, stripe: stripe });
-    }
-    const standSide = T.pit ? -T.pit.side : -T.poleSide;
-    const wall0 = (standSide > 0 ? T.wallP : T.wallN)[0];
-    /* Each stand as deep as there is room for (14 m, else 10 or 7), or left out: not where a bend would squeeze it
-       into a wedge or a triangle (the inside of a corner), nor where another part of the track's grass would cover
-       most of it (stands are painted first, the grass and the gravel over them). */
-    const standFits = function (s0, d0, d1) {
-      const q = [F1.trackPoint(T, s0, d0), F1.trackPoint(T, s0 + 56, d0), F1.trackPoint(T, s0 + 56, d1), F1.trackPoint(T, s0, d1)];
-      let area = 0, sg = 0;
-      for (let i = 0; i < 4; i++) {
-        const a = q[i], b = q[(i + 1) % 4], c = q[(i + 2) % 4];
-        area += a.x * b.y - b.x * a.y;
-        const cr = Math.sign((b.x - a.x) * (c.y - b.y) - (b.y - a.y) * (c.x - b.x));
-        if (sg === 0) sg = cr; else if (cr !== sg) return false;
-      }
-      if (Math.abs(area) / 2 < 0.6 * 56 * Math.abs(d1 - d0)) return false;
-      const sm = ((s0 + 28) % T.length + T.length) % T.length;
-      for (let k = 0; k < 4; k++) {
-        const p = q[k];
-        for (let i = 0; i < N; i += 2) {
-          let ds = Math.abs(i * T.ds - sm); if (ds > T.length / 2) ds = T.length - ds;
-          if (ds < 150) continue;
-          if (Math.hypot(X[i] - p.x, Y[i] - p.y) < T.wall[i] - 2) return false;
-        }
-      }
-      return true;
-    };
-    for (let s = -300; s < 200; s += 64) {
-      for (const depth of [14, 10, 7]) {
-        const d0 = standSide * (wall0 + 5), d1 = standSide * (wall0 + 5 + depth);
-        if (standFits(s, d0, d1)) { block(s, s + 56, d0, d1, '#2d4f8c', '#e8e8e8'); break; }
-      }
-    }
-
-    G.stand = buildStands(G.deco);
     // pit lane, garages, paddock; start-light gantry over the grid
     if (T.pit) G.pit = buildPit(T);
     G.gantry = buildGantry(T);
@@ -570,6 +746,7 @@
     if (T.gr) G.slope = buildSlopeShade(T);
 
     // trees outside the barriers (spatial hash, 100 m cells)
+    const rand = F1.rng(T.n * 7 + 3);
     const b = T.bounds, pad = 260, sp = 13;
     const cell = 60, grid = new Map();
     for (let i = 0; i < N; i += 2) {
@@ -586,22 +763,224 @@
         if (!list) continue;
         for (let q = 0; q < list.length; q++) { const i = list[q]; const d = (X[i] - x) * (X[i] - x) + (Y[i] - y) * (Y[i] - y); if (d < best) { best = d; bi = i; } }
       }
-      return [Math.sqrt(best), bi];
+      // (version 29: and how far the barrier is on that side)
+      const wv = (x - X[bi]) * NX[bi] + (y - Y[bi]) * NY[bi] > 0 ? T.wallP[bi] : T.wallN[bi];
+      return [Math.sqrt(best), bi, wv];
+    }
+    // (version 29) water: the lakes, the harbour, the sea and the marina (THEMES water) - on a grid 6 m apart, the
+    // ground far enough beyond the barriers (margin) on the side asked for (inside the circuit or out), next to the
+    // parts of the track asked for (s: fractions of the lap), or the sea west of it all; then on into the ground far
+    // from the track it joins. The shore: smoothed. Boats on some.
+    if (TH.water && !G.dam) {
+      const wh = 6, padW = 420, wx0 = b.minX - padW, wy0 = b.minY - padW;
+      const WW = Math.ceil((b.maxX - b.minX + 2 * padW) / wh) + 1, WH = Math.ceil((b.maxY - b.minY + 2 * padW) / wh) + 1;
+      const sel = new Uint8Array(WW * WH), far = new Uint8Array(WW * WH), wetGrid = new Uint8Array(WW * WH);
+      const loops = [], boats = [];
+      TH.water.forEach(function (sp) {
+        sel.fill(0); far.fill(0);
+        const queue = [];
+        for (let cy = 0; cy < WH; cy++) for (let cx = 0; cx < WW; cx++) {
+          const k = cy * WW + cx, x = wx0 + cx * wh, y = wy0 + cy * wh;
+          if (sp.west && x > b.minX - sp.margin + 14 * Math.sin(y / 97) + 9 * Math.sin(y / 41)) continue;
+          const nt = nearTrack(x, y);
+          if (nt[0] === Infinity) { far[k] = 1; if (sp.west) { sel[k] = 1; queue.push(k); } continue; }
+          const beyond = nt[0] - nt[2];
+          if (beyond < sp.margin + 6 * Math.sin(x / 53 + y / 71)) continue;
+          if (sp.max && beyond > sp.max) continue;
+          const i = nt[1], side = (x - X[i]) * NX[i] + (y - Y[i]) * NY[i] > 0 ? 1 : -1;
+          if (sp.inside !== undefined && (side === (T.turnSign || 1)) !== sp.inside) continue;
+          if (sp.s) { const f = i / N; if (!sp.s.some(function (r) { return f >= r[0] && f <= r[1]; })) continue; }
+          sel[k] = 1; queue.push(k);
+        }
+        // (on into the ground far from the track that it reaches)
+        if (!sp.max) while (queue.length) {
+          const k = queue.pop(), cx = k % WW, cy = Math.floor(k / WW);
+          for (const d of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+            const ax = cx + d[0], ay = cy + d[1];
+            if (ax < 0 || ay < 0 || ax >= WW || ay >= WH) continue;
+            const q = ay * WW + ax;
+            if (far[q] && !sel[q]) { sel[q] = 1; queue.push(q); }
+          }
+        }
+        // (what is wet, for keeping trees and buildings out of it: the grid's own points - the shore is drawn
+        // smoothed from them, within a few metres)
+        for (let k = 0; k < WW * WH; k++) if (sel[k]) wetGrid[k] = 1;
+        const V = new Float32Array(WW * WH);
+        for (let k = 0; k < WW * WH; k++) V[k] = sel[k] ? -1 : 1;
+        for (let cy = 0; cy < WH; cy++) for (let cx = 0; cx < WW; cx++) if (cx === 0 || cy === 0 || cx === WW - 1 || cy === WH - 1) V[cy * WW + cx] = 1;
+        const L = isoLoops(V, WW, WH, wx0, wy0, wh, 24).filter(function (p) {
+          let a = 0; const n = p.length / 2;
+          for (let q = 0; q < n; q++) { const r = (q + 1) % n; a += p[2 * q] * p[2 * r + 1] - p[2 * r] * p[2 * q + 1]; }
+          return Math.abs(a) / 2 > 600;
+        });
+        L.forEach(function (p) { loops.push(p); });
+        // boats: moored in rows near the shore (a harbour, a marina), or a few out at sea
+        const br = F1.rng(T.n * 23 + loops.length);
+        for (let tries = 0, made = 0; tries < 4000 && made < (sp.boats || 0); tries++) {
+          const k = Math.floor(br() * WW * WH);
+          if (!sel[k]) continue;
+          const cx = k % WW, cy = Math.floor(k / WW), x = wx0 + cx * wh, y = wy0 + cy * wh;
+          let edge = 99;
+          for (let r = 1; r <= 4 && edge === 99; r++) for (const d of [[r, 0], [-r, 0], [0, r], [0, -r]]) { const q = (cy + d[1]) * WW + cx + d[0]; if (!sel[q]) { edge = r; break; } }
+          if (sp.margin < 50 ? edge > 3 || edge < 2 : edge < 4) continue;
+          const big = br() < 0.3, len = big ? 16 + br() * 14 : 8 + br() * 6;
+          boats.push({ x: x, y: y, a: br() * TAU, l: len, w: len * 0.3 });
+          made++;
+        }
+      });
+      const path = new Path2D();
+      loops.forEach(function (p) { path.moveTo(p[0], p[1]); for (let q = 2; q < p.length; q += 2) path.lineTo(p[q], p[q + 1]); path.closePath(); });
+      G.water = {
+        path: path, boats: boats,
+        wet: function (x, y, m) {
+          const cx = Math.round((x - wx0) / wh), cy = Math.round((y - wy0) / wh), r = Math.ceil((m || 0) / wh);
+          for (let dy = -r; dy <= r; dy++) for (let dx = -r; dx <= r; dx++) {
+            const ax = cx + dx, ay = cy + dy;
+            if (ax >= 0 && ay >= 0 && ax < WW && ay < WH && wetGrid[ay * WW + ax]) return true;
+          }
+          return false;
+        }
+      };
+    }
+    // grandstands (version 29): straight blocks, each turned along the barrier where it stands, its front a few
+    // metres behind it - opposite the pits along the main straight, and round the outside of the corners where most
+    // happens (the slow ones at the end of the long straights, the tightest hairpins). A block is left out where any of
+    // it would be on the run-off, in the water or on another stand. (Up to version 28 they bent with the track.)
+    const standSide = T.pit ? -T.pit.side : -T.poleSide;
+    G.standRects = [];
+    const placeStand = function (s, side, len, gap) {
+      const i = F1.idxAt(T, s), w = side > 0 ? T.wallP[i] : T.wallN[i], tx = T.tx[i], ty = T.ty[i], nx = NX[i] * side, ny = NY[i] * side;
+      for (const dep of [14, 10, 7]) {
+        const m = F1.trackPoint(T, s, side * (w + gap));
+        const A = { x: m.x - tx * len / 2, y: m.y - ty * len / 2 }, B = { x: m.x + tx * len / 2, y: m.y + ty * len / 2 };
+        const C = { x: B.x + nx * dep, y: B.y + ny * dep }, D = { x: A.x + nx * dep, y: A.y + ny * dep };
+        const probe = [A, B, C, D, m, { x: m.x + nx * dep, y: m.y + ny * dep }, { x: (A.x + m.x) / 2, y: (A.y + m.y) / 2 }, { x: (B.x + m.x) / 2, y: (B.y + m.y) / 2 }];
+        if (!probe.every(function (p) { return outsideAt(p.x, p.y); })) continue;
+        if (G.dam && probe.some(function (p) { return G.dam.wet(p.x, p.y); })) continue;
+        if (G.water && probe.some(function (p) { return G.water.wet(p.x, p.y, 3); })) continue;
+        const cx = m.x + nx * dep / 2, cy = m.y + ny * dep / 2;
+        if (G.standRects.some(function (r) { return Math.hypot(r.x - cx, r.y - cy) < (r.l + len) / 2 + 2; })) continue;
+        G.deco.push({ pts: [A, B, C, D], color: '#2d4f8c', stripe: '#e8e8e8' });
+        G.standRects.push({ x: cx, y: cy, l: len, pts: [A, B, C, D], a: Math.atan2(ty, tx), side: side });
+        return true;
+      }
+      return false;
+    };
+    for (let s = -300; s < 200; s += 64) placeStand(s + 28, standSide, 56, 4.5);
+    // (the corners: by how much happens there - a long straight before a slow corner, a hairpin)
+    const scored = CL.map(function (c, k) {
+      const prev = CL[(k - 1 + CL.length) % CL.length], run = F1.wrapS(c.s0 - prev.s1, T.length), mid = (c.s0 + c.s1) / 2;
+      const fromStart = Math.min(F1.wrapS(mid, T.length), T.length - F1.wrapS(mid, T.length));
+      return { c: c, mid: mid, score: (run > 250 ? 2 + run / 800 : 0) + (Math.abs(c.turn) > 100 ? 1.5 : Math.abs(c.turn) > 60 ? 0.8 : 0) + (c.r < 30 ? 1 : 0), far: fromStart > 450 };
+    }).filter(function (x) { return x.far && Math.abs(x.c.turn) >= 45; }).sort(function (a, b) { return b.score - a.score; });
+    G.cornerStands = [];
+    scored.slice(0, T.street ? 2 : 3).forEach(function (x) {
+      const out = x.c.sign > 0 ? -1 : 1, before = G.standRects.length;
+      for (const off of [-50, 0, 50]) placeStand(x.mid + off, out, 42, 5);
+      if (G.standRects.length > before) G.cornerStands.push({ s: x.mid, side: out, from: before, to: G.standRects.length });
+    });
+
+    // (version 29) landmarks (THEMES): Suzuka's Ferris wheel behind the main stands, Austin's tower in the infield,
+    // Mexico City's stadium (stands round the track), Monza's old banking beside the Curva Grande, Abu Dhabi's hotel
+    // over the track, Monaco's tunnel. G.land: drawn on the ground (in the tiles too); G.over: over the cars.
+    G.land = []; G.over = []; G.noTrees = [];
+    const insideSide = T.turnSign || 1;
+    const at = function (f, side, d) { const s0 = f * T.length, i = F1.idxAt(T, s0), w = side > 0 ? T.wallP[i] : T.wallN[i]; const q = F1.trackPoint(T, s0, side * (w + d)); return { x: q.x, y: q.y, a: T.hd[i], i: i }; };
+    if (TH.stadium) {
+      for (let f = TH.stadium[0]; f <= TH.stadium[1]; f += 30 / T.length) { placeStand(f * T.length, 1, 28, 4); placeStand(f * T.length, -1, 28, 4); }
+    }
+    if (TH.wheel) {
+      const c = at(TH.wheel[0], standSide, TH.wheel[1]);
+      G.land.push({ k: 'wheel', x: c.x, y: c.y, a: c.a });
+      G.noTrees.push({ x: c.x, y: c.y, r: 40 });
+    }
+    if (TH.tower) {
+      const c = at(TH.tower[0], insideSide, TH.tower[1]);
+      G.land.push({ k: 'tower', x: c.x, y: c.y });
+      G.noTrees.push({ x: c.x, y: c.y, r: 16 });
+    }
+    if (TH.banking) {
+      const fm = (TH.banking[0] + TH.banking[1]) / 2, im = F1.idxAt(T, fm * T.length);
+      let turn = 0;
+      for (let f = TH.banking[0]; f < TH.banking[1]; f += 4 / T.length) turn += T.curv[F1.idxAt(T, f * T.length)];
+      const out = turn > 0 ? -1 : 1, pts = [];
+      for (let f = TH.banking[0]; f <= TH.banking[1]; f += 6 / T.length) {
+        const i = F1.idxAt(T, f * T.length), w = out > 0 ? T.wallP[i] : T.wallN[i], q = F1.trackPoint(T, f * T.length, out * (w + TH.banking[2]));
+        pts.push([q.x, q.y]);
+        G.noTrees.push({ x: q.x, y: q.y, r: 14 });
+      }
+      G.land.push({ k: 'banking', pts: pts, out: out });
+      void im;
+    }
+    if (TH.hotel) {
+      const f = TH.hotel, i = F1.idxAt(T, f * T.length);
+      const blds = [1, -1].map(function (sd) { const w = sd > 0 ? T.wallP[i] : T.wallN[i], q = F1.trackPoint(T, f * T.length, sd * (w + 22)); G.noTrees.push({ x: q.x, y: q.y, r: 70 }); return { x: q.x, y: q.y, sd: sd }; });
+      G.land.push({ k: 'hotel', b: blds, a: T.hd[i] });
+      const m = F1.trackPoint(T, f * T.length, 0), span = Math.hypot(blds[0].x - blds[1].x, blds[0].y - blds[1].y);
+      G.over.push({ k: 'hotelBridge', x: m.x, y: m.y, a: T.hd[i], span: span });
+    }
+    if (TH.tunnel) {
+      const roof = new Path2D(), lights = [];
+      for (let sv = TH.tunnel[0] * T.length, k = 0; sv <= TH.tunnel[1] * T.length; sv += 3, k++) {
+        const q = F1.trackPoint(T, sv, 0);
+        if (k) roof.lineTo(q.x, q.y); else roof.moveTo(q.x, q.y);
+        if (k % 4 === 0) for (const sd of [-1, 1]) { const l = F1.trackPoint(T, sv, sd * (T.hw + 0.6)); lights.push([l.x, l.y]); }
+      }
+      const m0 = F1.trackPoint(T, TH.tunnel[0] * T.length, 0), m1 = F1.trackPoint(T, TH.tunnel[1] * T.length, 0);
+      G.over.push({ k: 'tunnel', roof: roof, lights: lights, mouths: [m0, m1] });
+    }
+    G.stand = buildStands(G.deco);
+    // (version 29) flags: the country's flag on poles behind the barrier along the main straight, by the stands, and
+    // a few held up by the fans at the front of the stands at the corners (drawn moving in the wind: drawFlags). Not
+    // the Dam's own world, nor the long straight and the circle.
+    G.flags = [];
+    if (!G.dam && window.Flags && Flags.has(T.country) && T.country !== 'Specials') {
+      for (let s = -190; s <= 170; s += 15) {
+        const i = F1.idxAt(T, s), w = standSide > 0 ? T.wallP[i] : T.wallN[i], q = F1.trackPoint(T, s, standSide * (w + 2.2));
+        if (outsideAt(q.x, q.y)) G.flags.push({ x: q.x, y: q.y, ph: s * 0.37 });
+      }
+      G.standRects.forEach(function (r, k) {
+        if (k < (G.cornerStands[0] ? G.cornerStands[0].from : G.standRects.length)) return;
+        const A = r.pts[0], B = r.pts[1], D = r.pts[3];
+        for (const u of [0.25, 0.6, 0.85]) {
+          const fx = A.x + (B.x - A.x) * u + (D.x - A.x) * 0.12, fy = A.y + (B.y - A.y) * u + (D.y - A.y) * 0.12;
+          G.flags.push({ x: fx, y: fy, ph: k * 1.7 + u * 5, small: true });
+        }
+      });
+      const img = new Image(), self = this;
+      img.onload = function () {
+        const c = document.createElement('canvas'); c.width = 48; c.height = 36;
+        c.getContext('2d').drawImage(img, 0, 0, 48, 36);
+        G.flagSprite = c;
+      };
+      img.src = Flags.url(T.country);
     }
     for (let x = b.minX - pad; x < b.maxX + pad; x += sp) {
       for (let y = b.minY - pad; y < b.maxY + pad; y += sp) {
         const tx = x + (rand() - 0.5) * sp * 0.9, ty = y + (rand() - 0.5) * sp * 0.9;
         const nt = nearTrack(tx, ty);
-        if (nt[0] < T.wall[nt[1]] + 9) continue;
+        if (nt[0] < nt[2] + 9) continue;
         if (nt[0] < T.maxWall + 44 && (nt[1] * T.ds > T.length - 380 || nt[1] * T.ds < 230)) continue;
-        if (rand() < 0.18) continue;
+        if (rand() < (G.dam ? 0.18 : GR.skip)) continue;            // (version 29: how thick the trees are, by the ground)
         if (T.street) continue;              // street circuits get buildings instead (below)
         // (version 26, the Dam: a few desert shrubs on dry ground - none in the water)
         if (G.dam && (rand() < 0.72 || G.dam.wet(tx, ty))) continue;
+        if (G.water && G.water.wet(tx, ty, 4)) continue;               // (version 29: none in the lakes and the sea)
+        if (G.standRects.some(function (r) { return Math.hypot(r.x - tx, r.y - ty) < r.l / 2 + 8; })) continue;   // (nor on the stands)
+        if (G.noTrees.some(function (r) { return Math.hypot(r.x - tx, r.y - ty) < r.r; })) continue;          // (nor the landmarks)
         const key = Math.floor(tx / 100) + ',' + Math.floor(ty / 100);
         if (!G.trees.has(key)) G.trees.set(key, []);
         const tr = [tx, ty, 3.2 + rand() * 3.6, rand() < 0.5 ? 0 : 1];
-        if (trand() < 0.22) { tr[3] = 2; tr[2] *= 0.78; }          // (version 28: some conifers - smaller, darker)
+        if (G.dam) { if (trand() < 0.22) { tr[3] = 2; tr[2] *= 0.78; } }
+        else {
+          // (version 29: the kinds of tree its ground has - conifers smaller and darker, palms, shrubs small)
+          let u = trand(), kind = 0;
+          for (let m = 0; m < GR.mix.length; m++) { if (u < GR.mix[m][1]) { kind = GR.mix[m][0]; break; } u -= GR.mix[m][1]; }
+          tr[3] = kind;
+          if (kind === 2) tr[2] *= 0.78;
+          else if (kind === 3) tr[2] = 3 + tr[2] * 0.25;
+          else if (kind === 4) tr[2] = GR.small ? 1.1 + tr[2] * 0.22 : 1.6 + tr[2] * 0.3;
+        }
         tr.push(trand() * TAU);                                       // (and each crown turned its own way)
         G.trees.get(key).push(tr);
       }
@@ -616,8 +995,9 @@
           const cx = x + (rand() - 0.5) * 6, cy = y + (rand() - 0.5) * 6;
           const nt = nearTrack(cx, cy);
           const w = 12 + rand() * 12, h = 10 + rand() * 12, r = Math.hypot(w, h) / 2;
-          if (nt[0] < T.wall[nt[1]] + 4 + r) continue;
+          if (nt[0] < nt[2] + 4 + r) continue;
           if (T.pit && nt[0] < T.pit.garBack + 14 && (nt[1] * T.ds > T.length - 420 || nt[1] * T.ds < 360)) continue;
+          if (G.water && G.water.wet(cx, cy, r + 3)) continue;              // (version 29: none in the water)
           if (rand() < 0.12) continue;
           const a = T.hd[nt[1]], ca = Math.cos(a), sa = Math.sin(a);
           const pts = [[-w / 2, -h / 2], [w / 2, -h / 2], [w / 2, h / 2], [-w / 2, h / 2]].map(function (q) { return [cx + q[0] * ca - q[1] * sa, cy + q[0] * sa + q[1] * ca]; });
@@ -779,12 +1159,55 @@
       }
       g.globalAlpha = 1;
     });
-    G.floorTex = T.scene === 'dam' ? null : tex(128, 16, function (g, n) {
+    // (version 29) Paul Ricard's run-off: blue, with red stripes across it
+    G.stripeTex = TH.stripes ? tex(64, 9, function (g, n) {
+      g.fillStyle = '#2058b8'; g.fillRect(0, 0, n, n);
+      g.fillStyle = '#d02b2b';
+      for (let k = -n; k < n * 2; k += n / 2) { g.beginPath(); g.moveTo(k, 0); g.lineTo(k + n * 0.18, 0); g.lineTo(k + n * 0.18 - n, n); g.lineTo(k - n, n); g.closePath(); g.fill(); }
+      g.fillStyle = 'rgba(255,255,255,0.05)';
+      for (let i = 0; i < 120; i++) g.fillRect(Math.floor(Math.random() * n), Math.floor(Math.random() * n), 1, 1);
+    }) : null;
+    // (version 29) the fans: dots of their colours, 0.5 m apart, some seats empty (darker at night)
+    G.crowdFlat = TH.crowd === 'orange' ? '#d9690c' : TH.crowd === 'red' ? '#b31414' : '#6a5a6e';
+    G.crowdTex = tex(32, 4, function (g, n) {
+      const r = F1.rng(T.n + 9), cols = CROWDS[TH.crowd || 'mixed'];
+      g.fillStyle = TH.crowd === 'orange' ? '#a84d00' : TH.crowd === 'red' ? '#7d0a0a' : '#33363d'; g.fillRect(0, 0, n, n);
+      for (let y = 0; y < n; y += 4) for (let x = (y / 4) % 2 ? 2 : 0; x < n; x += 4) {
+        if (r() < 0.22) continue;
+        g.fillStyle = cols[Math.floor(r() * cols.length)];
+        g.globalAlpha = T.night ? 0.55 : 0.92;
+        g.fillRect(x, y, 3, 3);
+      }
+      g.globalAlpha = 1;
+    });
+    // (version 29: farmland is a patchwork of fields, 160 m across; sand has ripples; each ground its own blotches)
+    const fieldsGr = !T.street && !T.night && GR.fields;
+    G.floorTex = T.scene === 'dam' ? null : tex(fieldsGr ? 256 : 128, fieldsGr ? 160 : 16, function (g, n) {
       const r = F1.rng(T.n + 4);
       g.fillStyle = T.street ? PAL.city : PAL.forest; g.fillRect(0, 0, n, n);
-      if (!T.street) for (let i = 0; i < 9; i++) {
+      if (fieldsGr) {
+        // fields: strips of crops in a few colours, with the lines of the furrows, and hedges between
+        const cols = GR.fields, cut = [0, Math.round(n * 0.36), Math.round(n * 0.62), n];
+        for (let a = 0; a < 3; a++) for (let b = 0; b < 2; b++) {
+          const x0 = cut[a], x1 = cut[a + 1], y0 = b ? Math.round(n * (0.45 + 0.1 * a)) : 0, y1 = b ? n : Math.round(n * (0.45 + 0.1 * a));
+          g.fillStyle = cols[(a * 2 + b) % cols.length]; g.fillRect(x0, y0, x1 - x0, y1 - y0);
+          g.fillStyle = 'rgba(0,0,0,0.06)';
+          for (let k = (a + b) % 2 ? x0 + 2 : y0 + 2; k < ((a + b) % 2 ? x1 : y1); k += 4) { if ((a + b) % 2) g.fillRect(k, y0, 1, y1 - y0); else g.fillRect(x0, k, x1 - x0, 1); }
+        }
+        g.fillStyle = 'rgba(40,70,30,0.85)';
+        for (let a = 1; a < 3; a++) g.fillRect(cut[a] - 1, 0, 2, n);
+        for (let a = 0; a < 3; a++) { const y = Math.round(n * (0.45 + 0.1 * a)); g.fillRect(cut[a], y - 1, cut[a + 1] - cut[a], 2); }
+        g.fillRect(0, 0, n, 2); g.fillRect(0, 0, 2, n);
+      }
+      if (GR.ripples && !T.street) {
+        // sand: wind ripples
+        g.fillStyle = T.night ? 'rgba(0,0,0,0.12)' : 'rgba(120,90,50,0.12)';
+        for (let y = 0; y < n; y += 5) for (let x = 0; x < n; x += 1) if (Math.sin((x + y * 0.4) * 0.3 + y) > 0.6) g.fillRect(x, y + Math.round(Math.sin(x * 0.11) * 1.5), 1, 1);
+      }
+      const bl = GR.blot || ['rgba(120,170,90,0.10)', 'rgba(0,10,0,0.16)'];
+      if (!T.street && !fieldsGr) for (let i = 0; i < 9; i++) {
         const x = r() * n, y = r() * n, rad = 10 + r() * 22, light = r() < 0.5;
-        blot(g, n, x, y, rad, light ? 'rgba(120,170,90,0.10)' : 'rgba(0,10,0,0.16)');
+        blot(g, n, x, y, rad, light ? bl[0] : bl[1]);
       }
       for (let i = 0; i < n * n * 0.12; i++) {
         const l = r() < 0.5;
@@ -1067,11 +1490,26 @@
   function buildScene(G, tx0, tx1, ty0, ty1, night, detail) {
     const low = detail === 'low', crowns = detail === 'rich';
     const p1 = new Path2D(), p2 = new Path2D(), p3 = new Path2D(), ph = new Path2D(), sh = low ? null : new Path2D();
+    const pp = new Path2D(), ps = new Path2D();        // (version 29: palms and shrubs)
     for (let gx = tx0; gx <= tx1; gx++) for (let gy = ty0; gy <= ty1; gy++) {
       const list = G.trees.get(gx + ',' + gy);
       if (!list) continue;
       for (let q = 0; q < list.length; q++) {
-        const t = list[q], x = t[0], y = t[1], r = t[2], p = t[3] === 2 && !low ? p3 : t[3] ? p2 : p1;
+        const t = list[q], x = t[0], y = t[1], r = t[2];
+        if (t[3] >= 3) {
+          // (version 29) a palm: its fronds in a star (low graphics: a round crown); a shrub: a small clump
+          if (sh) { sh.moveTo(x + r * 0.3 + r * 0.8, y + r * 0.38); sh.arc(x + r * 0.3, y + r * 0.38, r * 0.8, 0, TAU); }
+          if (t[3] === 4 || low || !crowns) { const P = t[3] === 4 ? ps : pp; P.moveTo(x + r * 0.8, y); P.arc(x, y, r * 0.8, 0, TAU); continue; }
+          const a0 = t[4] || 0;
+          for (let k = 0; k < 8; k++) {
+            const a = a0 + k * TAU / 8;
+            pp.moveTo(x + Math.cos(a) * r, y + Math.sin(a) * r);
+            pp.ellipse(x + Math.cos(a) * r * 0.52, y + Math.sin(a) * r * 0.52, r * 0.52, r * 0.15, a, 0, TAU);
+          }
+          ph.moveTo(x + r * 0.2, y); ph.arc(x, y, r * 0.2, 0, TAU);
+          continue;
+        }
+        const p = t[3] === 2 && !low ? p3 : t[3] ? p2 : p1;
         // its shadow on the ground (the sun high up, behind the top left of the picture)
         if (sh) { sh.moveTo(x + r * 0.34 + r, y + r * 0.42); sh.arc(x + r * 0.34, y + r * 0.42, r, 0, TAU); }
         if (!crowns) {
@@ -1090,7 +1528,7 @@
         ph.moveTo(x - r * 0.02 + r * 0.22, y - r * 0.52); ph.arc(x - r * 0.02, y - r * 0.52, r * 0.22, 0, TAU);
       }
     }
-    const out = { p1: p1, p2: p2, p3: p3, ph: ph, sh: sh, bp: null };
+    const out = { p1: p1, p2: p2, p3: p3, ph: ph, sh: sh, pp: pp, ps: ps, bp: null };
     if (!G.blocks.size) return out;
     const bp = [new Path2D(), new Path2D(), new Path2D()], roof = new Path2D();
     const win = new Path2D(), neon = NEON.map(function () { return new Path2D(); }), neonUsed = NEON.map(function () { return false; });
@@ -1139,7 +1577,7 @@
      the blocks of seats, a white wall at the front, and a roof over the back rows. d.pts: the front corners (nearer
      the track), then the back corners. */
   function buildStands(deco) {
-    const P = { shade: new Path2D(), frame: new Path2D(), seats: new Path2D(), rows: new Path2D(), backs: new Path2D(), aisles: new Path2D(), front: new Path2D(), roof: new Path2D(), roofLines: new Path2D(), any: false };
+    const P = { shade: new Path2D(), frame: new Path2D(), seats: new Path2D(), rows: new Path2D(), backs: new Path2D(), aisles: new Path2D(), front: new Path2D(), roof: new Path2D(), roofLines: new Path2D(), crowd: new Path2D(), any: false };
     deco.forEach(function (d) {
       const A = d.pts[0], B = d.pts[1], C = d.pts[2], D = d.pts[3];
       const len = Math.hypot(B.x - A.x, B.y - A.y), dep = Math.hypot(D.x - A.x, D.y - A.y);
@@ -1157,6 +1595,7 @@
       quad(P.frame, 0, 1, 0, 1);
       const mu = 1.1 / len, u0 = mu, u1 = 1 - mu, v0 = 0.9 / dep, v1 = 1 - 1.1 / dep;
       quad(P.seats, u0, u1, v0, v1);
+      quad(P.crowd, u0, u1, v0, 0.52);                // (version 29: the fans, in front of the roof)
       for (let v = v0 + 0.85 / dep; v < v1 - 0.2 / dep; v += 0.85 / dep) { line(P.rows, u0, u1, v); line(P.backs, u0, u1, v - 0.3 / dep); }
       const nA = Math.max(1, Math.round(len / 12));
       for (let j = 1; j < nA; j++) { const u = j / nA, h = 0.55 / len; quad(P.aisles, u - h, u + h, v0, v1); }
@@ -1411,6 +1850,7 @@
       }
       ctx.fillStyle = '#fff8e0'; ctx.fill(G.posts);
     }
+    if (G.flags && G.flagSprite && !this.lite) this.drawFlags(ctx, G, vc, vr, this.cpu || this.accel === false);     // (version 29: flags in the wind)
     this.drawMoving(frame, dt, G, T, vc, vr, wet, rain, ld);
   };
 
@@ -1421,10 +1861,12 @@
   Renderer.prototype.paintGround = function (ctx, G, T, o) {
     const COL = G.pal, night = !!T.night, SC = o.SC, vis = o.vis, merge = o.merge, wet = o.wet || 0;
     if (G.dam) this.paintScene(ctx, G.dam, T, 'ground');      // (version 26: the Dam's lake, canyon, river and dam)
+    if (G.water) this.paintWater(ctx, G, o.detail || (this.lite ? 'low' : 'rich'), o.cull);     // (version 29: lakes, harbours, sea)
     if (SC.sh) { ctx.fillStyle = COL.treeShade; ctx.fill(SC.sh); }        // (version 28: the trees' shadows)
     ctx.fillStyle = COL.tree1; ctx.fill(SC.p1);
     ctx.fillStyle = COL.tree2; ctx.fill(SC.p2);
     if (SC.p3) { ctx.fillStyle = COL.tree3; ctx.fill(SC.p3); }              // (and the conifers)
+    if (SC.ps) { ctx.fillStyle = COL.shrub; ctx.fill(SC.ps); ctx.fillStyle = COL.palm; ctx.fill(SC.pp); }   // (version 29: shrubs, palms)
     ctx.fillStyle = COL.treeHi; ctx.fill(SC.ph);
     if (SC.bp) {
       if (SC.bsh) { ctx.fillStyle = COL.bldShade; ctx.fill(SC.bsh); }      // (version 28: the buildings' shadows)
@@ -1451,6 +1893,11 @@
       ctx.fillStyle = COL.standShade; ctx.fill(S.shade);
       ctx.fillStyle = COL.standFrame; ctx.fill(S.frame);
       ctx.fillStyle = COL.standSeat; ctx.fill(S.seats);
+      // (version 29) the fans in their colours (orange at Zandvoort and the Red Bull Ring, red at Monza...)
+      if (G.crowdTex) {
+        const dt = o.detail || 'rich';
+        ctx.fillStyle = dt === 'rich' ? G.crowdTex : G.crowdFlat; ctx.imageSmoothingEnabled = false; ctx.fill(S.crowd); ctx.imageSmoothingEnabled = true;
+      }
       ctx.lineCap = 'butt';
       ctx.strokeStyle = 'rgba(0,0,0,0.34)'; ctx.lineWidth = 0.16; ctx.stroke(S.rows);
       ctx.strokeStyle = 'rgba(255,255,255,0.12)'; ctx.lineWidth = 0.12; ctx.stroke(S.backs);
@@ -1465,6 +1912,7 @@
       ctx.strokeStyle = d.stripe; ctx.lineWidth = 0.6; ctx.stroke();
     });
 
+    if (G.land && G.land.length) this.drawLandmarks(ctx, G, T, o.cull);      // (version 29)
     ctx.lineJoin = 'round'; ctx.lineCap = 'round';
     // night: the floodlights light up a corridor around the track, fading into the dark
     if (night && G.light && !this.lite) {
@@ -1477,10 +1925,6 @@
     // the grass, and the grass was painted with its stripe pattern band over band: frames of 50-100 ms on a computer
     // without graphics acceleration. Now the barriers are thin lines, the grass is plain colour, and the stripes are
     // painted once through the shape of the stripes.)
-    ctx.lineCap = 'butt';
-    ctx.strokeStyle = COL.armco; ctx.lineWidth = 0.66; ctx.stroke(merge('armcoLine'));
-    ctx.strokeStyle = COL.barrier; ctx.lineWidth = 0.66; ctx.stroke(merge('barrierLine'));
-    ctx.lineCap = 'round';
     const grass = merge('grass'), detail = o.detail || (this.lite ? 'low' : 'rich');
     if (T.street || detail === 'low') {
       ctx.fillStyle = T.street ? COL.runoffSt : COL.grassA;
@@ -1500,6 +1944,8 @@
       ctx.imageSmoothingEnabled = true;
       if (detail === 'rich') { ctx.fillStyle = G.grassPatch; ctx.fill(grass); }
     }
+    // (version 29) tarmac run-off where a track has it instead of gravel
+    ctx.fillStyle = G.stripeTex && detail === 'rich' ? G.stripeTex : G.stripeTex && detail === 'light' ? '#3b5fa8' : COL.runoffTar; ctx.fill(merge('tarmac'));
     ctx.fillStyle = detail !== 'low' && G.gravelTex || G.gravelPattern || COL.gravel;   // (version 28: grains of gravel)
     ctx.imageSmoothingEnabled = false;                 // (the gravel's grains: quicker without smoothing, looks the same)
     ctx.fill(merge('gravel'));
@@ -1510,6 +1956,9 @@
       ctx.strokeStyle = COL.gravelEdge; ctx.lineWidth = 0.55; ctx.stroke(merge('gravelEdge'));
       ctx.lineCap = 'round';
     }
+    // (version 29) the barriers, over the edge of the run-off (and between parts of the track); brake boards and
+    // marshal posts
+    this.drawBarriers(ctx, G, merge, detail, o.cull);
     // rain: everything off the track gets darker (deeper green grass, wet run-off and buildings)
     if (wet > 0.02) {
       ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0);
@@ -1542,6 +1991,226 @@
 
     // heavy rain: standing water near the edges (not in the tiles: it comes and goes)
     if (!o.tile && wet > 0.55 && !this.lite && !this.rainLite) this.drawPuddles(ctx, vis, Math.min(1, (wet - 0.55) / 0.35), o.rain, night, o.dt, o.vc, o.vr);
+  };
+
+  /* Version 29: the flags in view - a pole, the flag streaming out from it in the wind (all the same way), rippling:
+     drawn as a few strips, each a little turned and shaded. */
+  Renderer.prototype.drawFlags = function (ctx, G, vc, vr, simple) {
+    const F = G.flags, img = G.flagSprite, t = performance.now() / 1000, wind = 0.7;
+    ctx.save();
+    for (let i = 0; i < F.length; i++) {
+      const f = F[i];
+      if (Math.abs(f.x - vc[0]) > vr + 4 || Math.abs(f.y - vc[1]) > vr + 4) continue;
+      const k = f.small ? 0.7 : 1, L = 3.3 * k, H = 2.2 * k;
+      ctx.save();
+      ctx.translate(f.x, f.y); ctx.rotate(wind + 0.12 * Math.sin(t * 0.9 + f.ph));
+      // (its shadow on the ground, then the flag in four strips that ripple - without a graphics chip, in one piece)
+      if (simple) { ctx.drawImage(img, 0, -H / 2, L, H); ctx.fillStyle = '#2a2d33'; ctx.fillRect(-0.2, -0.2, 0.4, 0.4); ctx.restore(); continue; }
+      ctx.fillStyle = 'rgba(0,0,0,0.22)'; ctx.fillRect(0.5, 0.5 - H / 2 + 0.6, L, H);
+      for (let q = 0; q < 4; q++) {
+        const u0 = q / 4, ripple = Math.sin(t * 6 + f.ph + q * 1.3) * 0.12 * (q + 1) / 4;
+        ctx.globalAlpha = 0.88 + 0.12 * Math.sin(t * 6 + f.ph + q * 1.3 + 1);
+        ctx.drawImage(img, 12 * q, 0, 12, 36, L * u0, -H / 2 + ripple, L / 4 + 0.02, H);
+      }
+      ctx.globalAlpha = 1;
+      ctx.fillStyle = '#2a2d33'; ctx.beginPath(); ctx.arc(0, 0, 0.16 * (f.small ? 0.8 : 1.4), 0, TAU); ctx.fill();
+      ctx.restore();
+    }
+    ctx.restore();
+  };
+
+  /* Version 29: the landmarks on the ground. The Ferris wheel and the tower are drawn as if seen a little from the
+     side (from straight above they would be a line and a dot), each with its shadow. */
+  Renderer.prototype.drawLandmarks = function (ctx, G, T, cull) {
+    const night = !!T.night;
+    ctx.save();
+    ctx.lineJoin = 'round'; ctx.lineCap = 'round';
+    for (let n = 0; n < G.land.length; n++) {
+      const L = G.land[n];
+      if (cull) {
+        // (the banking: by its middle and length; the others round their spot)
+        const q = L.pts ? L.pts[L.pts.length >> 1] : L.b ? L.b[0] : L;
+        if (!cull(q[0] !== undefined ? q[0] : q.x, q[1] !== undefined ? q[1] : q.y, L.pts ? L.pts.length * 3 + 20 : 160)) continue;
+      }
+      if (L.k === 'wheel') {
+        ctx.save(); ctx.translate(L.x, L.y); ctx.rotate(L.a);
+        ctx.fillStyle = 'rgba(0,0,0,0.25)'; ctx.beginPath(); ctx.ellipse(14, 18, 27, 5, 0, 0, TAU); ctx.fill();
+        // the legs, the rim, the spokes, the gondolas in colours
+        ctx.strokeStyle = '#d9dde2'; ctx.lineWidth = 1.2;
+        ctx.beginPath(); ctx.moveTo(-8, 16); ctx.lineTo(0, 0); ctx.lineTo(8, 16); ctx.stroke();
+        ctx.beginPath(); ctx.ellipse(0, 0, 26, 11, 0, 0, TAU); ctx.lineWidth = 2.2; ctx.stroke();
+        ctx.lineWidth = 0.4;
+        for (let k = 0; k < 16; k++) { const a = k * TAU / 16; ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(Math.cos(a) * 26, Math.sin(a) * 11); ctx.stroke(); }
+        const gc = ['#e74c3c', '#f1c40f', '#3498db', '#2ecc71', '#9b59b6', '#e67e22'];
+        for (let k = 0; k < 24; k++) { const a = k * TAU / 24; ctx.fillStyle = gc[k % gc.length]; ctx.fillRect(Math.cos(a) * 26 - 1.6, Math.sin(a) * 11 - 1.3, 3.2, 2.6); }
+        ctx.fillStyle = '#9aa1a9'; ctx.beginPath(); ctx.arc(0, 0, 2, 0, TAU); ctx.fill();
+        ctx.restore();
+      } else if (L.k === 'tower') {
+        // a long shadow, the red canopy, the deck
+        ctx.save(); ctx.translate(L.x, L.y);
+        ctx.strokeStyle = 'rgba(0,0,0,0.28)'; ctx.lineWidth = 5; ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(44, 54); ctx.stroke();
+        ctx.fillStyle = 'rgba(0,0,0,0.25)'; ctx.beginPath(); ctx.arc(46, 57, 7, 0, TAU); ctx.fill();
+        ctx.fillStyle = '#c0392b';
+        for (let k = 0; k < 10; k++) { const a = k * TAU / 10; ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(Math.cos(a) * 9, Math.sin(a) * 9); ctx.lineTo(Math.cos(a + 0.25) * 6.5, Math.sin(a + 0.25) * 6.5); ctx.closePath(); ctx.fill(); }
+        ctx.fillStyle = '#eceff1'; ctx.beginPath(); ctx.arc(0, 0, 3.6, 0, TAU); ctx.fill();
+        ctx.fillStyle = '#90a4ae'; ctx.beginPath(); ctx.arc(0, 0, 1.6, 0, TAU); ctx.fill();
+        ctx.restore();
+      } else if (L.k === 'banking') {
+        // the old banked oval: concrete sloping up to its outer edge, the joints across it, a fence at the top
+        const P = new Path2D(), pts = L.pts;
+        pts.forEach(function (q, k) { if (k) P.lineTo(q[0], q[1]); else P.moveTo(q[0], q[1]); });
+        ctx.lineCap = 'butt';
+        ctx.strokeStyle = night ? '#3a3c40' : '#9b9c98'; ctx.lineWidth = 15; ctx.stroke(P);
+        ctx.strokeStyle = night ? '#46484c' : '#b9bab5'; ctx.lineWidth = 9; ctx.stroke(P);
+        ctx.setLineDash([0.3, 6]); ctx.strokeStyle = 'rgba(0,0,0,0.25)'; ctx.lineWidth = 14; ctx.stroke(P); ctx.setLineDash([]);
+        ctx.strokeStyle = night ? '#6a6d72' : '#e2e3e0'; ctx.lineWidth = 0.5;
+        const edge = new Path2D();
+        for (let k = 0; k < pts.length; k++) {
+          const a = pts[Math.max(0, k - 1)], b = pts[Math.min(pts.length - 1, k + 1)], dx = b[0] - a[0], dy = b[1] - a[1], l = Math.hypot(dx, dy) || 1;
+          const ex = pts[k][0] - dy / l * 7.6 * L.out, ey = pts[k][1] + dx / l * 7.6 * L.out;
+          if (k) edge.lineTo(ex, ey); else edge.moveTo(ex, ey);
+        }
+        ctx.stroke(edge);
+      } else if (L.k === 'hotel') {
+        // two long curved buildings either side, under a lattice roof
+        for (const b of L.b) {
+          ctx.save(); ctx.translate(b.x, b.y); ctx.rotate(L.a);
+          ctx.fillStyle = 'rgba(0,0,0,0.3)'; ctx.beginPath(); ctx.ellipse(5, 6, 62, 18, 0, 0, TAU); ctx.fill();
+          ctx.fillStyle = night ? '#2c3440' : '#e9edf1'; ctx.beginPath(); ctx.ellipse(0, 0, 60, 17, 0, 0, TAU); ctx.fill();
+          ctx.save(); ctx.beginPath(); ctx.ellipse(0, 0, 60, 17, 0, 0, TAU); ctx.clip();
+          ctx.strokeStyle = night ? 'rgba(120,180,255,0.7)' : 'rgba(90,120,150,0.55)'; ctx.lineWidth = 0.35;
+          for (let x = -70; x <= 70; x += 4.5) { ctx.beginPath(); ctx.moveTo(x - 20, -20); ctx.lineTo(x + 20, 20); ctx.moveTo(x + 20, -20); ctx.lineTo(x - 20, 20); ctx.stroke(); }
+          ctx.restore();
+          ctx.restore();
+        }
+      }
+    }
+    ctx.restore();
+  };
+  /* Version 29: over the cars - Monaco's tunnel (the town over the road; the cars show through it a little, as in the
+     Dam's tunnel), Abu Dhabi's hotel bridge with its lattice roof. */
+  Renderer.prototype.drawOverhead = function (ctx, G, T) {
+    const hw = T.hw, night = !!T.night;
+    ctx.save();
+    ctx.lineJoin = 'round';
+    for (let n = 0; n < G.over.length; n++) {
+      const O = G.over[n];
+      if (O.k === 'tunnel') {
+        ctx.lineCap = 'butt';
+        // (the buildings over it: light roofs, an edge either side; the road a shade through them)
+        ctx.strokeStyle = 'rgba(0,0,0,0.3)'; ctx.lineWidth = 2 * hw + 18; ctx.stroke(O.roof);
+        ctx.strokeStyle = 'rgba(158,161,167,0.93)'; ctx.lineWidth = 2 * hw + 14; ctx.stroke(O.roof);
+        ctx.strokeStyle = 'rgba(122,125,131,0.55)'; ctx.lineWidth = 2 * hw - 3; ctx.stroke(O.roof);
+        ctx.fillStyle = 'rgba(255,214,120,0.9)';
+        for (let i = 0; i < O.lights.length; i++) { const l = O.lights[i]; ctx.beginPath(); ctx.arc(l[0], l[1], 0.6, 0, TAU); ctx.fill(); }
+      } else if (O.k === 'hotelBridge') {
+        ctx.save(); ctx.translate(O.x, O.y); ctx.rotate(O.a);
+        const w = 22, l = O.span;
+        ctx.fillStyle = 'rgba(0,0,0,0.25)'; ctx.fillRect(-w / 2 + 3, -l / 2 + 4, w, l);
+        ctx.fillStyle = night ? 'rgba(44,52,64,0.88)' : 'rgba(233,237,241,0.9)'; ctx.fillRect(-w / 2, -l / 2, w, l);
+        ctx.strokeStyle = night ? 'rgba(120,180,255,0.75)' : 'rgba(90,120,150,0.6)'; ctx.lineWidth = 0.35;
+        ctx.beginPath();
+        for (let y = -l / 2; y <= l / 2; y += 4.5) { ctx.moveTo(-w / 2, y); ctx.lineTo(w / 2, y + 4.5); ctx.moveTo(w / 2, y); ctx.lineTo(-w / 2, y + 4.5); }
+        ctx.stroke();
+        ctx.restore();
+      }
+    }
+    ctx.restore();
+  };
+
+  /* Version 29: water - a sandy shore, the water, a lighter band along its edge; boats (white hulls, a deck) on it. */
+  Renderer.prototype.paintWater = function (ctx, G, detail, cull) {
+    const COL = G.pal, W = G.water;
+    ctx.save();
+    ctx.lineJoin = 'round';
+    if (detail !== 'low') { ctx.strokeStyle = COL.shore; ctx.lineWidth = 7; ctx.stroke(W.path); }
+    ctx.fillStyle = COL.water; ctx.fill(W.path);
+    if (detail !== 'low') {
+      ctx.save(); ctx.clip(W.path);
+      ctx.strokeStyle = COL.waterHi; ctx.lineWidth = 9; ctx.stroke(W.path);
+      ctx.restore();
+      for (let i = 0; i < W.boats.length; i++) {
+        const bt = W.boats[i];
+        if (cull && !cull(bt.x, bt.y, bt.l)) continue;
+        ctx.save(); ctx.translate(bt.x, bt.y); ctx.rotate(bt.a);
+        ctx.fillStyle = 'rgba(0,0,0,0.22)'; ctx.beginPath(); ctx.ellipse(0.8, 1.0, bt.l / 2, bt.w / 2, 0, 0, TAU); ctx.fill();
+        ctx.fillStyle = '#f4f6f8'; ctx.beginPath(); ctx.ellipse(0, 0, bt.l / 2, bt.w / 2, 0, 0, TAU); ctx.fill();
+        ctx.fillStyle = '#c9d2db'; ctx.fillRect(-bt.l * 0.18, -bt.w * 0.28, bt.l * 0.34, bt.w * 0.56);
+        ctx.restore();
+      }
+    }
+    ctx.restore();
+  };
+
+  /* Version 29: the barriers by kind - a metal rail (grey, a light top), a tyre wall (two rows of tyres and a coloured
+     belt in front), a concrete wall with the debris fence behind it, red and blue impact barriers - then the brake
+     boards (3, 2, 1) and the marshal posts. Low graphics: plain grey lines and white boards. */
+  Renderer.prototype.drawBarriers = function (ctx, G, merge, detail, cull) {
+    const COL = G.pal, low = detail === 'low';
+    ctx.save();
+    ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+    const rail = merge('bRail'), tyre = merge('bTyre'), wall = merge('bWall'), tec = merge('bTec');
+    if (low) {
+      ctx.strokeStyle = COL.armco; ctx.lineWidth = 0.9;
+      ctx.stroke(rail); ctx.stroke(tyre); ctx.stroke(wall); ctx.stroke(tec);
+    } else if (detail === 'light') {
+      // (without a graphics chip: the same kinds, in solid lines - dashes are slow to draw)
+      ctx.strokeStyle = COL.armco; ctx.lineWidth = 0.9; ctx.stroke(rail);
+      ctx.strokeStyle = COL.tyreWall; ctx.lineWidth = 1.5; ctx.stroke(tyre);
+      ctx.lineCap = 'butt'; ctx.strokeStyle = COL.tyreBelt2; ctx.lineWidth = 0.34; ctx.stroke(merge('bTyreF')); ctx.lineCap = 'round';
+      ctx.strokeStyle = COL.wallTop; ctx.lineWidth = 0.8; ctx.stroke(wall);
+      ctx.strokeStyle = COL.tecA; ctx.lineWidth = 1.2; ctx.stroke(tec);
+    } else {
+      // metal rail
+      ctx.strokeStyle = COL.armco; ctx.lineWidth = 0.9; ctx.stroke(rail);
+      ctx.strokeStyle = COL.barrier; ctx.lineWidth = 0.28; ctx.stroke(rail);
+      // tyre wall: dark, a row of tyres, the belt in front
+      ctx.strokeStyle = COL.tyreWall; ctx.lineWidth = 1.5; ctx.stroke(tyre);
+      ctx.setLineDash([0, 0.78]); ctx.strokeStyle = COL.tyreRim; ctx.lineWidth = 0.56; ctx.stroke(tyre); ctx.setLineDash([]);
+      ctx.lineCap = 'butt';
+      ctx.strokeStyle = COL.tyreBelt; ctx.lineWidth = 0.34; ctx.stroke(merge('bTyreF'));
+      ctx.setLineDash([1.6, 1.6]); ctx.strokeStyle = COL.tyreBelt2; ctx.stroke(merge('bTyreF')); ctx.setLineDash([]);
+      // concrete wall, the fence behind it (posts every 3 m)
+      ctx.lineCap = 'round';
+      ctx.strokeStyle = COL.wallShade; ctx.lineWidth = 0.95; ctx.stroke(wall);
+      ctx.strokeStyle = COL.wallTop; ctx.lineWidth = 0.62; ctx.stroke(wall);
+      ctx.strokeStyle = COL.fence; ctx.lineWidth = 0.12; ctx.stroke(merge('bFence'));
+      ctx.setLineDash([0, 3]); ctx.lineWidth = 0.36; ctx.stroke(merge('bFence')); ctx.setLineDash([]);
+      // impact barriers: blue and red blocks
+      ctx.lineCap = 'butt';
+      ctx.strokeStyle = COL.tecA; ctx.lineWidth = 1.2; ctx.stroke(tec);
+      ctx.setLineDash([1.4, 1.4]); ctx.strokeStyle = COL.tecB; ctx.stroke(tec); ctx.setLineDash([]);
+    }
+    // brake boards: white, a black number, on a post
+    const B = G.boards;
+    for (let i = 0; i < B.length; i++) {
+      const b = B[i];
+      if (cull && !cull(b.x, b.y, 3)) continue;
+      ctx.save();
+      ctx.translate(b.x, b.y); ctx.rotate(b.a);
+      ctx.fillStyle = 'rgba(0,0,0,0.28)'; ctx.fillRect(-0.55, -1.0, 1.6, 2.4);
+      ctx.fillStyle = '#f4f4f4'; ctx.fillRect(-0.8, -1.2, 1.6, 2.4);
+      if (!low) {
+        // (upright to a car coming up to it)
+        ctx.rotate(Math.PI / 2);
+        ctx.fillStyle = '#16181c'; ctx.font = '900 1.9px ' + FONT; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+        ctx.fillText(String(b.n), 0, 0.12);
+      }
+      ctx.restore();
+    }
+    // marshal posts: a small orange hut with a white roof edge
+    const M = G.marshals;
+    if (!low) for (let i = 0; i < M.length; i++) {
+      const m = M[i];
+      if (cull && !cull(m.x, m.y, 3)) continue;
+      ctx.save();
+      ctx.translate(m.x, m.y); ctx.rotate(m.a);
+      ctx.fillStyle = 'rgba(0,0,0,0.3)'; ctx.fillRect(-1.0, -0.7, 2.6, 2.2);
+      ctx.fillStyle = '#f0f0ee'; ctx.fillRect(-1.4, -1.1, 2.8, 2.2);
+      ctx.fillStyle = '#ff7a1a'; ctx.fillRect(-1.1, -0.8, 2.2, 1.6);
+      ctx.restore();
+    }
+    ctx.restore();
   };
 
   /* What lies on the tarmac: the banking, the kerbs, the white lines, the walls of the narrow sections, the start
@@ -1632,6 +2301,8 @@
 
     // (version 26) the Dam: over the cars, the bridge's towers and railings, the tunnel's roof
     if (G.dam) this.paintScene(ctx, G.dam, T, 'over');
+    // (version 29) Monaco's tunnel, Abu Dhabi's hotel bridge
+    if (G.over && G.over.length) this.drawOverhead(ctx, G, T);
     // spray behind the cars on a wet track (over the cars behind: in heavy rain it hides them)
     if (wet > 0.08) this.drawSpray(ctx, cars, wet * (1 - 0.5 * ld), vc, vr, night);
     else if (this.trails) this.trails = null;

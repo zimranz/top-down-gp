@@ -174,6 +174,7 @@
     monaco: {
       id: 'monaco', name: 'Monaco', country: 'Monaco', officialLength: 3337,
       halfWidth: 6.5, runoff: 3, street: true, startAt: 128, startShift: -240,
+      pitSide: 1, pitForce: true, pitCompact: true,     // (version 29: the pits on the harbour side, as on the real track)
       pts: [
         152.9,-250,151.3,-259.9,153.6,-268.9,159.4,-281.1,164.8,-289.8,181.9,-311.2,268.5,-428.1,274.6,-436.5,
         283.5,-439,294.3,-436,301.9,-429.8,307.4,-420,308.5,-409.1,308.7,-400,309.6,-392.6,314.1,-383.8,
@@ -1257,19 +1258,20 @@
 
     markCorners(T);
     // narrow sections have walls instead of kerbs; no gravel traps under / on a bridge
-    for (let i = 0; i < N; i++) if (T.hwE[i] < hw - 0.3) { T.kerb[i] = 0; T.gravel[i] = 0; }
-    if (T.bridge) for (let i = 0; i < N; i++) if (F1.levelAt(T, i * ds) !== 0) T.gravel[i] = 0;
+    for (let i = 0; i < N; i++) if (T.hwE[i] < hw - 0.3) T.kerb[i] = 0;
     dropTinyKerbs(T);
-    computeWalls(T, hw + def.runoff, def, vertexS);
-    sideWalls(T);
     findDrsZones(T);
-    computePit(T, def.pitLane, def.pitSide);
+    computePit(T, def.pitLane, def.pitSide, def);
+    T.bounds = boundsOf(X, Y, N);
+    // (version 29: the barriers after the pit lane - on its side they run behind the garages)
+    buildBarriers(T, def, vertexS);
+    pitWalls(T);
+    runoffBeds(T);
     // pole position goes on the inside of the first proper corner
     T.poleSide = 1;
     for (let i = 0; i < N; i++) {
       if (Math.abs(T.curv[i]) > 1 / 150) { T.poleSide = T.curv[i] > 0 ? 1 : -1; break; }
     }
-    T.bounds = boundsOf(X, Y, N);
     computeRacingLine(T);
     return T;
   };
@@ -1291,10 +1293,10 @@
       const i = (start + k) % N;
       const kv = K[i], sign = kv > 0 ? 1 : -1;
       const inCorner = Math.abs(kv) > 1 / 260;
-      if (inCorner && run && run.sign === sign) { run.end = start + k; run.turn += kv * ds; }
+      if (inCorner && run && run.sign === sign) { run.end = start + k; run.turn += kv * ds; run.kmax = Math.max(run.kmax, Math.abs(kv)); }
       else {
         if (run) corners.push(run);
-        run = inCorner ? { begin: start + k, end: start + k, sign: sign, turn: kv * ds } : null;
+        run = inCorner ? { begin: start + k, end: start + k, sign: sign, turn: kv * ds, kmax: Math.abs(kv) } : null;
       }
     }
     if (run) corners.push(run);
@@ -1303,165 +1305,671 @@
       const turnDeg = Math.abs(c.turn) * 180 / Math.PI;
       if (turnDeg < 12) return;
       const s0 = c.begin * ds, s1 = c.end * ds;
-      forRange(T, s0 - 10, s1 + 10, function (i) { T.kerb[i] = 3; });
-      if (turnDeg > 25) {
-        const outBit = c.sign > 0 ? 1 : 2;
-        if (!T.street) forRange(T, s0 - 15, s1 + 85, function (i) { T.gravel[i] |= outBit; });   // street circuits: paved run-off, no gravel
-      }
-      T.cornerList.push({ s: wrapS((s0 + s1) / 2, T.length), turn: turnDeg * c.sign });
+      // (version 29) kerbs where a real track has them: on the inside from the turn-in to a little past the apex, on
+      // the outside from the apex out past the exit (bits: 1 the - side, 2 the + side; up to 28 on both sides all
+      // through the corner). The gravel beds come later (runoffBeds: they are sized to fit inside the barriers).
+      const inBit = c.sign > 0 ? 2 : 1, outBit = 3 - inBit;
+      forRange(T, s0 - 6, s1 + 4, function (i) { T.kerb[i] |= inBit; });
+      forRange(T, (s0 + s1) / 2, s1 + 16, function (i) { T.kerb[i] |= outBit; });
+      // (version 29: where it starts and ends, which way it turns, and its tightest radius - for the run-off's size)
+      T.cornerList.push({ s: wrapS((s0 + s1) / 2, T.length), turn: turnDeg * c.sign, s0: s0, s1: s1, sign: c.sign, r: 1 / Math.max(1e-4, c.kmax) });
     });
-    // gravel beds on the same side less than 60 m apart become one bed (no thin strips of grass between them)
+    // join kerbs that stop for only a few metres between two corners (each side on its own)
     for (let bit = 1; bit <= 2; bit++) {
-      let first = -1;
-      for (let i = 0; i < N; i++) if ((T.gravel[i] & bit) && !(T.gravel[(i + 1) % N] & bit)) { first = i; break; }
-      if (first < 0) continue;
-      let gap = 0;
-      for (let n = 1; n <= N; n++) {
-        const i = (first + n) % N;
-        if (T.gravel[i] & bit) {
-          if (gap > 0 && gap * ds <= 60) for (let k = 1; k <= gap; k++) T.gravel[(i - k + N) % N] |= bit;
-          gap = 0;
-        } else gap++;
+      for (let i = 0; i < N; i++) {
+        if (!(T.kerb[i] & bit) || (T.kerb[(i + 1) % N] & bit)) continue;
+        let g = 1;
+        while (g <= 8 && !(T.kerb[(i + 1 + g) % N] & bit)) g++;
+        if (g <= 8) for (let k = 1; k <= g; k++) T.kerb[(i + k) % N] |= bit;
       }
-    }
-    // join kerbs that stop for only a few metres between two corners
-    for (let i = 0; i < N; i++) {
-      if (!T.kerb[i] || T.kerb[(i + 1) % N]) continue;
-      let g = 1;
-      while (g <= 8 && !T.kerb[(i + 1 + g) % N]) g++;
-      if (g <= 8) for (let k = 1; k <= g; k++) T.kerb[(i + k) % N] = 3;
     }
   }
 
-  /* A kerb piece shorter than 10 m (what is left where a narrow section cut a kerb short) is taken away. */
+  /* A kerb piece shorter than 10 m (what is left where a narrow section cut a kerb short) is taken away (each side on
+     its own). */
   function dropTinyKerbs(T) {
     const N = T.n, K = T.kerb;
-    let k0 = 0;
-    while (k0 < N && !K[k0] === !K[(k0 - 1 + N) % N]) k0++;
-    if (k0 >= N) return;                                   // kerb all the way round, or none at all
-    for (let n = 0; n < N;) {
-      const on = !!K[(k0 + n) % N];
-      let len = 1;
-      while (n + len < N && !!K[(k0 + n + len) % N] === on) len++;
-      if (on && len * T.ds < 10) for (let k = 0; k < len; k++) K[(k0 + n + k) % N] = 0;
-      n += len;
+    for (let bit = 1; bit <= 2; bit++) {
+      const on = function (i) { return !!(K[i] & bit); };
+      let k0 = 0;
+      while (k0 < N && on(k0) === on((k0 - 1 + N) % N)) k0++;
+      if (k0 >= N) continue;                               // kerb all the way round on this side, or none at all
+      for (let n = 0; n < N;) {
+        const o = on((k0 + n) % N);
+        let len = 1;
+        while (n + len < N && on((k0 + n + len) % N) === o) len++;
+        if (o && len * T.ds < 10) for (let k = 0; k < len; k++) K[(k0 + n + k) % N] &= ~bit;
+        n += len;
+      }
     }
   }
 
-  /* Barrier distance: normally hw + runoff, closer where two parts of the circuit run near each other. */
-  function computeWalls(T, maxWall, def, vertexS) {
-    const N = T.n, X = T.x, Y = T.y, L = T.length, ds = T.ds;
-    const cell = 60, grid = new Map();
-    const key = function (cx, cy) { return cx * 100003 + cy; };
-    for (let i = 0; i < N; i++) {
-      const k = key(Math.floor(X[i] / cell), Math.floor(Y[i] / cell));
-      if (!grid.has(k)) grid.set(k, []);
-      grid.get(k).push(i);
-    }
-    const reach = Math.ceil((2 * maxWall + 10) / cell);
-    for (let i = 0; i < N; i++) {
-      const cx = Math.floor(X[i] / cell), cy = Math.floor(Y[i] / cell);
-      let best = Infinity;
-      for (let gx = cx - reach; gx <= cx + reach; gx++) for (let gy = cy - reach; gy <= cy + reach; gy++) {
-        const list = grid.get(key(gx, gy));
-        if (!list) continue;
-        for (let q = 0; q < list.length; q++) {
-          const jj = list[q];
-          let sd = Math.abs(i - jj) * ds; if (sd > L / 2) sd = L - sd;
-          if (sd < 3 * maxWall + 60) continue;
-          const d = Math.hypot(X[i] - X[jj], Y[i] - Y[jj]);
-          if (d < best) best = d;
-        }
+  /* Squared distances, in grid steps, to the nearest grid point holding 0 (the others hold a huge number), in place:
+     Felzenszwalb and Huttenlocher's exact distance transform, a pass down each column then along each row. */
+  function edt2(G, W, H) {
+    const n = Math.max(W, H), f = new Float64Array(n), d = new Float64Array(n), v = new Int32Array(n), z = new Float64Array(n + 1);
+    const line = function (len) {
+      let k = 0;
+      v[0] = 0; z[0] = -Infinity; z[1] = Infinity;
+      for (let q = 1; q < len; q++) {
+        let sx = ((f[q] + q * q) - (f[v[k]] + v[k] * v[k])) / (2 * q - 2 * v[k]);
+        while (sx <= z[k]) { k--; sx = ((f[q] + q * q) - (f[v[k]] + v[k] * v[k])) / (2 * q - 2 * v[k]); }
+        k++; v[k] = q; z[k] = sx; z[k + 1] = Infinity;
       }
-      T.wall[i] = Math.max(T.hw + (T.street ? 1.8 : 4), Math.min(maxWall, best / 2 - 3));   // street circuits: walls right by the track
+      k = 0;
+      for (let q = 0; q < len; q++) { while (z[k + 1] < q) k++; d[q] = (q - v[k]) * (q - v[k]) + f[v[k]]; }
+    };
+    for (let x = 0; x < W; x++) {
+      for (let y = 0; y < H; y++) f[y] = G[y * W + x];
+      line(H);
+      for (let y = 0; y < H; y++) G[y * W + x] = d[y];
+    }
+    for (let y = 0; y < H; y++) {
+      const r = y * W;
+      for (let x = 0; x < W; x++) f[x] = G[r + x];
+      line(W);
+      for (let x = 0; x < W; x++) G[r + x] = d[x];
+    }
+  }
+
+  const SEAM = 80;             // (metres along the track: queryTrack looks up to 80 m either way, never past a barrier)
+  function runoffTarget(T, def, vertexS) {
+    const N = T.n, ds = T.ds, hw = T.hw, L = T.length, R0 = def.runoff;
+    const W = [new Float32Array(N), new Float32Array(N)];          // [0]: the - side, [1]: the + side
+    const smooth = function (e) { return e * e * (3 - 2 * e); };
+    if (T.street) {
+      for (let i = 0; i < N; i++) W[0][i] = W[1][i] = hw + Math.max(1.8, R0);
+    } else {
+      const dS = Math.max(6, Math.min(14, 0.45 * R0)), base = hw + dS;
+      for (let i = 0; i < N; i++) W[0][i] = W[1][i] = base;
+      // wider over [a, b] (s, may run past the line), up to w, eased in and out over r metres
+      const widen = function (arr, a, b, r, w) {
+        if (w <= base) return;
+        for (let k = Math.floor((a - r) / ds); k <= Math.ceil((b + r) / ds); k++) {
+          const i = ((k % N) + N) % N, s = k * ds;
+          let e = s < a ? (s - (a - r)) / r : s > b ? ((b + r) - s) / r : 1;
+          if (e <= 0) continue;
+          if (e > 1) e = 1;
+          const v = base + (w - base) * smooth(e);
+          if (v > arr[i]) arr[i] = v;
+        }
+      };
+      T.cornerList.forEach(function (c) {
+        const q = Math.max(0, Math.min(1, Math.log(c.r / 15) / Math.log(10)));     // 0: a hairpin .. 1: flat out
+        const size = Math.min(1, Math.abs(c.turn) / 40);
+        const out = c.sign > 0 ? 0 : 1;
+        // the outside: from the braking zone (longer before the slow corners) to the exit (longer after the fast ones)
+        widen(W[out], c.s0 - 25 - 35 * (1 - q), c.s1 + 30 + 40 * q, 45, hw + R0 * (0.75 + 0.25 * q) * (0.6 + 0.4 * size));
+        // the inside: a little more than along the straights
+        widen(W[1 - out], c.s0 - 5, c.s1 + 5, 25, hw + Math.max(dS, 0.55 * R0) * (0.7 + 0.3 * size));
+      });
     }
     // narrow sections: walls just outside the usable width; 'tight' sections: barriers right by the track
-    for (let i = 0; i < N; i++) if (T.hwE[i] < T.hw - 0.01) T.wall[i] = Math.min(T.wall[i], T.hwE[i] + 0.5);
+    for (let i = 0; i < N; i++) if (T.hwE[i] < hw - 0.01) { W[0][i] = Math.min(W[0][i], T.hwE[i] + 0.5); W[1][i] = Math.min(W[1][i], T.hwE[i] + 0.5); }
     ((def && def.tight) || []).forEach(function (z) {
       const a = vertexS(z[0]), len = wrapS(vertexS(z[1]) - a, L);
-      forRange(T, a, a + len, function (i) { T.wall[i] = Math.min(T.wall[i], T.hw + z[2]); });
+      forRange(T, a, a + len, function (i) { W[0][i] = Math.min(W[0][i], hw + z[2]); W[1][i] = Math.min(W[1][i], hw + z[2]); });
     });
-    // smooth so barriers do not zig-zag
-    const tmp = new Float32Array(N);
-    for (let it = 0; it < 3; it++) {
+    // the pit side: the barrier runs behind the garages, and clear of the entry and exit roads
+    const P = T.pit;
+    if (P) {
+      const ps = P.side > 0 ? 1 : 0, total = wrapS(P.s3 - P.s0, L), relG0 = P.gA - P.s0, relG1 = P.gB - P.s0;
       for (let i = 0; i < N; i++) {
-        let m = T.wall[i];
-        for (let k = -12; k <= 12; k++) m = Math.min(m, T.wall[(i + k + N) % N] + Math.abs(k) * 0.8);
-        tmp[i] = m;
+        const rel = wrapS(i * ds - P.s0, L);
+        if (rel > total) continue;
+        const need = rel >= relG0 - 20 && rel <= relG1 + 20 ? P.garBack + 2.5 : T.pitOff[i] + P.half + T.pitWork[i] + 2;
+        if (need > W[ps][i]) W[ps][i] = need;
       }
-      T.wall.set(tmp);
     }
-    T.maxWall = maxWall;
+    return W;
   }
 
-  /* The barrier on each side of the track (the walls the cars hit, and the ones drawn). Where another part of the
-     circuit comes close (side by side, across a hairpin or a set of esses, on the inside of a tight bend, or meeting at
-     an angle), the run-off on that side stops short of the halfway line between the two parts: their barriers meet
-     back to back there, and neither part's grass or gravel covers the other's barrier. A patch of ground belongs to
-     the part of the track it is nearest to, measured out along each point's own sideways line.
-     T.wallN / T.wallP: the barrier distance on the side of negative / positive offsets (never more than T.wall);
-     T.limN / T.limP: how far the run-off may reach there at most (for drawing). */
-  function sideWalls(T) {
-    const N = T.n, X = T.x, Y = T.y, NX = T.nx, NY = T.ny, ds = T.ds, hw = T.hw;
-    const cell = 24, grid = new Map(), key = function (cx, cy) { return cx * 100003 + cy; };
-    for (let j = 0; j < N; j++) {
-      const k = key(Math.floor(X[j] / cell), Math.floor(Y[j] / cell));
-      let l = grid.get(k);
-      if (!l) grid.set(k, l = []);
-      l.push(j);
-    }
-    // (at the bridge the two roads cross at different heights: neither takes the other's ground)
-    const lvl = new Int8Array(N);
-    if (T.bridge) for (let j = 0; j < N; j++) lvl[j] = F1.levelAt(T, j * ds);
-    // is the ground d metres out from point i, on side s, nearer to another part of the track than to this one?
-    const taken = function (i, s, d) {
-      const px = X[i] + NX[i] * s * d, py = Y[i] + NY[i] * s * d, lim = d - 0.5, lim2 = lim * lim;
-      if (lim <= 0) return false;
-      const c0 = Math.floor((px - lim) / cell), c1 = Math.floor((px + lim) / cell);
-      const r0 = Math.floor((py - lim) / cell), r1 = Math.floor((py + lim) / cell);
-      for (let a = c0; a <= c1; a++) for (let b = r0; b <= r1; b++) {
-        const l = grid.get(key(a, b));
-        if (!l) continue;
-        for (let q = 0; q < l.length; q++) {
-          const j = l[q], dx = X[j] - px, dy = Y[j] - py;
-          if (dx * dx + dy * dy >= lim2) continue;
-          if (lvl[i] && lvl[j] && lvl[i] !== lvl[j]) continue;
-          return true;
-        }
-      }
-      return false;
+  function buildBarriers(T, def, vertexS) {
+    const N = T.n, X = T.x, Y = T.y, NX = T.nx, NY = T.ny, ds = T.ds, hw = T.hw, L = T.length;
+    const WT = runoffTarget(T, def, vertexS);
+    // the bridge's deck (the upper road over the crossing) is left out: the ground under it belongs to the road below
+    const deck = new Uint8Array(N);
+    if (T.bridge) for (let i = 0; i < N; i++) if (F1.levelAt(T, i * ds) > 0) deck[i] = 1;
+    let wMax = 0;
+    for (let i = 0; i < N; i++) if (!deck[i]) wMax = Math.max(wMax, WT[0][i], WT[1][i]);
+    // how far point (px, py) is beyond the reach of piece i of the track (piece: from point i to the next), and on
+    // which side
+    const beyond1 = function (i, px, py) {
+      const j = (i + 1) % N, ax = X[i], ay = Y[i], vx = X[j] - ax, vy = Y[j] - ay, wx = px - ax, wy = py - ay;
+      let t = (wx * vx + wy * vy) / (vx * vx + vy * vy || 1e-9);
+      if (t < 0) t = 0; else if (t > 1) t = 1;
+      const sd = vx * wy - vy * wx >= 0 ? 1 : 0;
+      return Math.hypot(wx - vx * t, wy - vy * t) - (WT[sd][i] + (WT[sd][j] - WT[sd][i]) * t);
     };
-    const minW = hw + 1.6, far = T.maxWall + 1.3;          // (just clear of the kerbs; the barrier is ~1.2 m deep)
-    for (const s of [-1, 1]) {
-      const W = new Float32Array(N), Lim = new Float32Array(N);
+    // (the grid's owners are every other point: the two pieces from there)
+    const beyondOf = function (i, px, py) { return Math.min(beyond1(i, px, py), beyond1((i + 1) % N, px, py)); };
+    // the track's points in 24 m squares: the nearest one to any spot
+    const cellH = 24, hash = new Map(), hk = function (cx, cy) { return cx * 100003 + cy; };
+    for (let i = 0; i < N; i++) {
+      if (deck[i]) continue;
+      const k = hk(Math.floor(X[i] / cellH), Math.floor(Y[i] / cellH));
+      let l = hash.get(k); if (!l) hash.set(k, l = []); l.push(i);
+    }
+    const nearest = function (px, py, out) {
+      const cx = Math.floor(px / cellH), cy = Math.floor(py / cellH);
+      let bd = Infinity, bi = -1;
+      for (let a = cx - 2; a <= cx + 2; a++) for (let b = cy - 2; b <= cy + 2; b++) {
+        const l = hash.get(hk(a, b));
+        if (!l) continue;
+        for (let q = 0; q < l.length; q++) { const i = l[q], dx = X[i] - px, dy = Y[i] - py, d = dx * dx + dy * dy; if (d < bd) { bd = d; bi = i; } }
+      }
+      if (bi < 0) { out.i = -1; return out; }
+      // (the nearest point on the pieces either side of it)
+      let best = Infinity;
+      for (const a of [(bi - 1 + N) % N, bi]) {
+        const b = (a + 1) % N, vx = X[b] - X[a], vy = Y[b] - Y[a], wx = px - X[a], wy = py - Y[a];
+        let t = (wx * vx + wy * vy) / (vx * vx + vy * vy || 1e-9);
+        if (t < 0) t = 0; else if (t > 1) t = 1;
+        const cx2 = X[a] + vx * t, cy2 = Y[a] + vy * t, d = Math.hypot(px - cx2, py - cy2);
+        if (d < best) { best = d; out.i = t < 0.5 ? a : b; out.cx = cx2; out.cy = cy2; out.d = d; out.sd = vx * wy - vy * wx >= 0 ? 1 : 0; }
+      }
+      return out;
+    };
+    // --- the grid, 2 m apart: at each point F = how far beyond the run-off it is (the least over all the track's
+    // pieces; 0 or less: run-off) and O = the piece that sets it
+    const h = 3, RHO = 10, BD = T.bounds, pad = wMax + RHO + 4 * h;
+    const gx0 = BD.minX - pad, gy0 = BD.minY - pad;
+    const GW = Math.ceil((BD.maxX - BD.minX + 2 * pad) / h) + 1, GH = Math.ceil((BD.maxY - BD.minY + 2 * pad) / h) + 1;
+    const F = new Float32Array(GW * GH).fill(1e6), O = new Int32Array(GW * GH).fill(-1);
+    // (two points at a time - 4 m pieces: a smooth curve hardly leaves a chord that short, and it halves the work)
+    for (let i = 0; i < N; i += 2) {
+      const j = (i + 2) % N;
+      if (deck[i] || deck[j] || deck[(i + 1) % N]) continue;
+      const ax = X[i], ay = Y[i], vx = X[j] - ax, vy = Y[j] - ay, l2 = vx * vx + vy * vy || 1e-9;
+      // (out to RHO beyond the run-off and a little more: the rounding-off below needs to know the ground that far)
+      const wm = Math.max(WT[0][i], WT[1][i], WT[0][j], WT[1][j]), r = wm + RHO + 2 * h, r2 = r * r;
+      const cx0 = Math.max(0, Math.floor((Math.min(ax, ax + vx) - r - gx0) / h)), cx1 = Math.min(GW - 1, Math.ceil((Math.max(ax, ax + vx) + r - gx0) / h));
+      const cy0 = Math.max(0, Math.floor((Math.min(ay, ay + vy) - r - gy0) / h)), cy1 = Math.min(GH - 1, Math.ceil((Math.max(ay, ay + vy) + r - gy0) / h));
+      const w0 = WT[0][i], w1 = WT[1][i], dw0 = WT[0][j] - w0, dw1 = WT[1][j] - w1;
+      for (let cy = cy0; cy <= cy1; cy++) {
+        const wy = gy0 + cy * h - ay, row = cy * GW;
+        for (let cx = cx0; cx <= cx1; cx++) {
+          const wx = gx0 + cx * h - ax, k = row + cx;
+          let t = (wx * vx + wy * vy) / l2;
+          if (t < 0) t = 0; else if (t > 1) t = 1;
+          const dx = wx - vx * t, dy = wy - vy * t, d2 = dx * dx + dy * dy;
+          if (d2 > r2) continue;
+          // (no closer than what is there already, even at this piece's widest: no need to work it out)
+          const lb = F[k] + wm;
+          if (lb > 0 && d2 >= lb * lb) continue;
+          const f = Math.sqrt(d2) - (vx * wy - vy * wx >= 0 ? w1 + dw1 * t : w0 + dw0 * t);
+          if (f < F[k]) { F[k] = f; O[k] = i; }
+        }
+      }
+    }
+    // --- rounded off ("closing" the run-off by RHO metres: grown by RHO, then shrunk back by as much): where two
+    // stretches of the track meet at an angle - the inside of a corner - the edge is a curve, not a V; and a strip of
+    // ground narrower than 2 x RHO between two run-offs becomes run-off too (one barrier there, not two). G: RHO less
+    // how far each grid point is from the ground beyond the grown run-off (0 or less: run-off)
+    const G = new Float32Array(GW * GH);
+    for (let k = 0; k < GW * GH; k++) G[k] = F[k] > RHO ? 0 : 1e12;
+    edt2(G, GW, GH);
+    // (the distances come from the grid's own points, so the grown edge is a staircase up to ~2 m out: where the
+    // rounding-off adds nothing, the exact reach F stands - G only where it is well inside it)
+    for (let k = 0; k < GW * GH; k++) G[k] = Math.min(F[k], RHO + 2 - Math.sqrt(G[k]) * h);
+
+    const gxOf = function (k) { return gx0 + (k % GW) * h; }, gyOf = function (k) { return gy0 + Math.floor(k / GW) * h; };
+    // --- the edge of the run-off (F = 0), traced square by square (marching squares) into closed lines, the run-off on
+    // their left (edge ids: 2k = from grid point k to the next one along x, 2k + 1 = to the next along y)
+    const edgeEnds = function (e) { const k = e >> 1; return [k, (e & 1) ? k + GW : k + 1]; };
+    const crossPt = function (e) {
+      const ab = edgeEnds(e), fa = G[ab[0]], fb = G[ab[1]], t = fa / (fa - fb);
+      const ax = gxOf(ab[0]), ay = gyOf(ab[0]);
+      return [ax + (gxOf(ab[1]) - ax) * t, ay + (gyOf(ab[1]) - ay) * t];
+    };
+    const next = new Map();
+    for (let cy = 0; cy < GH - 1; cy++) {
+      for (let cx = 0; cx < GW - 1; cx++) {
+        const k0 = cy * GW + cx, k1 = k0 + 1, k2 = k0 + GW + 1, k3 = k0 + GW;
+        const c = (G[k0] <= 0 ? 1 : 0) | (G[k1] <= 0 ? 2 : 0) | (G[k2] <= 0 ? 4 : 0) | (G[k3] <= 0 ? 8 : 0);
+        if (c === 0 || c === 15) continue;
+        const E = [2 * k0, 2 * k1 + 1, 2 * k3, 2 * k0 + 1];          // the square's sides, going round p0 p1 p2 p3
+        if (c === 5 || c === 10) {
+          const mid = (G[k0] + G[k1] + G[k2] + G[k3]) / 4 <= 0;
+          if (c === 5) { if (mid) { next.set(E[0], E[1]); next.set(E[2], E[3]); } else { next.set(E[0], E[3]); next.set(E[2], E[1]); } }
+          else if (mid) { next.set(E[3], E[0]); next.set(E[1], E[2]); } else { next.set(E[1], E[0]); next.set(E[3], E[2]); }
+          continue;
+        }
+        let ex = -1, en = -1;
+        for (let q = 0; q < 4; q++) {
+          const a = (c >> q) & 1, b = (c >> ((q + 1) & 3)) & 1;
+          if (a && !b) ex = E[q]; else if (!a && b) en = E[q];
+        }
+        next.set(ex, en);
+      }
+    }
+    const lines = [];
+    const seen = new Set();
+    next.forEach(function (to, from) {
+      if (seen.has(from)) return;
+      const pts = [];
+      let e = from;
+      while (e !== undefined && !seen.has(e)) { seen.add(e); const p = crossPt(e); pts.push(p[0], p[1]); e = next.get(e); }
+      if (pts.length >= 8) lines.push({ p: pts, loop: true });
+    });
+    // --- where two parts of the circuit more than SEAM apart along the track share the run-off: one barrier between
+    // them, halfway (the points on the grid's edges where the two parts' reach is the same), joined square by square
+    const far = function (a, b) { let d = Math.abs(a - b) * ds; if (d > L / 2) d = L - d; return d > SEAM; };
+    const seamPt = new Map();
+    const seamAt = function (e) {
+      const ka = e >> 1, kb = (e & 1) ? ka + GW : ka + 1;
+      if (G[ka] > 0 || G[kb] > 0 || O[ka] < 0 || O[kb] < 0 || !far(O[ka], O[kb])) return null;
+      if (seamPt.has(e)) return seamPt.get(e);
+      const ab = [ka, kb];
+      let res = null;
+      {
+        const oa = O[ab[0]], ob = O[ab[1]], ax = gxOf(ab[0]), ay = gyOf(ab[0]), bx = gxOf(ab[1]), by = gyOf(ab[1]);
+        let lo = 0, hi = 1;
+        for (let it = 0; it < 12; it++) {
+          const m = (lo + hi) / 2, px = ax + (bx - ax) * m, py = ay + (by - ay) * m;
+          if (beyondOf(oa, px, py) <= beyondOf(ob, px, py)) lo = m; else hi = m;
+        }
+        const m = (lo + hi) / 2;
+        res = [ax + (bx - ax) * m, ay + (by - ay) * m];
+      }
+      seamPt.set(e, res);
+      return res;
+    };
+    const adj = new Map();
+    const link = function (a, b) {
+      if (!adj.has(a)) adj.set(a, []);
+      if (!adj.has(b)) adj.set(b, []);
+      adj.get(a).push(b); adj.get(b).push(a);
+    };
+    for (let cy = 0; cy < GH - 1; cy++) {
+      for (let cx = 0; cx < GW - 1; cx++) {
+        const k0 = cy * GW + cx;
+        if (G[k0] > 0 && G[k0 + 1] > 0 && G[k0 + GW] > 0 && G[k0 + GW + 1] > 0) continue;
+        const E = [2 * k0, 2 * (k0 + 1) + 1, 2 * (k0 + GW), 2 * k0 + 1], S = [];
+        for (let q = 0; q < 4; q++) if (seamAt(E[q])) S.push(E[q]);
+        if (S.length === 2) link(S[0], S[1]);
+        else if (S.length >= 3) {
+          // (where three parts meet, or two seams cross a square: join the nearest two, then the others)
+          const d = function (a, b) { const p = seamPt.get(a), q = seamPt.get(b); return Math.hypot(p[0] - q[0], p[1] - q[1]); };
+          if (S.length === 4) {
+            if (d(S[0], S[1]) + d(S[2], S[3]) <= d(S[0], S[3]) + d(S[1], S[2])) { link(S[0], S[1]); link(S[2], S[3]); }
+            else { link(S[0], S[3]); link(S[1], S[2]); }
+          } else {
+            let best = null;
+            for (let a = 0; a < 3; a++) for (let b = a + 1; b < 3; b++) if (!best || d(S[a], S[b]) < best[2]) best = [S[a], S[b], d(S[a], S[b])];
+            link(best[0], best[1]);
+          }
+        } else if (S.length === 1 && !adj.has(S[0])) adj.set(S[0], []);
+      }
+    }
+    const used = new Set();
+    const walk = function (start) {
+      const pts = [], p0 = seamPt.get(start);
+      pts.push(p0[0], p0[1]); used.add(start);
+      let prev = -1, cur = start;
+      for (;;) {
+        const nb = adj.get(cur).filter(function (q) { return q !== prev && !used.has(q); });
+        if (!nb.length) break;
+        prev = cur; cur = nb[0]; used.add(cur);
+        const p = seamPt.get(cur); pts.push(p[0], p[1]);
+      }
+      return pts;
+    };
+    adj.forEach(function (nb, e) { if (!used.has(e) && nb.length !== 2) { const pts = walk(e); if (pts.length >= 6) lines.push({ p: pts, loop: false }); } });
+    adj.forEach(function (nb, e) { if (!used.has(e)) { const pts = walk(e); if (pts.length >= 6) lines.push({ p: pts, loop: false }); } });
+
+    // (no tiny islands of ground inside the run-off, nor stubs of barrier: they would only stick out)
+    const patches = [];
+    for (let q = lines.length - 1; q >= 0; q--) {
+      const p = lines[q].p, n = p.length / 2;
+      let area = 0, len = 0;
+      for (let a = 0; a < n; a++) {
+        const b = (a + 1) % n;
+        if (lines[q].loop || b) { area += p[2 * a] * p[2 * b + 1] - p[2 * b] * p[2 * a + 1]; }
+        if (lines[q].loop || b) len += Math.hypot(p[2 * b] - p[2 * a], p[2 * b + 1] - p[2 * a + 1]);
+      }
+      if (lines[q].loop ? Math.abs(area) / 2 < 400 : len < 8) {
+        if (lines[q].loop) patches.push(Float32Array.from(p));          // (the ground inside: run-off, drawn as such)
+        lines.splice(q, 1);
+      }
+    }
+    // --- smoothed into straight runs and gentle curves (points 1.5 m apart; Taubin's smoothing, which does not shrink
+    // the shape), then kept clear of the track - no closer than the run-off it should have, nor than just past the kerb
+    // (quicker, once the grid is there: the nearest centre-line point among those near the grid's owners around)
+    const nearestG = function (px, py, out) {
+      const cx = Math.round((px - gx0) / h), cy = Math.round((py - gy0) / h);
+      let best = Infinity, bt = 0, ba = -1;
+      const o0 = cx >= 0 && cy >= 0 && cx < GW && cy < GH ? O[cy * GW + cx] : -1;
+      const near = function (o) {
+        for (let m = -6; m <= 6; m++) {
+          const a = (o + m + N) % N, b = (a + 1) % N;
+          if (deck[a] || deck[b]) continue;
+          const vx = X[b] - X[a], vy = Y[b] - Y[a], wx = px - X[a], wy = py - Y[a];
+          let t = (wx * vx + wy * vy) / (vx * vx + vy * vy || 1e-9);
+          if (t < 0) t = 0; else if (t > 1) t = 1;
+          const dx = wx - vx * t, dy = wy - vy * t, d2 = dx * dx + dy * dy;
+          if (d2 < best) { best = d2; bt = t; ba = a; }
+        }
+      };
+      if (o0 >= 0) near(o0);
+      // (where two parts meet - owners far apart around this spot - the other part too)
+      for (let q = 0; q < 4; q++) {
+        const ax = cx + (q === 0 ? 1 : q === 1 ? -1 : 0), ay = cy + (q === 2 ? 1 : q === 3 ? -1 : 0);
+        if (ax < 0 || ay < 0 || ax >= GW || ay >= GH) continue;
+        const o = O[ay * GW + ax];
+        if (o < 0 || o0 < 0) continue;
+        let di = Math.abs(o - o0); if (di > N / 2) di = N - di;
+        if (di > 12) near(o);
+      }
+      if (ba < 0) return nearest(px, py, out);
+      const b = (ba + 1) % N, vx = X[b] - X[ba], vy = Y[b] - Y[ba];
+      out.cx = X[ba] + vx * bt; out.cy = Y[ba] + vy * bt; out.d = Math.sqrt(best); out.i = bt < 0.5 ? ba : b;
+      out.sd = vx * (py - Y[ba]) - vy * (px - X[ba]) >= 0 ? 1 : 0;
+      return out;
+    };
+    const clr = T.street ? 1.0 : T.kerbW + 1.5, Q = {};
+    const smoothLine = function (ln) {
+      // resample
+      const src = ln.p, n0 = src.length / 2, rs = [];
+      const step = 1.5;
+      rs.push(src[0], src[1]);
+      let carry = 0;
+      const segs = ln.loop ? n0 : n0 - 1;
+      for (let a = 0; a < segs; a++) {
+        const b = (a + 1) % n0, ax = src[2 * a], ay = src[2 * a + 1], bx = src[2 * b], by = src[2 * b + 1];
+        const len = Math.hypot(bx - ax, by - ay);
+        let t = step - carry;
+        while (t <= len) { rs.push(ax + (bx - ax) * t / len, ay + (by - ay) * t / len); t += step; }
+        carry = len - (t - step);
+      }
+      if (!ln.loop) rs.push(src[2 * n0 - 2], src[2 * n0 - 1]);
+      else if (rs.length >= 4 && Math.hypot(rs[rs.length - 2] - rs[0], rs[rs.length - 1] - rs[1]) < step * 0.5) rs.length -= 2;
+      const n = rs.length / 2;
+      if (n < 3) { ln.p = rs; return; }
+      let P = Float64Array.from(rs), Qp = new Float64Array(P.length);
+      const pass = function (k) {
+        for (let a = 0; a < n; a++) {
+          if (!ln.loop && (a === 0 || a === n - 1)) { Qp[2 * a] = P[2 * a]; Qp[2 * a + 1] = P[2 * a + 1]; continue; }
+          const pa = (a - 1 + n) % n, na = (a + 1) % n;
+          Qp[2 * a] = P[2 * a] + k * ((P[2 * pa] + P[2 * na]) / 2 - P[2 * a]);
+          Qp[2 * a + 1] = P[2 * a + 1] + k * ((P[2 * pa + 1] + P[2 * na + 1]) / 2 - P[2 * a + 1]);
+        }
+        const t = P; P = Qp; Qp = t;
+      };
+      const keepClear = function () {
+        for (let a = 0; a < n; a++) {
+          nearestG(P[2 * a], P[2 * a + 1], Q);
+          if (Q.i < 0) continue;
+          const want = Math.min(WT[Q.sd][Q.i], hw + clr) - 0.25;
+          if (Q.d < want && Q.d > 1e-6) {
+            P[2 * a] = Q.cx + (P[2 * a] - Q.cx) * want / Q.d;
+            P[2 * a + 1] = Q.cy + (P[2 * a + 1] - Q.cy) * want / Q.d;
+          }
+        }
+      };
+      for (let it = 0; it < 18; it++) { pass(0.5); pass(-0.53); if (it === 8) keepClear(); }
+      // (a sharp tip - where two parts' run-offs nearly meet, the edge of each comes to a point facing the other: the
+      // smoothing above keeps the shape, so it keeps that too - is rounded off: turning more than ~29 degrees at one
+      // point, a curve tighter than 3 m, which no barrier has otherwise)
+      const turnAt = function (a) {
+        const pa = (a - 1 + n) % n, na = (a + 1) % n;
+        const h1 = Math.atan2(P[2 * a + 1] - P[2 * pa + 1], P[2 * a] - P[2 * pa]), h2 = Math.atan2(P[2 * na + 1] - P[2 * a + 1], P[2 * na] - P[2 * a]);
+        let d = Math.abs(h2 - h1); if (d > Math.PI) d = 2 * Math.PI - d;
+        return d;
+      };
+      for (let round = 0; round < 3; round++) {
+        const sharp = [];
+        for (let a = ln.loop ? 0 : 2; a < (ln.loop ? n : n - 2); a++) if (turnAt(a) > 0.5) sharp.push(a);
+        if (!sharp.length) break;
+        for (let it = 0; it < 10; it++) sharp.forEach(function (c) {
+          for (let m = -6; m <= 6; m++) {
+            const a = ln.loop ? (c + m + n) % n : c + m;
+            if (!ln.loop && (a <= 0 || a >= n - 1)) continue;
+            const pa = (a - 1 + n) % n, na = (a + 1) % n;
+            P[2 * a] += 0.5 * ((P[2 * pa] + P[2 * na]) / 2 - P[2 * a]);
+            P[2 * a + 1] += 0.5 * ((P[2 * pa + 1] + P[2 * na + 1]) / 2 - P[2 * a + 1]);
+          }
+        });
+      }
+      keepClear();
+      ln.p = Array.from(P);
+    };
+    lines.forEach(smoothLine);
+    // (a barrier between two parts that ends a grid square short of the edge of the run-off: run it on to the edge)
+    const loops = lines.filter(function (l) { return l.loop; });
+    lines.forEach(function (ln) {
+      if (ln.loop) return;
+      for (const end of [0, ln.p.length - 2]) {
+        const px = ln.p[end], py = ln.p[end + 1];
+        let bd = 3 * h, bx = 0, by = 0;
+        loops.forEach(function (lp) {
+          const p = lp.p;
+          for (let q = 0; q < p.length; q += 2) { const d = Math.hypot(p[q] - px, p[q + 1] - py); if (d < bd) { bd = d; bx = p[q]; by = p[q + 1]; } }
+        });
+        if (bd < 3 * h) {
+          if (end === 0) ln.p.unshift(bx, by); else ln.p.push(bx, by);
+        }
+      }
+    });
+    // each point's nearest centre-line point and side (for drawing: which part of the track it belongs to)
+    lines.forEach(function (ln) {
+      const n = ln.p.length / 2;
+      ln.o = new Int32Array(n); ln.sd = new Int8Array(n);
+      for (let a = 0; a < n; a++) { nearestG(ln.p[2 * a], ln.p[2 * a + 1], Q); ln.o[a] = Q.i < 0 ? 0 : Q.i; ln.sd[a] = Q.sd ? 1 : -1; }
+      ln.p = Float32Array.from(ln.p);
+    });
+
+    // --- the walls the cars hit: out along each point's sideways line to the first barrier (never further than the
+    // widest run-off: beyond that the ground is another part's, or outside every barrier)
+    const cellS = 10, sh = new Map();
+    lines.forEach(function (ln, li) {
+      const p = ln.p, n = p.length / 2, segs = ln.loop ? n : n - 1;
+      for (let a = 0; a < segs; a++) {
+        const b = (a + 1) % n, x0 = Math.min(p[2 * a], p[2 * b]), x1 = Math.max(p[2 * a], p[2 * b]), y0 = Math.min(p[2 * a + 1], p[2 * b + 1]), y1 = Math.max(p[2 * a + 1], p[2 * b + 1]);
+        for (let cx = Math.floor(x0 / cellS); cx <= Math.floor(x1 / cellS); cx++) for (let cy = Math.floor(y0 / cellS); cy <= Math.floor(y1 / cellS); cy++) {
+          const k = hk(cx, cy);
+          let l = sh.get(k); if (!l) sh.set(k, l = []); l.push(li, a);
+        }
+      }
+    });
+    // (as far as the run-off can reach: the widest of it, rounded off by RHO - a barrier just beyond the widest run-off
+    // is still found, so the wall the cars hit is the one drawn)
+    const cap = wMax + RHO + 2 * h + 0.5;
+    const ray = function (ox, oy, dx, dy, loopsOnly) {
+      // (every barrier piece in the 10 m squares under the ray's box: the piece it meets first is among them)
+      let best = cap;
+      const ex = ox + dx * cap, ey = oy + dy * cap;
+      const cx0 = Math.floor(Math.min(ox, ex) / cellS), cx1 = Math.floor(Math.max(ox, ex) / cellS);
+      const cy0 = Math.floor(Math.min(oy, ey) / cellS), cy1 = Math.floor(Math.max(oy, ey) / cellS);
+      for (let cx = cx0; cx <= cx1; cx++) for (let cy = cy0; cy <= cy1; cy++) {
+        const l = sh.get(hk(cx, cy));
+        if (!l) continue;
+        for (let q = 0; q < l.length; q += 2) {
+          if (loopsOnly && !lines[l[q]].loop) continue;
+          const p = lines[l[q]].p, n = p.length / 2, a = l[q + 1], b = (a + 1) % n;
+          const sx = p[2 * b] - p[2 * a], sy = p[2 * b + 1] - p[2 * a + 1];
+          const den = dx * sy - dy * sx;
+          if (Math.abs(den) < 1e-12) continue;
+          const qx = p[2 * a] - ox, qy = p[2 * a + 1] - oy;
+          const tt = (qx * sy - qy * sx) / den, u = (qx * dy - qy * dx) / den;
+          if (tt > 0.05 && tt < best && u >= 0 && u <= 1) best = tt;
+        }
+      }
+      return best;
+    };
+    const WN = new Float32Array(N), WP = new Float32Array(N);
+    for (let i = 0; i < N; i++) {
+      if (deck[i]) { WN[i] = WP[i] = hw + 4; continue; }
+      WN[i] = Math.max(T.hwE[i] + 0.3, ray(X[i], Y[i], -NX[i], -NY[i]));
+      WP[i] = Math.max(T.hwE[i] + 0.3, ray(X[i], Y[i], NX[i], NY[i]));
+    }
+    // how far each point's own ground reaches on each side: to the barrier, or to where the ground becomes another
+    // part's (one more than SEAM away along the track: the line between them goes on past the end of a barrier) -
+    // for what is painted on the run-off, gravel say, so nothing spills onto another part's ground
+    const RN = new Float32Array(N), RP = new Float32Array(N);
+    for (let i = 0; i < N; i++) {
+      for (const sd of [-1, 1]) {
+        const lim = sd < 0 ? WN[i] : WP[i];
+        let r = lim;
+        if (!deck[i]) {
+          for (let t = hw + 1; t < lim; t += 1) {
+            const px = X[i] + NX[i] * sd * t, py = Y[i] + NY[i] * sd * t;
+            const cx = Math.round((px - gx0) / h), cy = Math.round((py - gy0) / h);
+            if (cx < 0 || cy < 0 || cx >= GW || cy >= GH) break;
+            const o = O[cy * GW + cx];
+            if (o >= 0 && far(o, i)) { r = t - 0.5; break; }
+          }
+        }
+        if (sd < 0) RN[i] = r; else RP[i] = r;
+      }
+    }
+    T.reachN = RN; T.reachP = RP;
+    // (and for painting the grass: out to the edge of the run-off, through any barrier between two parts - the grass
+    // goes on beyond it, and painted that far there is no gap at the barrier's end)
+    T.fillN = new Float32Array(N); T.fillP = new Float32Array(N);
+    for (let i = 0; i < N; i++) {
+      if (deck[i]) { T.fillN[i] = T.fillP[i] = hw + 4; continue; }
+      T.fillN[i] = Math.max(WN[i], ray(X[i], Y[i], -NX[i], -NY[i], true));
+      T.fillP[i] = Math.max(WP[i], ray(X[i], Y[i], NX[i], NY[i], true));
+    }
+    T.wallN = WN; T.wallP = WP;
+    T.wall = new Float32Array(N);
+    for (let i = 0; i < N; i++) T.wall[i] = Math.max(WN[i], WP[i]);
+    T.maxWall = wMax;
+    // kerbs where another part of the track is right there (two roads side by side, the two sides of Monaco's
+    // hairpins): taken away - the wall between the roads stands where the kerb would be
+    for (let i = 0; i < N; i++) {
+      if (!T.kerb[i] || deck[i]) continue;
+      for (const sd of [-1, 1]) {
+        const bit = sd < 0 ? 1 : 2;
+        if (!(T.kerb[i] & bit)) continue;
+        nearest(X[i] + NX[i] * sd * (hw + T.kerbW + 0.6), Y[i] + NY[i] * sd * (hw + T.kerbW + 0.6), Q);
+        if (Q.i >= 0 && far(Q.i, i) && Q.d < hw + 0.6) T.kerb[i] &= ~bit;
+      }
+    }
+    T.runT = WT;
+    T.barriers = lines;
+    T.runoffPatches = patches.map(function (p) {
+      const Qn = {};
+      nearest(p[0], p[1], Qn);
+      return { p: p, o: Qn.i < 0 ? 0 : Qn.i };
+    });
+  }
+
+  /* ---- Gravel traps and tarmac run-off (version 29): a bed on the outside of every corner of 25 degrees or more, from
+     before the turn-in (earlier at the slow corners, where cars run straight on under braking) to past the exit
+     (further after the fast ones), deeper at the faster corners, with rounded ends; beds up to 50 m apart on the same
+     side join up. Each fits inside the barrier and the corner's own ground. Gravel on most tracks; tarmac
+     on the modern ones with big paved run-offs, and on others ('mixed') at the slow corners only. Street circuits:
+     the paved run-off is everywhere already.
+     T.gravN / T.gravP: how far out the bed reaches on each side (from the centre line; 0: none); T.gravel: bits (1 the
+     - side, 2 the + side) where there is a bed; T.tarmac: the same where it is tarmac. */
+  const RUNOFF = { abudhabi: 'tarmac', bahrain: 'tarmac', bahrainouter: 'tarmac', paulricard: 'tarmac', sochi: 'tarmac',
+    istanbul: 'tarmac', portimao: 'tarmac', lusail: 'mixed', silverstone: 'mixed', spa: 'mixed', monza: 'mixed',
+    austin: 'mixed', mexico: 'mixed', china: 'mixed', sepang: 'mixed', hungaroring: 'mixed', redbullring: 'mixed',
+    interlagos: 'mixed', hockenheim: 'mixed', nurburgring: 'mixed', kyalami: 'mixed' };
+  function runoffBeds(T) {
+    const N = T.n, ds = T.ds, hw = T.hw, L = T.length;
+    T.gravN = new Float32Array(N); T.gravP = new Float32Array(N);
+    T.gravel = new Uint8Array(N); T.tarmac = new Uint8Array(N);
+    if (T.street) return;
+    const style = RUNOFF[T.id] || 'gravel', inner = hw + T.kerbW;
+    const D = [T.gravN, T.gravP], K = [new Uint8Array(N), new Uint8Array(N)];
+    const smooth = function (e) { return e * e * (3 - 2 * e); };
+    T.cornerList.forEach(function (c) {
+      if (Math.abs(c.turn) < 25) return;
+      const q = Math.max(0, Math.min(1, Math.log(c.r / 15) / Math.log(10))), size = Math.min(1, Math.abs(c.turn) / 60);
+      const depth = (9 + 13 * q) * (0.6 + 0.4 * size), a = c.s0 - 8 - 22 * (1 - q), b = c.s1 + 25 + 45 * q, r = 22;
+      const kind = style === 'tarmac' || (style === 'mixed' && q < 0.35) ? 2 : 1, out = c.sign > 0 ? 0 : 1;
+      for (let k = Math.floor((a - r) / ds); k <= Math.ceil((b + r) / ds); k++) {
+        const i = ((k % N) + N) % N, sv = k * ds;
+        let e = sv < a ? (sv - (a - r)) / r : sv > b ? ((b + r) - sv) / r : 1;
+        if (e <= 0) continue;
+        if (e > 1) e = 1;
+        const d = inner + depth * smooth(e);
+        if (d > D[out][i]) { D[out][i] = d; K[out][i] = kind; }
+      }
+    });
+    // beds up to 50 m apart on the same side join up, and any dip between two beds is filled to the shallower of
+    // them (no wedge of grass sticking in between them: a 1-D "closing" of each side's depth along the track). Each
+    // point looks for the deepest bed within 30 m either way, and further near a gap of up to 50 m (past the whole gap),
+    // so that the whole gap is bridged at the depth of the shallower bed (not just its middle, which left an island of
+    // gravel in the grass, or thinly at its ends); a longer gap stays open, and nothing looks across it
+    const J = Math.round(30 / ds), G = Math.round(50 / ds);
+    const close = function (sd) {
+      const A = D[sd], B = Float32Array.from(A), KK = K[sd], W = new Int32Array(N).fill(J);
+      let k0 = -1;
+      for (let i = 0; i < N; i++) if (A[i] > 0 && !(A[(i + 1) % N] > 0)) { k0 = (i + 1) % N; break; }
+      if (k0 < 0) return;                                   // no bed on this side, or one all the way round
+      const gaps = [];                                      // [first point, length] of each gap, once round
+      for (let k = k0, n = 0; n < N; ) {
+        let g = 0; while (!(A[(k + g) % N] > 0)) g++;
+        gaps.push([k, g]);
+        let b = 0; while (b < N && A[(k + g + b) % N] > 0) b++;
+        k = (k + g + b) % N; n += g + b;
+      }
+      gaps.forEach(function (gp) { if (gp[1] > G) for (let j = 0; j < gp[1]; j++) W[(gp[0] + j) % N] = 0; });
+      gaps.forEach(function (gp) {
+        const k = gp[0], g = gp[1];
+        if (g > G) return;
+        for (let j = -J; j < g + J; j++) { const i = ((k + j) % N + N) % N; if (W[i]) W[i] = Math.max(W[i], g + J); }
+      });
       for (let i = 0; i < N; i++) {
-        // out from the track's edge, two metres at a time; at the first step on someone else's ground, find the line
-        let stop = far;
-        for (let d = hw + 1; d < far + 2; d += 2) {
-          if (!taken(i, s, Math.min(d, far))) continue;
-          let lo = d - 2, hi = Math.min(d, far);
-          for (let it = 0; it < 7; it++) { const m = (lo + hi) / 2; if (taken(i, s, m)) hi = m; else lo = m; }
-          stop = lo;
-          break;
-        }
-        Lim[i] = stop - 1.3;
-        // the inside of a tight bend: the barrier stays short of the bend's centre, where the grass stops (beyond it,
-        // the barrier would fold over itself)
-        const k = T.curv[i];
-        if (k !== 0 && Math.sign(k) === -s) Lim[i] = Math.min(Lim[i], 0.9 / Math.abs(k) - 1.0);
-        W[i] = Math.min(T.wall[i], Math.max(minW, Lim[i]));
+        const w = W[i];
+        if (!w) continue;
+        let l = 0, r = 0, kl = 0, kr = 0;
+        for (let k = 1; k <= w; k++) { const j = (i - k + N) % N; if (!W[j]) break; if (A[j] > l) { l = A[j]; kl = KK[j]; } }
+        for (let k = 1; k <= w; k++) { const j = (i + k) % N; if (!W[j]) break; if (A[j] > r) { r = A[j]; kr = KK[j]; } }
+        const m = Math.min(l, r);
+        if (m > A[i]) { B[i] = m; if (!KK[i]) KK[i] = kl === kr ? kl : 1; }
       }
-      // smooth, as the walls are (so the barrier does not zig-zag)
-      const tmp = new Float32Array(N);
-      for (let it = 0; it < 3; it++) {
-        for (let i = 0; i < N; i++) {
-          let m = W[i];
-          for (let k = -12; k <= 12; k++) m = Math.min(m, W[(i + k + N) % N] + Math.abs(k) * 0.8);
-          tmp[i] = m;
-        }
-        W.set(tmp);
+      A.set(B);
+    };
+    close(0); close(1);
+    // inside the barrier and the corner's own ground; none on the bridge, under it or between walls. Where that cuts
+    // a bed short, the cut is eased over ~10 m either way (no step in its edge): the limit, softened, never passed
+    const lim = [new Float32Array(N), new Float32Array(N)];
+    for (let i = 0; i < N; i++) {
+      const no = T.hwE[i] < hw - 0.3 || (T.bridge && F1.levelAt(T, i * ds) !== 0);
+      for (let sd = 0; sd < 2; sd++) lim[sd][i] = no ? 0 : Math.min((sd ? T.reachP : T.reachN)[i] - 1.5, (sd ? T.wallP : T.wallN)[i] - 1.5);
+    }
+    for (let sd = 0; sd < 2; sd++) {
+      // (each limit lowered to the least within 10 m, then averaged over 10 m: smooth, and never above the limit)
+      const L0 = lim[sd], E = new Float32Array(N), S = new Float32Array(N), R = 5;
+      for (let i = 0; i < N; i++) { let m = Infinity; for (let k = -R; k <= R; k++) m = Math.min(m, L0[(i + k + N) % N]); E[i] = m; }
+      for (let i = 0; i < N; i++) { let a = 0; for (let k = -R; k <= R; k++) a += E[(i + k + N) % N]; S[i] = Math.min(L0[i], a / (2 * R + 1)); }
+      const Dd = D[sd];
+      for (let i = 0; i < N; i++) {
+        let d = Math.min(Dd[i], S[i]);
+        if (d < inner + 1) d = 0;
+        Dd[i] = d;
       }
-      if (s < 0) { T.wallN = W; T.limN = Lim; } else { T.wallP = W; T.limP = Lim; }
+      // a scrap of bed the limit left (under 30 m long: no real bed is that short) goes
+      const M = Math.round(30 / ds);
+      let z0 = -1;
+      for (let i = 0; i < N; i++) if (!(Dd[i] > 0) && Dd[(i + 1) % N] > 0) { z0 = (i + 1) % N; break; }
+      if (z0 >= 0) for (let k = z0, n = 0; n < N; ) {
+        let b = 0; while (Dd[(k + b) % N] > 0) b++;
+        if (b < M) for (let j = 0; j < b; j++) Dd[(k + j) % N] = 0;
+        let g = 0; while (g < N && !(Dd[(k + b + g) % N] > 0)) g++;
+        k = (k + b + g) % N; n += b + g;
+      }
+      for (let i = 0; i < N; i++) if (Dd[i] > 0) { T.gravel[i] |= sd ? 2 : 1; if (K[sd][i] === 2) T.tarmac[i] |= sd ? 2 : 1; }
+    }
+  }
+
+  /* The barrier on the pit side along the pit lane: the garage fronts along the garages, otherwise at least clear of
+     the pit road (what the cars hit there; the drawn barrier runs behind the garages). */
+  function pitWalls(T) {
+    const P = T.pit;
+    if (!P) return;
+    const N = T.n, L = T.length, ds = T.ds;
+    const total = wrapS(P.s3 - P.s0, L), relG0 = P.gA - P.s0, relG1 = P.gB - P.s0;
+    T.wallPit = new Float32Array(N);
+    for (let i = 0; i < N; i++) {
+      const rel = wrapS(i * ds - P.s0, L);
+      if (rel > total) continue;
+      T.wallPit[i] = rel >= relG0 - 1 && rel <= relG1 + 1 ? P.garFront : Math.max((P.side > 0 ? T.wallP : T.wallN)[i], T.pitOff[i] + P.half + T.pitWork[i] + 3);
     }
   }
 
@@ -1502,8 +2010,12 @@
   /* Pit lane beside the main straight: entry before the line, exit after it. A fast lane runs next to the
      pit wall and a working lane in front of the garages holds one painted box per team.
      Picks the side of the straight with the most free space. */
-  function computePit(T, lane, forceSide) {
+  function computePit(T, lane, forceSide, def) {
     const L = T.length, hw = T.hw, N = T.n, ds = T.ds;
+    // (version 29: pitForce - the side the real pit lane is on, even where the room is tight (Monaco: the harbour
+    // side, between the start straight and the swimming pool section); pitCompact - shallower garages and no paddock
+    // behind them, where there is no room for one)
+    const compact = !!(def && def.pitCompact);
     const ln = lane || [-245, -170, 100, 180];      // (a short straight can have a shorter pit lane)
     const P = {
       s0: L + ln[0], s1: L + ln[1], s2: ln[2], s3: ln[3],   // entry starts, speed limit starts, limit ends, back on track
@@ -1512,7 +2024,7 @@
       work: 6,                 // working lane (pit boxes) between the fast lane and the garages
       wallOff: hw + 5,         // pit wall between the track and the pit lane
       boxOff: hw + 15.5,       // centre of the pit boxes
-      garFront: hw + 19.5, garBack: hw + 31,
+      garFront: hw + 19.5, garBack: hw + (compact ? 25.5 : 31), paddock: !compact,
       side: 0
     };
     let bestSide = 0, bestClear = -Infinity;
@@ -1529,7 +2041,7 @@
       }
       // prefer the inside of the circuit when both sides have room (or the side the track asks for, if it fits)
       const inside = (T.turnSign || 1) === side ? 25 : 0;
-      if (forceSide === side && clear >= hw + 12) { bestClear = clear; bestSide = side; break; }
+      if (forceSide === side && (clear >= hw + 12 || (def && def.pitForce))) { bestClear = Math.max(clear, hw + 12); bestSide = side; break; }
       if (clear + inside > bestClear) { bestClear = clear + inside; bestSide = side; }
     }
     if (bestClear < hw + 12) { T.pit = null; return; }
@@ -1538,7 +2050,6 @@
     T.pitOff = new Float32Array(N).fill(NaN);
     T.pitWork = new Float32Array(N);
     T.pitWall = new Uint8Array(N);
-    T.wallPit = new Float32Array(N);
     const total = wrapS(P.s3 - P.s0, L), entry = wrapS(P.s1 - P.s0, L), exit = wrapS(P.s3 - P.s2, L);
     const edge = hw - 2.5;
     const smooth = function (t) { return t * t * (3 - 2 * t); };
@@ -1558,8 +2069,6 @@
       if (rel > entry + 6 && rel < total - exit - 6) T.pitWall[i] = 1;
       // working lane: full width in front of the garages, tapering in and out over 15 m
       T.pitWork[i] = P.work * Math.max(0, Math.min(1, (rel - (relG0 - 15)) / 15, ((relG1 + 15) - rel) / 15));
-      // barrier on the pit side: the garage fronts along the garages, otherwise at least clear of the pit road
-      T.wallPit[i] = rel >= relG0 - 1 && rel <= relG1 + 1 ? P.garFront : Math.max((P.side > 0 ? T.wallP : T.wallN)[i], off + P.half + T.pitWork[i] + 3);
     }
   }
 
@@ -1696,7 +2205,9 @@
         if (oi >= 0 && Math.sqrt(od) < Math.sqrt(bd) + 12 && Math.abs(Math.cos(heading - T.hd[oi])) > Math.abs(Math.cos(heading - T.hd[bi]))) { bi = oi; bd = od; }
       }
     } else {
-      for (let k = -28; k <= 28; k++) {
+      // (up to 80 m either way - version 29, was 56 m: where the grass inside a hairpin is open, a car crossing it
+      // finds the other side of the hairpin; barriers stand between parts of the track further apart than that)
+      for (let k = -40; k <= 40; k++) {
         let i = hint + k;
         if (i < 0) i += N; else if (i >= N) i -= N;
         const dx = x - X[i], dy = y - Y[i];
@@ -1735,13 +2246,15 @@
   F1.surfaceAt = function (T, idx, d) {
     const ad = d < 0 ? -d : d;
     if (ad <= T.hw) return 0;
-    if (ad <= T.hw + T.kerbW && T.kerb[idx]) return 1;
+    if (ad <= T.hw + T.kerbW && (T.kerb[idx] & (d < 0 ? 1 : 2))) return 1;     // (version 29: kerbs on each side apart)
     if (T.pit) {
       const po = T.pitOff[idx];
       if (po === po && (d > 0 ? 1 : -1) === T.pit.side && ad >= po - T.pit.half && ad <= po + T.pit.half + T.pitWork[idx]) return 4;
     }
-    const bit = d < 0 ? 1 : 2;
-    if (T.gravel[idx] & bit) return 3;     // gravel starts where the kerb ends, or at the track edge where there is no kerb
+    // gravel (or a tarmac run-off) starts where the kerb ends, or at the track edge where there is no kerb, and goes
+    // out as far as the bed does (version 29; it went on to the barrier)
+    const gd = d < 0 ? T.gravN[idx] : T.gravP[idx];
+    if (gd > 0 && ad <= gd) return T.tarmac[idx] & (d < 0 ? 1 : 2) ? 5 : 3;
     return T.street ? 5 : 2;               // street circuits: dusty paved run-off instead of grass
   };
 

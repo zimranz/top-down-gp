@@ -999,7 +999,7 @@
     let atk = null, atkDS = -Infinity, atkV = 0;           // the nearest car close behind (for defending)
     // really off the track: the middle of the car past the kerb (version 21; was 0.8 m past the white line, which on a
     // wide kerb is still on the kerb)
-    const offTrack = c.dist > T.hw + (T.kerb[c.seg] ? T.kerbW : 0) + 0.5;
+    const offTrack = c.dist > T.hw + (T.kerb[c.seg] & (c.d < 0 ? 1 : 2) ? T.kerbW : 0) + 0.5;
     const myExt = halfWidthOnTrack(c, T);
     if (S.collisions) {
       const cars = S.cars;
@@ -1278,7 +1278,9 @@
     // ---- mistakes (armed at a braking zone, see below)
     // how far out the car may go: onto the kerb where there is one; where there isn't, no further than the racing line
     // goes (version 21: room + 0.3 put the outside wheels just past the white line - on the grass where there is no kerb)
+    // (version 29: each side on its own - the kerbs are on the inside at the apex and the outside at the exit)
     let mkType = null, mkRel = 0, edge = passing && !urgent ? passMax : T.kerb[i] ? room + 0.3 : room - 0.25;
+    let edgeN = passing && !urgent ? passMax : T.kerb[i] & 1 ? room + 0.3 : room - 0.25, edgeP = passing && !urgent ? passMax : T.kerb[i] & 2 ? room + 0.3 : room - 0.25;
     const mk = ai.mk;
     if (mk) {
       mkRel = F1.wrapS(c.s - mk.s, L);                  // metres since the braking point
@@ -1293,6 +1295,7 @@
         if (hwE < T.hw - 0.05) edge = Math.min(edge, hwE - 0.4);     // between walls: a mistake stays off them
         // (where another part of the track is close, the barrier can be just past the kerb: a mistake stays off it)
         edge = Math.min(edge, Math.min(T.wallN[i], T.wallP[i]) - 2);
+        edgeN = edgeP = edge;
       }
     }
 
@@ -1308,15 +1311,16 @@
     // ahead of us. A car mostly behind us gives way itself (yieldV, above); when we lifted for it as well, the two
     // waited for each other and crawled - in Baku's narrow old town the whole field queued up behind them for minutes.
     let squeezeV = Infinity;
-    if (lo > edge || hi < -edge) {
-      const fromLo = lo > edge, kerbS = T.kerb[i] ? T.kerbW : 0;
+    if (lo > edgeP || hi < -edgeN) {
+      const fromLo = lo > edgeP, kerbS = T.kerb[i] & (fromLo ? 2 : 1) ? T.kerbW : 0;
       edge = Math.min(Math.max(lo, -hi), hwE < T.hw - 0.05 ? hwE - 0.3 : T.hw + kerbS - 0.9);
+      if (fromLo) edgeP = Math.min(edgeP, edge); else edgeN = Math.min(edgeN, edge);
       if ((fromLo ? loS : hiS) > 0) squeezeV = (fromLo ? loV : hiV) - 2;
     }
     // off the track with a car coming (version 21): run on beside the track, just off its edge (ready to come back on),
     // until it has gone past; with one a little further back, come back on along the edge and stay there for a moment
     const sideOff = c.d > 0 ? 1 : -1;
-    if (offTrack && rejoinBlocked) latT = sideOff * Math.min(c.dist, T.hw + (T.kerb[i] ? T.kerbW : 0) + 1.6);
+    if (offTrack && rejoinBlocked) latT = sideOff * Math.min(c.dist, T.hw + (T.kerb[i] & (sideOff < 0 ? 1 : 2) ? T.kerbW : 0) + 1.6);
     else if (offTrack && rejoinEdge) { latT = sideOff * (T.hw - 1.6); ai.rejoin = { side: sideOff, until: now + 2.5 }; }
     if (ai.rejoin) {
       if (now > ai.rejoin.until || offTrack || cv > vFree * 0.85) ai.rejoin = null;
@@ -1324,11 +1328,11 @@
     }
     // (version 21: the line only reaches past the edge when the car is really off the track. Before, a car a little
     // past the edge - a wheel on the grass at a corner exit - had its line follow it out there, and it stayed off.)
-    const latLim = offTrack ? Math.max(edge, c.dist) : edge;
+    const limN = offTrack && c.d < 0 ? Math.max(edgeN, c.dist) : edgeN, limP = offTrack && c.d > 0 ? Math.max(edgeP, c.dist) : edgeP;
     if (S.rollHold && c.rollLane !== undefined) latT = c.rollLane;          // (a restart two by two: stay in line)
-    latT = clamp(latT, -latLim, latLim);
+    latT = clamp(latT, -limN, limP);
     // and the bias (passing, defending...) never carries the line past the edge as the racing line runs out to it
-    if (!offTrack) ai.bias = clamp(ai.bias, -edge - T.rlOff[i], edge - T.rlOff[i]);
+    if (!offTrack) ai.bias = clamp(ai.bias, -edgeN - T.rlOff[i], edgeP - T.rlOff[i]);
     ai.latT = latT;
     const tx = T.x[i] + T.nx[i] * latT, ty = T.y[i] + T.ny[i] * latT;
     const ca = Math.cos(c.a), sa = Math.sin(c.a);
@@ -1347,7 +1351,7 @@
     // back in before it gets there. (Not for a mistake, a car heading into the pits, or one off the track.)
     let guard = 0;
     if (!mkType && !offTrack && !c.inPit && !(pl && pl.stage === 'in')) {
-      const sg = c.seg, kerbG = T.kerb[sg] ? T.kerbW : 0;
+      const sg = c.seg, kerbG = T.kerb[sg] & (c.d < 0 ? 1 : 2) ? T.kerbW : 0;
       const limG = Math.min(hwE, T.hw) + kerbG - 1.05;
       if (Math.abs(latT) <= limG + 0.05) {
         const vlat = c.vx * T.nx[sg] + c.vy * T.ny[sg];          // moving across the track (+: towards +d)
@@ -1516,18 +1520,18 @@
      the car pointing across the track, so cutting straight across a hairpin counts like any other cut. */
   const TL_TYRE = 0.95, TL_MORE = 0.475, TL_TOUCH = 0.35;  // (the tyres' outsides are 0.95 m from the car's centre)
   const TL_SLIDE = 0.8;                                    // (version 22: sliding = nose this far (rad) from the way it goes)
-  function tlEdge(T, i) { return T.hw + (T.kerb[i] ? T.kerbW : 0) + TL_TYRE; }
+  function tlEdge(T, i, side) { return T.hw + (T.kerb[i] & (side < 0 ? 1 : 2) ? T.kerbW : 0) + TL_TYRE; }   // (version 29: each side's own kerb)
   // length of the track-limit line on one side between two points along the track
   function tlLegal(T, s0, s1, side) {
     const L = T.length, ds = T.ds, span = F1.wrapS(s1 - s0, L);
-    const a = F1.trackPoint(T, s0, side * tlEdge(T, F1.idxAt(T, s0)));
+    const a = F1.trackPoint(T, s0, side * tlEdge(T, F1.idxAt(T, s0), side));
     let len = 0, px = a.x, py = a.y;
     let i = (Math.floor(F1.wrapS(s0, L) / ds) + 1) % T.n;
     for (let k = 0; k < span / ds - 1 && k < T.n; k++, i = (i + 1) % T.n) {
-      const off = side * tlEdge(T, i), x = T.x[i] + T.nx[i] * off, y = T.y[i] + T.ny[i] * off;
+      const off = side * tlEdge(T, i, side), x = T.x[i] + T.nx[i] * off, y = T.y[i] + T.ny[i] * off;
       len += Math.hypot(x - px, y - py); px = x; py = y;
     }
-    const b = F1.trackPoint(T, s1, side * tlEdge(T, F1.idxAt(T, s1)));
+    const b = F1.trackPoint(T, s1, side * tlEdge(T, F1.idxAt(T, s1), side));
     return len + Math.hypot(b.x - px, b.y - py);
   }
   // the quickest a hard AI could get between two points on the racing line (no time lost accelerating)
@@ -2560,7 +2564,7 @@
   Session.prototype.trackLimits = function (c, dt) {
     const T = this.track;
     if (this.phase === 'countdown' || this.phase === 'done' || c.finished || c.qualiDone) { c.tlOff = false; c.gbOff = false; return; }
-    const side = c.d > 0 ? 1 : -1, beyond = c.dist - tlEdge(T, c.seg);
+    const side = c.d > 0 ? 1 : -1, beyond = c.dist - tlEdge(T, c.seg, side);
     if (c.resetAt) { c.resetAt = false; if (c.tlOff && beyond <= 0) { c.tlOff = false; this.tlJudge(c); return; } }
     if (beyond > 0) {
       if (!c.tlOff) {
@@ -2653,7 +2657,7 @@
       hint = Q.idx; c.seg = Q.idx;
       if (prevS !== null) { let ds = Q.s - prevS; if (ds < -L / 2) ds += L; else if (ds > L / 2) ds -= L; rd += ds; }
       prevS = Q.s;
-      const side = Q.d > 0 ? 1 : -1, beyond = Q.dist - tlEdge(T, Q.idx);
+      const side = Q.d > 0 ? 1 : -1, beyond = Q.dist - tlEdge(T, Q.idx, side);
       if (beyond > 0) {
         if (!off) off = { side: side, s0: Q.s, rd0: rd, t0: k * dt, path: 0, max: 0, bad: false };
         else off.path += Math.hypot(x - p[3 * k - 3], y - p[3 * k - 2]);

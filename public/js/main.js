@@ -3694,12 +3694,12 @@
   /* What's new (version 20): once after each update, on the home screen, for players who had played before (a new
      player just starts). The lines are this version's main changes. */
   const WHATS_NEW = [
-    '<b>New scenery:</b> grass mown in squares, raked gravel, leafy trees, rooftops in the cities and empty grandstands with roofs',
-    '<b>Friends straight away:</b> the list could take 15 seconds to show; now it\u2019s there at once, even while the server wakes up',
-    '<b>Smoother menus:</b> track pictures appear at once, and long lists scroll smoothly',
-    '<b>A whole season in one tap:</b> choosing a calendar, the 2026 and 2027 filters pick every race in order',
-    '<b>Tidier Championship and Daily challenge:</b> fewer words, and everything fits on every screen',
-    '<b>Time Trial leaderboard:</b> just the times, with no lines under them'
+    '<b>Smooth barriers:</b> no more spikes in the hairpins, and the wall you hit is where you see it',
+    '<b>Run-off, gravel and kerbs like the real tracks:</b> wider at the fast corners, tarmac where the real track has it',
+    '<b>Tyre walls, concrete walls and impact barriers,</b> with brake boards and marshal posts',
+    '<b>Every track its own look:</b> desert, dunes, farmland, forests and palms; lakes, harbours and the sea',
+    '<b>Landmarks, stands and flags:</b> Suzuka\u2019s Ferris wheel, Monaco\u2019s tunnel, crowds in their colours',
+    '<b>Monaco\u2019s pit lane</b> is on the harbour side, as on the real track'
   ];
   function whatsNew() {
     const KEY = 'topdowngp.seenVersion';
