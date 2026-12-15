@@ -318,10 +318,6 @@ body.touch .keys-box, body.touch .key-only { display: none; }
   font-weight: 900; font-size: calc(13px * var(--tk)); display: flex; align-items: center; justify-content: center; }
 .cal-note { margin-top: -4px; }
 /* championship calendar: Select all / Clear all (the online lobby: small, beside the heading, for the host) */
-.cal-btns { display: flex; gap: 6px; margin: 2px 0 10px; }
-.cal-btns.mini { display: inline-flex; margin: 0 0 0 10px; vertical-align: middle; }
-.cal-btns.mini .btn { padding: 3px 10px; font-size: calc(12px * var(--tk)); }
-.cal-btns.hidden { display: none; }
 .champ-continue { display: flex; align-items: center; gap: 12px; padding: 12px 20px; border-bottom: 1px solid var(--line); background: rgba(225,6,0,0.1); }
 .champ-continue.hidden { display: none; }
 .champ-continue .cc-text { flex: 1; display: flex; flex-direction: column; gap: 2px; }

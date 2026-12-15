@@ -2,7 +2,8 @@
 /* Top-Down GP — the game's files (version 21): served small and cached properly.
 
    At start-up every file under public/ and shared/ is read once: a content hash for each (8 hex digits), and for the
-   text files (scripts, styles, pages, SVG pictures) a gzip and a brotli copy, all kept in memory (about 2 MB).
+   text files (scripts, styles, pages, SVG pictures) a gzip and a brotli copy, all kept in memory (about 2 MB) - the
+   copies made in the background once the server is answering (version 28).
 
    The pages (index.html, privacy.html, faq.html) and the style sheet are rewritten so that the game's own files are asked for
    as name?v=<hash>. Such a request is kept by the browser for a year ("immutable"): an update changes the hash, so the
@@ -90,19 +91,32 @@ module.exports = function (app, opts) {
     files.set('/sw.js', { raw: Buffer.from(body), ext: '.js', hash: hash(Buffer.from(body)), sw: true });
   }
 
-  // compressed copies of the text files (brotli at 10: nearly the smallest, still quick to make)
-  let rawBytes = 0, brBytes = 0;
+  let rawBytes = 0;
   files.forEach(function (f) {
     f.type = TYPES[f.ext] || 'application/octet-stream';
     f.text = !!TEXT[f.ext];
+    f.zip = f.text && f.raw.length > 600;             // (worth a compressed copy)
     f.etag = 'W/"' + f.hash + '"';
     rawBytes += f.raw.length;
-    if (f.text && f.raw.length > 600) {
+  });
+  /* Compressed copies of the text files (brotli at 10: nearly the smallest, still quick to make). Version 28: made in
+     the background once the server is answering, one file at a time (compress(), from server.js) - it took most of a
+     second before the server answered anything, many seconds on a small server that has just woken up. A file asked
+     for before its turn gets a quick gzip copy there and then. */
+  function compress(done) {
+    const list = Array.from(files.values()).filter(function (f) { return f.zip; });
+    let i = 0, bytes = 0;
+    files.forEach(function (f) { if (!f.zip) bytes += f.raw.length; });
+    const one = function () {
+      if (i >= list.length) { if (done) done(Math.round(bytes / 1024)); return; }
+      const f = list[i++];
       f.gz = zlib.gzipSync(f.raw, { level: 9 });
       f.br = zlib.brotliCompressSync(f.raw, { params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 10, [zlib.constants.BROTLI_PARAM_SIZE_HINT]: f.raw.length } });
-      brBytes += f.br.length;
-    } else brBytes += f.raw.length;
-  });
+      bytes += f.br.length;
+      setTimeout(one, 2);
+    };
+    one();
+  }
 
   function send(req, res, f) {
     const v = req.query && req.query.v;
@@ -110,10 +124,12 @@ module.exports = function (app, opts) {
     res.set('ETag', f.etag);
     res.set('Content-Type', f.type);
     if (f.sw) res.set('Service-Worker-Allowed', '/');
-    if (f.gz) res.set('Vary', 'Accept-Encoding');
+    if (f.zip) res.set('Vary', 'Accept-Encoding');
     const inm = req.headers['if-none-match'];
     if (inm && inm.split(/\s*,\s*/).indexOf(f.etag) >= 0) { res.status(304).end(); return; }
     const ae = String(req.headers['accept-encoding'] || '');
+    // (version 28: asked for before the background copies were made - a quick gzip copy now)
+    if (f.zip && !f.gz && /\bgzip\b/.test(ae)) f.gz = zlib.gzipSync(f.raw, { level: 6 });
     let body = f.raw;
     if (f.br && /\bbr\b/.test(ae)) { body = f.br; res.set('Content-Encoding', 'br'); }
     else if (f.gz && /\bgzip\b/.test(ae)) { body = f.gz; res.set('Content-Encoding', 'gzip'); }
@@ -137,6 +153,6 @@ module.exports = function (app, opts) {
     build: build,
     files: files.size,
     rawKB: Math.round(rawBytes / 1024),
-    sentKB: Math.round(brBytes / 1024)
+    compress: compress
   };
 };

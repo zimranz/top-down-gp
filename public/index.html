@@ -117,7 +117,6 @@
               </div>
             </div>
             <div class="lb-list" id="tt-lb"></div>
-            <div class="lb-foot"><span id="tt-lb-note"></span><span id="tt-lb-friends"></span></div>
             <p class="ttp-note">Only laps driven with no AI cars on track go on the leaderboard.</p>
           </div>
         </div>
@@ -228,12 +227,13 @@
         <h2>Championship</h2>
         <button class="btn red start-head" id="champ-start">Start season</button>
       </div>
-      <div class="champ-continue hidden" id="champ-continue">
-        <div class="cc-text"><b id="cc-title">Season in progress</b><span id="cc-sub"></span></div>
-        <button class="btn ghost" id="cc-standings">Standings</button>
-        <button class="btn red" id="cc-go">Continue season</button>
-      </div>
       <div class="setup">
+        <!-- (version 28: at the top of the page's content, scrolling away with it - it stayed put before) -->
+        <div class="champ-continue hidden" id="champ-continue">
+          <div class="cc-text"><b id="cc-title">Season in progress</b><span id="cc-sub"></span></div>
+          <button class="btn ghost" id="cc-standings">Standings</button>
+          <button class="btn red" id="cc-go">Continue season</button>
+        </div>
         <div class="setup-picks">
           <div class="pick cal" id="champ-trackpick" role="button" tabindex="0"></div>
           <div class="pick drv" id="champ-driverpick" role="button" tabindex="0" aria-label="Your driver: change"></div>
@@ -427,7 +427,8 @@
           <div class="settings-grid" id="lobby-settings">
             <label class="span2">Mode<select id="set-mode"><option value="single">Single race weekend</option><option value="champ">Championship (a season of races)</option></select></label>
             <div class="lobby-cal span2" id="lobby-cal">
-              <div class="cal-head">Calendar <span id="lobby-cal-n"></span><span class="cal-btns mini" id="lobby-cal-btns"><button type="button" class="btn small" id="lobby-cal-all" title="Every track of the 2026 calendar, in order">2026 calendar</button><button type="button" class="btn small" id="lobby-cal-2027" title="The 24 races of the 2027 calendar, in order">2027 calendar</button><button type="button" class="btn small ghost" id="lobby-cal-none">Clear all</button></span></div>
+              <!-- (version 28: no 2026 / 2027 / Clear all buttons here - the track picker has them) -->
+              <div class="cal-head">Calendar <span id="lobby-cal-n"></span></div>
               <div class="pick lobby-pick cal" id="lobby-calpick" role="button" tabindex="0"></div>
             </div>
             <div class="span2 lobby-track" id="set-track-wrap"><span class="lt-head">Track</span><div class="pick lobby-pick" id="lobby-trackpick" role="button" tabindex="0"></div><select id="set-track" class="hidden" aria-hidden="true" tabindex="-1"></select></div>

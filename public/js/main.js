@@ -8,7 +8,7 @@
   Input.init();
   const GameAudio = window.GameAudio;
   document.querySelectorAll('#version, .ver-t').forEach(function (v) { v.textContent = 'Version ' + F1.VERSION; });
-  document.querySelectorAll('.cal-note').forEach(function (n) { n.textContent = 'Click the tracks in the order you want to race them (2 to ' + Object.keys(F1.TRACK_DEFS).length + ' races).'; });
+  document.querySelectorAll('.cal-note').forEach(function (n) { n.textContent = 'Pick the tracks in race order (2 to ' + Object.keys(F1.TRACK_DEFS).length + ' races).'; });   // (version 28: shorter, and not "Click" on a phone)
   GameAudio.load();
   syncSoundUI();
   // menu clicks: a rising sound for the big red buttons, a falling one for going back, a tap for the rest
@@ -469,10 +469,17 @@
     Picker.open(multi ? 'Choose your calendar' : 'Choose a track', true);
     const chips = $('picker-chips'), body = $('picker-body'), foot = $('picker-foot');
     chips.classList.remove('hidden');
-    [['all', 'All'], ['calendar', '2026 calendar'], ['classic', 'Classic tracks'], ['special', 'Specials'], ['night', 'Night races'], ['notime', 'No time yet']].forEach(function (c) {
+    // (version 28: a 2027 calendar filter; choosing a calendar, the 2026 and 2027 filters also pick that whole season,
+    // in race order - the buttons for that at the bottom are gone)
+    const seasons = { calendar: F1.calendarTracks, y27: F1.calendar2027 };
+    [['all', 'All'], ['calendar', '2026 calendar'], ['y27', '2027 calendar'], ['classic', 'Classic tracks'], ['special', 'Specials'], ['night', 'Night races'], ['notime', 'No time yet']].forEach(function (c) {
       const b = el('button', 'chip' + (c[0] === filter ? ' on' : ''), c[1]);
       b.type = 'button';
-      b.addEventListener('click', function () { filter = c[0]; chips.querySelectorAll('.chip').forEach(function (x) { x.classList.toggle('on', x === b); }); draw(); });
+      if (multi && seasons[c[0]]) { b.id = c[0] === 'y27' ? 'picker-2027' : 'picker-2026'; b.title = 'Every race of the ' + c[1] + ', in race order'; }
+      b.addEventListener('click', function () {
+        filter = c[0]; chips.querySelectorAll('.chip').forEach(function (x) { x.classList.toggle('on', x === b); }); draw();
+        if (multi && seasons[c[0]]) { o.calendar.length = 0; Array.prototype.push.apply(o.calendar, seasons[c[0]]()); mark(); o.onChange(); }
+      });
       chips.appendChild(b);
     });
     const mark = function () {
@@ -484,7 +491,7 @@
         if (k >= 0) b.appendChild(el('span', 'round-badge', String(k + 1)));
       });
       const n = o.calendar.length;
-      $('picker-n').textContent = n ? n + (n === 1 ? ' race' : ' races') : 'Click the tracks in the order you want to race them';
+      $('picker-n').textContent = n ? n + (n === 1 ? ' race' : ' races') : 'Pick the tracks in race order';   // (version 28: shorter)
       $('picker-done').disabled = n < 2;
       $('picker-done').textContent = n < 2 ? 'Pick at least 2' : 'Done';
     };
@@ -492,6 +499,7 @@
       body.innerHTML = '';
       let groups;
       if (filter === 'calendar') groups = [['2026 calendar', ids.filter(function (id) { return !classic(id) && !special(id); })]];
+      else if (filter === 'y27') groups = [['2027 calendar', F1.calendar2027()]];
       else if (filter === 'classic') groups = [['Classic tracks', ids.filter(classic)]];
       else if (filter === 'special') groups = [['Specials', ids.filter(special)]];
       else if (filter === 'night') groups = [['Night races', ids.filter(function (id) { return F1.TRACK_DEFS[id].night; })]];
@@ -522,15 +530,11 @@
     if (multi) {
       foot.classList.remove('hidden');
       const n = el('span', 'pk-n'); n.id = 'picker-n';
-      const all = el('button', 'btn small', '2026 calendar'); all.type = 'button'; all.title = 'Every track of the 2026 calendar, in order';
-      const y27 = el('button', 'btn small', '2027 calendar'); y27.type = 'button'; y27.id = 'picker-2027'; y27.title = 'The 24 races of the 2027 calendar, in order';
-      const none = el('button', 'btn small ghost', 'Clear'); none.type = 'button';
+      const none = el('button', 'btn small ghost', 'Clear'); none.type = 'button'; none.id = 'picker-clear';
       const done = el('button', 'btn red', 'Done'); done.type = 'button'; done.id = 'picker-done';
-      all.addEventListener('click', function () { o.calendar.length = 0; Array.prototype.push.apply(o.calendar, F1.calendarTracks()); mark(); o.onChange(); });
-      y27.addEventListener('click', function () { o.calendar.length = 0; Array.prototype.push.apply(o.calendar, F1.calendar2027()); mark(); o.onChange(); });
       none.addEventListener('click', function () { o.calendar.length = 0; mark(); o.onChange(); });
       done.addEventListener('click', function () { Picker.close(); });
-      foot.append(n, all, y27, none, done);
+      foot.append(n, none, done);
     }
     draw();
   }
@@ -591,20 +595,34 @@
     box.classList.toggle('empty', !cal.length);
     const top = el('div', 'ctop'), list = el('div', 'clist'), btns = el('div', 'tbtns');
     top.append(el('h3', null, 'Your calendar'), el('span', null, cal.length ? cal.length + (cal.length === 1 ? ' race' : ' races') : ''));
-    if (!cal.length) list.appendChild(el('p', 'cempty', 'Choose 2 or more tracks, in the order you want to race them.'));
+    if (!cal.length) list.appendChild(el('p', 'cempty', 'Pick 2 or more tracks, in race order.'));   // (version 28: shorter)
     else {
-      const shown = cal.length > 16 ? 15 : cal.length;
-      cal.slice(0, shown).forEach(function (id, i) {
-        const d = F1.TRACK_DEFS[id], row = el('div', 'citem'), f = el('span', 'tflag');
-        f.innerHTML = window.Flags.svg(d.country);
-        row.append(el('i', null, String(i + 1)), f, el('span', 'cn', d.short || d.name));
-        list.appendChild(row);
-      });
-      if (cal.length > shown) list.appendChild(el('div', 'citem more', '+' + (cal.length - shown) + ' more'));
+      // (version 28: as many tracks as fit in the room the box has - beside the settings it is as tall as they are -
+      // with "+N more" in the last place; until it is laid out, and in one column, up to 16)
+      const fill = function (n) {
+        list.innerHTML = '';
+        cal.slice(0, n).forEach(function (id, i) {
+          const d = F1.TRACK_DEFS[id], row = el('div', 'citem'), f = el('span', 'tflag');
+          f.innerHTML = window.Flags.svg(d.country);
+          row.append(el('i', null, String(i + 1)), f, el('span', 'cn', d.short || d.name));
+          list.appendChild(row);
+        });
+        if (cal.length > n) list.appendChild(el('div', 'citem more', '+' + (cal.length - n) + ' more'));
+      };
+      let shown = cal.length > 16 ? 15 : cal.length;
+      fill(shown);
+      const fit = function () {
+        if (!list.isConnected || !list.firstElementChild) return;
+        const rowH = list.firstElementChild.getBoundingClientRect().height;
+        if (!rowH) return;
+        const slots = Math.floor((list.clientHeight + 1) / rowH) * 2;
+        const n = cal.length <= slots ? cal.length : Math.max(1, slots - 1);
+        if (n !== shown && slots >= 2) { shown = n; fill(n); }
+      };
+      requestAnimationFrame(fit);
+      if (box.calFit) box.calFit.disconnect();
+      if (window.ResizeObserver) { box.calFit = new ResizeObserver(fit); box.calFit.observe(list); }
     }
-    // (version 27: the points on one line - on a phone the last one was left on a line of its own)
-    const note = el('p', 'cnote', 'Points for the top 10: ');
-    note.append(el('span', 'nw', '25, 18, 15, 12, 10, 8, 6, 4, 2, 1.'), el('br'), document.createTextNode('The same rivals race you all season.'));
     const change = el('button', 'btn small' + (cal.length ? '' : ' red'), cal.length ? 'Change tracks' : 'Choose the tracks');
     change.type = 'button';
     const y26 = el('button', 'btn small', '2026 calendar');
@@ -613,7 +631,7 @@
     y26.setAttribute('data-pad', '');
     y26.addEventListener('click', function (e) { e.stopPropagation(); o.calendar.length = 0; Array.prototype.push.apply(o.calendar, F1.calendarTracks()); o.onChange(); });
     btns.append(change, y26);
-    box.append(top, list, note, btns);
+    box.append(top, list, btns);                    // (version 28: no line about the points and rivals - not needed)
     box.onclick = function () { openTrackPicker(o); };
     box.onkeydown = function (e) { if (e.target === box && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); openTrackPicker(o); } };
   }
@@ -692,10 +710,9 @@
   function showLeaderboard() {
     const tr = ttOpts.track, real = tr && tr !== 'random';
     document.querySelectorAll('#tt-lb-tabs button').forEach(function (b) { const on = b.dataset.v === lbTab; b.classList.toggle('on', on); b.setAttribute('aria-selected', on ? 'true' : 'false'); });
-    $('tt-lb-note').textContent = ''; $('tt-lb-friends').textContent = '';
     if (!real) { $('tt-lb').innerHTML = ''; $('tt-lb').dataset.track = ''; $('tt-lb').appendChild(el('p', 'lb-msg', tr ? 'A random track: its leaderboard shows when you know which one it is.' : 'Choose a track to see its leaderboard.')); return; }
     const best = window.TTBoard.list(tr)[0];
-    window.Account.ttBoard({ track: tr, tab: lbTab, list: $('tt-lb'), note: $('tt-lb-note'), friendsNote: $('tt-lb-friends'), local: best ? { t: best.t, d: F1.seatOf(best.d) } : null });
+    window.Account.ttBoard({ track: tr, tab: lbTab, list: $('tt-lb'), local: best ? { t: best.t, d: F1.seatOf(best.d) } : null });
   }
   document.querySelectorAll('#tt-lb-tabs button').forEach(function (b) { b.addEventListener('click', function () { lbTab = b.dataset.v; showLeaderboard(); }); });
   function openTT(keep) {
@@ -1073,12 +1090,12 @@
       if (c.done) {
         const w = st.drivers[0];
         $('cc-title').textContent = 'Last season: ' + (w.id === c.opts.driverId ? 'you were World Champion!' : F1.driver(w.id).name + ' was World Champion');
-        $('cc-sub').textContent = 'You finished P' + (me + 1) + ' with ' + st.drivers[me].pts + ' points. Starting a new season replaces it.';
+        $('cc-sub').textContent = 'Finished P' + (me + 1) + ' with ' + st.drivers[me].pts + (st.drivers[me].pts === 1 ? ' point' : ' points') + '. A new season replaces it.';   // (version 28: shorter)
         $('cc-go').style.display = 'none';
       } else {
         const next = F1.TRACK_DEFS[c.calendar[c.rounds.length]].name;
         $('cc-title').textContent = 'Season in progress: round ' + (c.rounds.length + 1) + ' of ' + c.calendar.length + ' — ' + next;
-        $('cc-sub').textContent = (c.rounds.length ? 'You are P' + (me + 1) + ' with ' + st.drivers[me].pts + ' points. ' : '') + 'Starting a new season replaces it.';
+        $('cc-sub').textContent = (c.rounds.length ? 'P' + (me + 1) + ' with ' + st.drivers[me].pts + (st.drivers[me].pts === 1 ? ' point' : ' points') + '. ' : '') + 'A new season replaces it.';
         $('cc-go').style.display = '';
       }
     }
@@ -2866,7 +2883,6 @@
     $('set-track-wrap').classList.toggle('hidden', champ);
     if (champ) showLobbyCal(cal, isHost);
     $('lobby-cal-n').textContent = cal.length ? '(' + cal.length + (cal.length === 1 ? ' race' : ' races') + ')' : (isHost ? '(choose 2 or more tracks)' : '');
-    $('lobby-cal-btns').classList.toggle('hidden', !isHost);
     fillSelect($('set-track'), [['random', 'Surprise me']].concat(Object.keys(F1.TRACK_DEFS).map(function (id) { return [id, F1.TRACK_DEFS[id].name]; })), s.track);
     if (!champ) showLobbyTrack(s.track, isHost);
     ['p1', 'p2', 'p3'].forEach(function (k) { fillSelect($('set-' + k), [[0, 'Skip'], [1, '1 lap'], [2, '2 laps'], [3, '3 laps']], s[k] || 0); });
@@ -2913,9 +2929,6 @@
       });
     }
   }
-  $('lobby-cal-all').addEventListener('click', function () { if (net) net.socket.emit('settings', { calendar: F1.calendarTracks() }); });
-  $('lobby-cal-2027').addEventListener('click', function () { if (net) net.socket.emit('settings', { calendar: F1.calendar2027() }); });
-  $('lobby-cal-none').addEventListener('click', function () { if (net) net.socket.emit('settings', { calendar: [] }); });
   ['set-mode', 'set-track', 'set-p1', 'set-p2', 'set-p3', 'set-quali', 'set-reverse', 'set-race', 'set-ai', 'set-level', 'set-draft', 'set-tyres', 'set-weather', 'set-teampace', 'set-damage'].forEach(function (id) {
     $(id).addEventListener('change', function () {
       const map = { 'set-mode': 'mode', 'set-track': 'track', 'set-p1': 'p1', 'set-p2': 'p2', 'set-p3': 'p3', 'set-quali': 'qualiLaps', 'set-reverse': 'reverseGrid',
@@ -3605,6 +3618,8 @@
     }
   };
   let menuOdd = false;
+  let lastScroll = -1e9;            // (version 28: when a list was last scrolled - see frame)
+  document.addEventListener('scroll', function () { lastScroll = performance.now(); }, { capture: true, passive: true });
   /* Time played: counted while a session is on screen and running (not in the menus or results, not in the pause menu
      or its 3-2-1, not behind the loading card, not in the garage - version 22 - and not while this tab is hidden), for
      each track. Added to your career
@@ -3642,6 +3657,10 @@
       if (scr && scr.id !== 'home') draw = false;
       else { menuOdd = !menuOdd; draw = menuOdd; }
     }
+    // (version 28) every device: not while the track or driver picker is open, nor while a list scrolls - drawing the
+    // race behind the glass made the list's scrolling stutter and its pictures come late on a laptop on battery. The
+    // picture behind stays as it was (blurred); the race goes on.
+    if (draw && game.kind === 'attract' && (Picker.isOpen() || now - lastScroll < 250)) draw = false;
     if (draw) { try { game.render(R, acc / F1.DT, dt); } catch (err) { console.error(err); } }
     // sound: only while a session is on screen (not in menus, pause or results)
     const audioOn = mode !== 'menu' && game.kind !== 'attract' && game.kind !== 'replay' && $('overlay').classList.contains('hidden') && $('pause').classList.contains('hidden') && !(game.resumeT > 0) && !game.frozen;
@@ -3675,12 +3694,12 @@
   /* What's new (version 20): once after each update, on the home screen, for players who had played before (a new
      player just starts). The lines are this version's main changes. */
   const WHATS_NEW = [
-    '<b>Slipstream makes sense:</b> you only get a tow from a car you could hit. None in qualifying, and none in Time Trial &amp; Practice with contact off, where the AI cars are now see-through',
-    '<b>Your best lap is your own speed:</b> a lap with a tow no longer counts as your best lap, and saved best laps that had one were taken out',
-    '<b>Online:</b> no more jumping back after a connection hiccup, and a touch in practice no longer makes your car jump',
-    '<b>Time Trial leaderboard:</b> wide enough again for every name and gap; switches that can do nothing are greyed out',
-    '<b>Everything that is yours goes with your account:</b> signed in, your career, championship, online seasons and settings now come back on any device too',
-    '<b>Phones:</b> tidier screens upright and sideways, a closer camera, and the results show every driver\u2019s name again'
+    '<b>New scenery:</b> grass mown in squares, raked gravel, leafy trees, rooftops in the cities and empty grandstands with roofs',
+    '<b>Friends straight away:</b> the list could take 15 seconds to show; now it\u2019s there at once, even while the server wakes up',
+    '<b>Smoother menus:</b> track pictures appear at once, and long lists scroll smoothly',
+    '<b>A whole season in one tap:</b> choosing a calendar, the 2026 and 2027 filters pick every race in order',
+    '<b>Tidier Championship and Daily challenge:</b> fewer words, and everything fits on every screen',
+    '<b>Time Trial leaderboard:</b> just the times, with no lines under them'
   ];
   function whatsNew() {
     const KEY = 'topdowngp.seenVersion';
@@ -3793,4 +3812,17 @@
   }, 4000);
   if (params.get('room')) openOnline(params.get('room').toUpperCase().slice(0, 4));
   requestAnimationFrame(frame);
+  /* (version 28) Every track's outline for the track pictures, made in the quiet moments after the game opens: the
+     track picker, Statistics and Achievements then draw their pictures at once (the outlines were made when a list
+     first opened, which held it up - more so since the Specials). */
+  (function () {
+    const ids = Object.keys(F1.TRACK_DEFS);
+    let i = 0;
+    const idle = window.requestIdleCallback ? function (f) { window.requestIdleCallback(f, { timeout: 2000 }); } : function (f) { setTimeout(function () { f({ timeRemaining: function () { return 8; } }); }, 50); };
+    const work = function (dl) {
+      do { F1.trackOutline(ids[i++]); } while (i < ids.length && dl.timeRemaining() > 6);
+      if (i < ids.length) idle(work);
+    };
+    setTimeout(function () { idle(work); }, 1200);
+  })();
 })();

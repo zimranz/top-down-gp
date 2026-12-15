@@ -292,11 +292,12 @@ label.tog .t > span { font-size: calc(12.5px * var(--tk)); font-weight: 600; col
 .setup21 .citem i { font-style: italic; font-weight: 900; font-size: calc(13.5px * var(--tk)); color: var(--muted); width: 18px; text-align: right; flex: none; }
 .setup21 .citem .cn { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .setup21 .citem.more { color: var(--muted); font-size: calc(14px * var(--tk)); padding-left: 27px; }
-.setup21 .cempty, .setup21 .cnote { margin: 0; font-size: calc(13.5px * var(--tk)); font-weight: 600; color: var(--muted); line-height: 1.45; }
+.setup21 .cempty { margin: 0; font-size: calc(13.5px * var(--tk)); font-weight: 600; color: var(--muted); line-height: 1.45; }
 .setup21 .cempty { color: #cfd3d8; font-size: calc(15px * var(--tk)); grid-column: 1 / -1; }
-.setup21 .cnote { margin-top: 8px; }
 /* a season under way (Championship) */
-.setup21 .champ-continue { margin: 14px 20px 0; padding: 10px 12px 10px 16px; border: 1px solid var(--edge); border-left: 5px solid var(--team); border-radius: 12px; background: var(--card); }
+/* (version 28: inside the page's content, across both columns, scrolling away with the rest) */
+.setup21 .champ-continue { grid-column: 1 / -1; margin: 0; padding: 10px 12px 10px 16px; border: 1px solid var(--edge); border-left: 5px solid var(--team); border-radius: 12px; background: var(--card); }
+.setup21 .setup:has(> .champ-continue:not(.hidden)) { grid-template-rows: auto 1fr; }
 .setup21 .champ-continue .cc-text b { font-size: calc(16.5px * var(--tk)); font-weight: 800; }
 .setup21 .champ-continue .cc-text span { font-size: calc(13.5px * var(--tk)); color: var(--muted); }
 /* time trial: the leaderboard */
@@ -307,8 +308,6 @@ label.tog .t > span { font-size: calc(12.5px * var(--tk)); font-weight: 600; col
 .lb-tabs button { padding: 7px 16px; font-size: calc(14.5px * var(--tk)); white-space: nowrap; }
 .lb-list { flex: 1; min-height: 0; overflow-y: auto; }
 .lb-list.hidden { display: none; }
-.lb-foot { display: flex; justify-content: space-between; gap: 12px; font-size: calc(13.5px * var(--tk)); font-weight: 600; color: var(--muted); margin-top: 8px; }
-.lb-foot b { color: #fff; }
 
 /* (version 24) Time Trial & Practice: the track and your driver, the session, and the leaderboard side by side on a
    wide screen; on a narrower one the leaderboard goes under the session */
@@ -377,7 +376,6 @@ label.tog .t > span { font-size: calc(12.5px * var(--tk)); font-weight: 600; col
   .setup21 .set-box { padding: 8px 12px 10px; }
   .setup21 .set-box h3 { font-size: calc(15px * var(--tk)); margin-bottom: 5px; }
   .opp-row { grid-template-columns: minmax(0, 1fr); gap: 8px; }
-  .setup21 .champ-continue { margin: 10px 12px 0; }
   .setup21.ttp .setup { grid-template-columns: 290px minmax(0, 1fr); grid-template-rows: auto auto; align-content: start; }
   .setup21.ttp .setup-picks { grid-row: span 2; align-self: start; }
   .setup21.ttp .pick.trk { height: auto; }
@@ -585,7 +583,6 @@ body.big-text .set-page { gap: 10px; }
 .pick.lobby-pick .citem i { font-style: italic; font-weight: 900; font-size: calc(12px * var(--tk)); color: var(--muted); width: 16px; text-align: right; }
 .pick.lobby-pick .citem .cn { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .pick.lobby-pick .citem .tflag svg { width: 20px; height: 15px; }
-.pick.lobby-pick .cnote { display: none; }
 .pick.lobby-pick .cempty { grid-column: 1 / -1; margin: 0; font-size: calc(13.5px * var(--tk)); color: #cfd3d8; }
 #lobby .driver-btn { padding: 4px 8px; }
 #lobby .team-card { padding: 8px 12px 10px; }
@@ -933,7 +930,6 @@ body.cb .lb-row .lb-t.best { color: #a855f7; }
 .lb-f { font-style: normal; font-size: calc(12px * var(--tk)); font-weight: 800; color: #64c4ff; background: rgba(100,196,255,0.14); border-radius: 5px; padding: 1px 6px; flex: none; }
 .lb-more { text-align: center; color: var(--muted); font-weight: 800; letter-spacing: 4px; line-height: 1; padding: 2px 0; }
 .lb-msg { margin: 10px 4px; color: #cfd3d8; font-size: calc(14.5px * var(--tk)); font-weight: 600; line-height: 1.45; }
-#tt-lb-friends b { color: #fff; }
 /* settings: driving with a controller */
 .drv-mode { padding: 4px; border-radius: 10px; gap: 4px; }
 .drv-mode button { height: 36px; font-size: calc(15px * var(--tk)); }
@@ -1269,8 +1265,6 @@ body.touch .set-page .seg button, body.touch .set-tabs button { padding-top: 0; 
 body.touch .ck { display: none !important; }
 
 /* ------------------------------------------------------------------ version 27: phones */
-/* (2) a long setting value ("Random grid"): a little smaller, see dropdown.js; (16) the championship's points on one line */
-.setup21 .cnote .nw { white-space: nowrap; }
 /* (16) a short calendar box when it is still empty (one column: no empty space above its words) */
 @media (max-width: 860px) {
   .setup21 .pick.cal.empty { min-height: 0; }
@@ -1351,3 +1345,54 @@ body.touch .pause-box .btn { justify-content: center; text-align: center; }
   /* (19) and its choices a little taller to tap */
   body.touch .set-page .seg button { height: 34px; }
 }
+
+/* ------------------------------------------------------------------ version 28: What's new fits on a phone, held either way
+   Sideways: wider, the tag and the title on one line and the news in two columns, so "Got it" is on screen without
+   scrolling. Upright: a little smaller and closer together. (A window too small even then still scrolls.) */
+@media (max-height: 520px) {
+  .wn-box { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; column-gap: 12px; row-gap: 6px;
+    width: min(800px, 94vw); max-width: none; padding: 12px 18px 14px; }
+  .wn-box .wn-tag { align-self: center; }
+  .wn-box h2 { font-size: calc(22px * var(--tk)); line-height: 1.1; }
+  #wn-list { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 22px; row-gap: 7px; margin: 4px 0 6px; }
+  #wn-list li { font-size: calc(13.5px * var(--tk)); line-height: 1.34; }
+  .wn-box #wn-ok { grid-column: 1 / -1; height: 38px; }
+}
+@media (max-width: 480px) and (min-height: 521px) {
+  .wn-box { padding: 18px 18px 18px; gap: 8px; }
+  .wn-box h2 { font-size: calc(26px * var(--tk)); }
+  #wn-list { gap: 8px; margin: 2px 0 8px; }
+  #wn-list li { font-size: calc(14.5px * var(--tk)); line-height: 1.36; padding-left: 18px; }
+  #wn-list li::before { width: 7px; height: 7px; }
+  .wn-box #wn-ok { height: 44px; flex: none; }
+}
+@media (max-height: 520px) and (max-width: 700px) {
+  .wn-box { padding: 10px 14px 12px; row-gap: 5px; }
+  .wn-box h2 { font-size: calc(20px * var(--tk)); }
+  #wn-list { column-gap: 16px; row-gap: 5px; margin: 2px 0 4px; }
+  #wn-list li { font-size: calc(12.5px * var(--tk)); line-height: 1.3; padding-left: 16px; }
+  #wn-list li::before { width: 7px; height: 7px; left: 1px; }
+  .wn-box #wn-ok { height: 34px; }
+}
+
+/* ------------------------------------------------------------------ version 28: the setup pages tidied
+   (1) every setup page: when it scrolls, the last box keeps the same space under it as between the boxes (the columns
+   could be shorter than what is in them, so the last box ran to the very edge) */
+.setup21 .setup-opts { min-height: auto; }
+/* (2) the Championship: the calendar uses the room it has - as many tracks as fit (main.js showCalendarPick), and
+   with none chosen yet, its words and buttons in the middle */
+.setup21 .pick.cal.empty .clist { flex: none; margin-top: auto; }
+.setup21 .pick.cal.empty .cempty { text-align: center; max-width: 300px; margin: 0 auto; }
+.setup21 .pick.cal.empty .tbtns { justify-content: center; margin-bottom: auto; }
+/* (3) Grand Prix and Championship on a computer: both columns end on the same line - the settings boxes share the
+   spare height */
+#gp .setup-opts > .set-box, #champ .setup-opts > .set-box { flex-grow: 1; }
+/* (4) the Championship on a phone held sideways: the calendar and your driver stay in view while the settings beside
+   them scroll (the page's content scrolls under its title bar, as on a computer, rather than the whole page) */
+@media (max-height: 520px) and (min-width: 700px) {
+  #champ.panel { overflow-y: hidden; }
+  #champ .setup { flex: 1 1 0; min-height: 0; overflow-y: auto; }
+  #champ .setup-picks { position: sticky; top: 0; align-self: start; }
+}
+/* (5) the Daily challenge: which AI each medal is for, inside its box (the sentence under the boxes is gone) */
+.dbox .medals .m .m-ai { display: block; font-size: calc(11.5px * var(--tk)); font-weight: 700; letter-spacing: 0; color: rgba(255,255,255,0.66); margin-top: 1px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

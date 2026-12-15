@@ -346,8 +346,7 @@
       const where = el('p', 'daily-where');
       where.appendChild(el('b', null, T.name)); where.appendChild(document.createTextNode(' · ')); where.insertAdjacentHTML('beforeend', window.Flags.svg(T.country)); where.appendChild(document.createTextNode(T.country));
       left.appendChild(where);
-      const p1 = el('p', 'mu');
-      p1.appendChild(document.createTextNode('Same challenge for everyone today.')); p1.appendChild(el('br'));
+      const p1 = el('p', 'mu');                    // (version 28: "Same challenge for everyone today." is gone)
       p1.appendChild(document.createTextNode('Next one in ')); p1.appendChild(el('b', 'daily-left-t', leftText()));
       left.appendChild(p1);
       const st = Daily.streak(), sp = el('p', 'daily-streak');
@@ -365,10 +364,11 @@
         const b = el('div', 'm m' + (i + 1) + (got >= i + 1 ? ' got' : ''));
         b.appendChild(el('span', null, n.toUpperCase()));
         b.appendChild(el('b', null, F1.dailyTarget(ch, i, units())));
+        // (version 28: which AI's time or speed it is, in the box - the sentence under the boxes is gone)
+        if (ch.what === 'time' || ch.what === 'speed') b.appendChild(el('small', 'm-ai', F1.AI_LEVEL_NAMES[['medium', 'hard', 'expert'][i]] + ' AI'));
         md.appendChild(b);
       });
       mid.appendChild(md);
-      if (ch.what === 'time' || ch.what === 'speed') mid.appendChild(el('p', 'mu small', 'Beat the ' + F1.AI_LEVEL_NAMES.medium + ' AI for bronze, the ' + F1.AI_LEVEL_NAMES.hard + ' AI for silver and the ' + F1.AI_LEVEL_NAMES.expert + ' AI for gold.'));
       const best = el('p', 'daily-best');
       if (mine && mine.s !== null) best.innerHTML = 'Your best today: <b>' + F1.dailyFormat(ch, mine.s, units()) + '</b>' + (mine.m ? ' (' + F1.DAILY_MEDALS[mine.m] + ')' : '') + ' · ' + mine.a + (mine.a === 1 ? ' attempt' : ' attempts');
       else if (mine && mine.a) best.textContent = 'No result yet today · ' + mine.a + (mine.a === 1 ? ' attempt' : ' attempts');

@@ -12,20 +12,31 @@
     // street circuits
     city: '#25272c', runoffSt: '#5d6168', bld: ['#3a3d44', '#444851', '#4f535c'], roof: 'rgba(255,255,255,0.07)',
     // old-town walls (narrow sections) and bridges
-    stone: '#9a8566', stoneEdge: '#6f5f48', deck: '#55595f', bridgeSide: '#757a81'
+    stone: '#9a8566', stoneEdge: '#6f5f48', deck: '#55595f', bridgeSide: '#757a81',
+    // (version 28 scenery) the grass's mown squares; a third kind of tree (darker, a conifer) and the trees' shadows;
+    // the gravel's edge and rake marks; the grandstands' shadow, concrete, seats, stairs and roof; the buildings'
+    // shadows, parapets and rooftop units
+    grassM: '#357a3c', tree3: '#18442a', treeShade: 'rgba(4,18,8,0.42)', gravelEdge: '#a68f62', gravelRake: 'rgba(118,96,60,0.20)',
+    standShade: 'rgba(0,0,0,0.30)', standFrame: '#8e949c', standSeat: '#2d5aa6', standAisle: '#c9ced4', standRoof: '#e9edf1', standRoofLine: 'rgba(0,0,0,0.16)',
+    bldShade: 'rgba(0,0,0,0.30)', bldRim: 'rgba(255,255,255,0.13)', bldUnit: '#62676f'
   };
   /* Night races: everything away from the floodlit track is dark. */
   const COL_NIGHT = Object.assign({}, COL, {
     forest: '#0b1711', tree1: '#10261a', tree2: '#153222', treeHi: 'rgba(255,255,255,0.03)',
     grassA: '#254d2b', grassB: '#224627', armco: '#6f767d', asphalt: '#36383c',
     gravel: '#a8976f', gravelDot: '#96855f',
-    city: '#0c0d11', runoffSt: '#4b4f56', bld: ['#17191e', '#1c1f25', '#22252c'], roof: 'rgba(255,255,255,0.035)'
+    city: '#0c0d11', runoffSt: '#4b4f56', bld: ['#17191e', '#1c1f25', '#22252c'], roof: 'rgba(255,255,255,0.035)',
+    grassM: '#20442a', tree3: '#0a1a11', treeShade: 'rgba(0,0,0,0.38)', gravelEdge: '#857452', gravelRake: 'rgba(70,58,38,0.22)',
+    standShade: 'rgba(0,0,0,0.4)', standFrame: '#454b53', standSeat: '#1d3a6e', standAisle: '#6b7178', standRoof: '#9aa1a9', standRoofLine: 'rgba(0,0,0,0.2)',
+    bldShade: 'rgba(0,0,0,0.4)', bldRim: 'rgba(255,255,255,0.05)', bldUnit: '#2b2f36'
   });
   /* Version 26, the Dam: a canyon in the desert - sandstone instead of the forest, dusty run-off, a few shrubs. */
   const COL_DESERT = Object.assign({}, COL, {
     forest: '#b89568', tree1: '#7c7a48', tree2: '#8f8a52', treeHi: 'rgba(255,255,255,0.08)',
-    grassA: '#c8a97b', grassB: '#c2a274', gravel: '#a98d63', gravelDot: '#8f7552'
+    grassA: '#c8a97b', grassB: '#c2a274', gravel: '#a98d63', gravelDot: '#8f7552',
+    grassM: '#bd9d70', tree3: '#6d6b3f', treeShade: 'rgba(60,40,20,0.3)', gravelEdge: '#8f7552', gravelRake: 'rgba(90,70,40,0.18)'
   });
+
   const NEON = ['#ff3fa4', '#3fe0ff', '#a66bff', '#ffb03f'];
   let lampSprite = null;
   /* A soft pool of light (floodlight), drawn additively. */
@@ -324,6 +335,7 @@
     for (let c0 = 0; c0 < N; c0 += CH) {
       const c1 = Math.min(N, c0 + CH);
       const ch = { center: new Path2D(), edges: new Path2D(), kerbR: new Path2D(), kerbAll: new Path2D(), gravel: new Path2D(),
+        gravelEdge: new Path2D(), rake: new Path2D(),
         narrowFill: new Path2D(), narrowLine: new Path2D(), cx: 0, cy: 0, r: 0, c0: c0, c1: c1, pudL: [], k: G.chunks.length };
       const HWE = T.hwE;
       let sx = 0, sy = 0;
@@ -404,6 +416,25 @@
             const a = off(i, side * g0), b = off(j, side * g0), c = off(j, side * w2), d = off(i, side * w1);
             ch.gravel.moveTo(a[0], a[1]); ch.gravel.lineTo(b[0], b[1]); ch.gravel.lineTo(c[0], c[1]); ch.gravel.lineTo(d[0], d[1]); ch.gravel.closePath();
           }
+        }
+      }
+      // (version 28) the gravel's outer edge (where it meets the grass) and the marks of the rake along it
+      for (const side of [-1, 1]) {
+        const bit = side < 0 ? 1 : 2;
+        const lineAt = function (path, dOf) {
+          let on = false;
+          for (let k = c0; k <= c1; k++) {
+            const i = k % N, j = (k + 1) % N, g = (T.gravel[i] & bit) && (k === c1 || (T.gravel[j] & bit));
+            if (!g) { on = false; continue; }
+            const d = dOf(i);
+            if (d === null) { on = false; continue; }
+            const a = off(i, side * d);
+            if (on) path.lineTo(a[0], a[1]); else { path.moveTo(a[0], a[1]); on = true; }
+          }
+        };
+        lineAt(ch.gravelEdge, function (i) { return wallS(i, side) - 1.2; });
+        for (let r = 0; r < 8; r++) {
+          lineAt(ch.rake, function (i) { const d = hw + T.kerbW + 1.6 + r * 1.7; return d < wallS(i, side) - 2.4 ? d : null; });
         }
       }
       // where water collects in heavy rain (near the edges)
@@ -530,6 +561,7 @@
       }
     }
 
+    G.stand = buildStands(G.deco);
     // pit lane, garages, paddock; start-light gantry over the grid
     if (T.pit) G.pit = buildPit(T);
     G.gantry = buildGantry(T);
@@ -545,6 +577,7 @@
       if (!grid.has(key)) grid.set(key, []);
       grid.get(key).push(i);
     }
+    const trand = F1.rng(T.n * 17 + 11), brand = F1.rng(T.n * 19 + 7);   // (version 28: the trees' and buildings' looks - their own random numbers, so where they stand is as before)
     function nearTrack(x, y) {
       const cx = Math.floor(x / cell), cy = Math.floor(y / cell);
       let best = Infinity, bi = 0;
@@ -567,7 +600,10 @@
         if (G.dam && (rand() < 0.72 || G.dam.wet(tx, ty))) continue;
         const key = Math.floor(tx / 100) + ',' + Math.floor(ty / 100);
         if (!G.trees.has(key)) G.trees.set(key, []);
-        G.trees.get(key).push([tx, ty, 3.2 + rand() * 3.6, rand() < 0.5 ? 0 : 1]);
+        const tr = [tx, ty, 3.2 + rand() * 3.6, rand() < 0.5 ? 0 : 1];
+        if (trand() < 0.22) { tr[3] = 2; tr[2] *= 0.78; }          // (version 28: some conifers - smaller, darker)
+        tr.push(trand() * TAU);                                       // (and each crown turned its own way)
+        G.trees.get(key).push(tr);
       }
     }
     // street circuits: city blocks lined up with the nearest street, clear of the walls and the pits
@@ -588,6 +624,14 @@
           const key = Math.floor(cx / 100) + ',' + Math.floor(cy / 100);
           if (!G.blocks.has(key)) G.blocks.set(key, []);
           const blk = { pts: pts, shade: Math.floor(rand() * 3) };
+          // (version 28) how tall it is (the length of its shadow), and a few units on its roof
+          blk.ht = 3 + brand() * 9;
+          blk.units = [];
+          const nu = Math.floor(brand() * 4);
+          for (let q = 0; q < nu; q++) {
+            const uw = 1.6 + brand() * 2.6, uh = 1.4 + brand() * 2.2, u = (brand() - 0.5) * Math.max(0, w - uw - 3.5), v = (brand() - 0.5) * Math.max(0, h - uh - 3.5);
+            blk.units.push([[-uw / 2, -uh / 2], [uw / 2, -uh / 2], [uw / 2, uh / 2], [-uw / 2, uh / 2]].map(function (c) { const x = u + c[0], y = v + c[1]; return [cx + x * ca - y * sa, cy + x * sa + y * ca]; }));
+          }
           if (T.night) {
             // lit windows (a few per building); on the Las Vegas Strip some buildings are outlined in neon
             blk.win = [];
@@ -679,6 +723,75 @@
     for (let i = 0; i < 26; i++) { gcx.fillStyle = i % 2 ? PAL.gravelDot : (T.night ? '#b8a880' : '#ddcca3'); gcx.fillRect(Math.floor(rand() * 16), Math.floor(rand() * 16), 1, 1); }
     G.gravelPattern = this.ctx.createPattern(gc, 'repeat');
     if (G.gravelPattern && G.gravelPattern.setTransform && window.DOMMatrix) G.gravelPattern.setTransform(new DOMMatrix().scale(0.25));
+    /* (version 28) Textures, in small pictures that repeat, in metres: the grass (soft clumps and fine blades), its
+       mown squares, soft patches over the whole lawn, the gravel's grains, and the ground beyond the barriers (rough
+       grass with patches of longer and shorter grass under the trees; on a street circuit the city's paving). */
+    const tex = function (size, m, paint) {
+      const c = document.createElement('canvas'); c.width = c.height = size;
+      paint(c.getContext('2d'), size);
+      const pat = this.ctx.createPattern(c, 'repeat');
+      if (pat && pat.setTransform && window.DOMMatrix) pat.setTransform(new DOMMatrix().scale(m / size));
+      return pat;
+    }.bind(this);
+    const blot = function (g, n, x, y, rad, inner) {        // a soft blotch, wrapped so the picture repeats without seams
+      for (const dx of [-n, 0, n]) for (const dy of [-n, 0, n]) {
+        if (x + dx + rad < 0 || x + dx - rad > n || y + dy + rad < 0 || y + dy - rad > n) continue;
+        const gr = g.createRadialGradient(x + dx, y + dy, 0, x + dx, y + dy, rad);
+        gr.addColorStop(0, inner); gr.addColorStop(1, 'rgba(0,0,0,0)');
+        g.fillStyle = gr; g.fillRect(x + dx - rad, y + dy - rad, rad * 2, rad * 2);
+      }
+    };
+    // the grass mown in squares 12 m across (fixed to the ground), with soft clumps and fine blades: one picture of
+    // 2 x 2 squares (24 m) - and without a graphics chip, the squares alone
+    const squares = function (g, n) {
+      g.fillStyle = PAL.grassA; g.fillRect(0, 0, n, n);
+      g.fillStyle = PAL.grassM; g.fillRect(0, 0, n / 2, n / 2); g.fillRect(n / 2, n / 2, n / 2, n / 2);
+    };
+    G.grassTex = tex(288, 24, function (g, n) {
+      const r = F1.rng(T.n + 1);
+      squares(g, n);
+      for (let i = 0; i < 414; i++) {
+        const x = r() * n, y = r() * n, rad = 3 + r() * 9, light = r() < 0.5, al = 0.05 + r() * 0.06;
+        blot(g, n, x, y, rad, light ? 'rgba(190,240,150,' + al + ')' : 'rgba(0,30,0,' + al * 1.3 + ')');
+      }
+      for (let i = 0; i < n * n * 0.3; i++) {
+        const l = r() < 0.5;
+        g.fillStyle = l ? 'rgba(205,255,175,' + (0.06 + r() * 0.1) + ')' : 'rgba(0,28,0,' + (0.08 + r() * 0.12) + ')';
+        g.fillRect(Math.floor(r() * n), Math.floor(r() * n), 1, 1 + (r() < 0.35 ? 1 : 0));
+      }
+    });
+    G.grassSquares = tex(24, 24, squares);
+    G.grassPatch = tex(128, 64, function (g, n) {
+      const r = F1.rng(T.n + 5);
+      for (let i = 0; i < 14; i++) {
+        const x = r() * n, y = r() * n, rad = 10 + r() * 22, light = r() < 0.5;
+        blot(g, n, x, y, rad, light ? 'rgba(170,230,120,0.07)' : 'rgba(0,25,0,0.09)');
+      }
+    });
+    G.gravelTex = tex(48, 4, function (g, n) {
+      const r = F1.rng(T.n + 3);
+      g.fillStyle = PAL.gravel; g.fillRect(0, 0, n, n);
+      const tones = T.night ? ['#c2b28c', '#8f7f5c', '#a39370', '#7d6e50'] : ['#e8dcbc', '#b5a174', '#d6c69e', '#9d8a60'];
+      for (let i = 0; i < n * n * 0.42; i++) {
+        g.fillStyle = tones[Math.floor(r() * tones.length)];
+        g.globalAlpha = 0.35 + r() * 0.5;
+        g.fillRect(Math.floor(r() * n), Math.floor(r() * n), r() < 0.25 ? 2 : 1, r() < 0.2 ? 2 : 1);
+      }
+      g.globalAlpha = 1;
+    });
+    G.floorTex = T.scene === 'dam' ? null : tex(128, 16, function (g, n) {
+      const r = F1.rng(T.n + 4);
+      g.fillStyle = T.street ? PAL.city : PAL.forest; g.fillRect(0, 0, n, n);
+      if (!T.street) for (let i = 0; i < 9; i++) {
+        const x = r() * n, y = r() * n, rad = 10 + r() * 22, light = r() < 0.5;
+        blot(g, n, x, y, rad, light ? 'rgba(120,170,90,0.10)' : 'rgba(0,10,0,0.16)');
+      }
+      for (let i = 0; i < n * n * 0.12; i++) {
+        const l = r() < 0.5;
+        g.fillStyle = T.street ? (l ? 'rgba(255,255,255,0.025)' : 'rgba(0,0,0,0.06)') : l ? 'rgba(170,230,150,0.07)' : 'rgba(0,0,0,0.10)';
+        g.fillRect(Math.floor(r() * n), Math.floor(r() * n), 1, T.street ? 1 : 1 + Math.floor(r() * 2));
+      }
+    });
 
     if (T.night) G.light = buildLightMaps(T, G);
     this.tracks[T.id] = G;
@@ -948,31 +1061,64 @@
     ctx.restore();
   };
 
-  function buildScene(G, tx0, tx1, ty0, ty1, night) {
-    const p1 = new Path2D(), p2 = new Path2D(), ph = new Path2D();
+  /* detail (version 28): 'low' (Low graphics: round trees and plain roofs, as before), 'light' (drawn shape by shape
+     without a graphics chip: round trees with shadows), 'rich' (trees with crowns of leaves). Buildings get shadows,
+     parapets and rooftop units unless 'low'. */
+  function buildScene(G, tx0, tx1, ty0, ty1, night, detail) {
+    const low = detail === 'low', crowns = detail === 'rich';
+    const p1 = new Path2D(), p2 = new Path2D(), p3 = new Path2D(), ph = new Path2D(), sh = low ? null : new Path2D();
     for (let gx = tx0; gx <= tx1; gx++) for (let gy = ty0; gy <= ty1; gy++) {
       const list = G.trees.get(gx + ',' + gy);
       if (!list) continue;
       for (let q = 0; q < list.length; q++) {
-        const t = list[q], p = t[3] ? p2 : p1;
-        p.moveTo(t[0] + t[2], t[1]); p.arc(t[0], t[1], t[2], 0, TAU);
-        ph.moveTo(t[0] - t[2] * 0.25 + t[2] * 0.45, t[1] - t[2] * 0.3); ph.arc(t[0] - t[2] * 0.25, t[1] - t[2] * 0.3, t[2] * 0.45, 0, TAU);
+        const t = list[q], x = t[0], y = t[1], r = t[2], p = t[3] === 2 && !low ? p3 : t[3] ? p2 : p1;
+        // its shadow on the ground (the sun high up, behind the top left of the picture)
+        if (sh) { sh.moveTo(x + r * 0.34 + r, y + r * 0.42); sh.arc(x + r * 0.34, y + r * 0.42, r, 0, TAU); }
+        if (!crowns) {
+          p.moveTo(x + r, y); p.arc(x, y, r, 0, TAU);
+          ph.moveTo(x - r * 0.25 + r * 0.45, y - r * 0.3); ph.arc(x - r * 0.25, y - r * 0.3, r * 0.45, 0, TAU);
+          continue;
+        }
+        // the crown: a cluster of round clumps of leaves (a conifer's tighter), then light on its upper side
+        const a0 = t[4] || 0, nl = t[3] === 2 ? 7 : 6, rr = t[3] === 2 ? 0.46 : 0.36, lr = t[3] === 2 ? 0.46 : 0.62;
+        p.moveTo(x + r * 0.7, y); p.arc(x, y, r * 0.7, 0, TAU);
+        for (let k = 0; k < nl; k++) {
+          const a = a0 + k * TAU / nl, v = 0.9 + 0.2 * Math.abs(Math.sin(a0 * 7.3 + k * 2.1)), cx = x + Math.cos(a) * r * rr * v, cy = y + Math.sin(a) * r * rr * v;
+          p.moveTo(cx + r * lr * v, cy); p.arc(cx, cy, r * lr * v, 0, TAU);
+        }
+        ph.moveTo(x - r * 0.26 + r * 0.4, y - r * 0.3); ph.arc(x - r * 0.26, y - r * 0.3, r * 0.4, 0, TAU);
+        ph.moveTo(x - r * 0.02 + r * 0.22, y - r * 0.52); ph.arc(x - r * 0.02, y - r * 0.52, r * 0.22, 0, TAU);
       }
     }
-    const out = { p1: p1, p2: p2, ph: ph, bp: null };
+    const out = { p1: p1, p2: p2, p3: p3, ph: ph, sh: sh, bp: null };
     if (!G.blocks.size) return out;
     const bp = [new Path2D(), new Path2D(), new Path2D()], roof = new Path2D();
     const win = new Path2D(), neon = NEON.map(function () { return new Path2D(); }), neonUsed = NEON.map(function () { return false; });
+    const bsh = low ? null : new Path2D(), rim = low ? null : new Path2D(), units = low ? null : new Path2D(), unitSh = low ? null : new Path2D();
+    const quadTo = function (path, P) { path.moveTo(P[0][0], P[0][1]); path.lineTo(P[1][0], P[1][1]); path.lineTo(P[2][0], P[2][1]); path.lineTo(P[3][0], P[3][1]); path.closePath(); };
     for (let gx = tx0; gx <= tx1; gx++) for (let gy = ty0; gy <= ty1; gy++) {
       const list = G.blocks.get(gx + ',' + gy);
       if (!list) continue;
       for (let q = 0; q < list.length; q++) {
         const k = list[q], p = k.pts, path = bp[k.shade];
-        path.moveTo(p[0][0], p[0][1]); path.lineTo(p[1][0], p[1][1]); path.lineTo(p[2][0], p[2][1]); path.lineTo(p[3][0], p[3][1]); path.closePath();
-        // a lighter roof panel
+        quadTo(path, p);
         const mx = (p[0][0] + p[2][0]) / 2, my = (p[0][1] + p[2][1]) / 2;
-        for (let v = 0; v < 4; v++) { const x = mx + (p[v][0] - mx) * 0.62, y = my + (p[v][1] - my) * 0.62; if (v) roof.lineTo(x, y); else roof.moveTo(x, y); }
-        roof.closePath();
+        if (low) {
+          // a lighter roof panel
+          for (let v = 0; v < 4; v++) { const x = mx + (p[v][0] - mx) * 0.62, y = my + (p[v][1] - my) * 0.62; if (v) roof.lineTo(x, y); else roof.moveTo(x, y); }
+          roof.closePath();
+        } else {
+          // (version 28) its shadow (taller buildings cast longer ones), the parapet round its roof, the units on it
+          const dx = k.ht * 0.36, dy = k.ht * 0.44;
+          quadTo(bsh, p.map(function (c) { return [c[0] + dx, c[1] + dy]; }));
+          quadTo(rim, p);
+          const inn = p.map(function (c) { return [mx + (c[0] - mx) * 0.9, my + (c[1] - my) * 0.9]; });
+          rim.moveTo(inn[0][0], inn[0][1]); rim.lineTo(inn[3][0], inn[3][1]); rim.lineTo(inn[2][0], inn[2][1]); rim.lineTo(inn[1][0], inn[1][1]); rim.closePath();
+          for (let u = 0; u < k.units.length; u++) {
+            quadTo(units, k.units[u]);
+            quadTo(unitSh, k.units[u].map(function (c) { return [c[0] + 0.6, c[1] + 0.75]; }));
+          }
+        }
         if (!night || !k.win) continue;
         for (let v = 0; v < k.win.length; v++) { const wv = k.win[v]; win.rect(wv[0] - 0.9, wv[1] - 0.9, 1.8, 1.8); }
         if (k.neon >= 0) {
@@ -984,7 +1130,44 @@
       }
     }
     out.bp = bp; out.roof = roof; out.win = win; out.neon = neon; out.neonUsed = neonUsed;
+    out.bsh = bsh; out.rim = rim; out.units = units; out.unitSh = unitSh;
     return out;
+  }
+
+  /* (version 28) The grandstands seen from above, built once per track: a shadow behind, a concrete frame, rows of
+     empty seats (the step under each row shows as a thin dark line, the seat backs as a light one), stairs between
+     the blocks of seats, a white wall at the front, and a roof over the back rows. d.pts: the front corners (nearer
+     the track), then the back corners. */
+  function buildStands(deco) {
+    const P = { shade: new Path2D(), frame: new Path2D(), seats: new Path2D(), rows: new Path2D(), backs: new Path2D(), aisles: new Path2D(), front: new Path2D(), roof: new Path2D(), roofLines: new Path2D(), any: false };
+    deco.forEach(function (d) {
+      const A = d.pts[0], B = d.pts[1], C = d.pts[2], D = d.pts[3];
+      const len = Math.hypot(B.x - A.x, B.y - A.y), dep = Math.hypot(D.x - A.x, D.y - A.y);
+      if (len < 5 || dep < 3) return;
+      P.any = true;
+      const at = function (u, v) {                  // u along the stand (0..1), v from the front (0) to the back (1)
+        const fx = A.x + (B.x - A.x) * u, fy = A.y + (B.y - A.y) * u, bx = D.x + (C.x - D.x) * u, by = D.y + (C.y - D.y) * u;
+        return [fx + (bx - fx) * v, fy + (by - fy) * v];
+      };
+      const quad = function (path, u0, u1, v0, v1) { const a = at(u0, v0), b = at(u1, v0), c = at(u1, v1), e = at(u0, v1); path.moveTo(a[0], a[1]); path.lineTo(b[0], b[1]); path.lineTo(c[0], c[1]); path.lineTo(e[0], e[1]); path.closePath(); };
+      const line = function (path, u0, u1, v0, v1) { const a = at(u0, v0), b = at(u1, v1 === undefined ? v0 : v1); path.moveTo(a[0], a[1]); path.lineTo(b[0], b[1]); };
+      // its shadow behind it (a stand rises towards the back): the back edge moved down and right
+      const a = at(0, 0.35), b = at(1, 0.35), c = at(1, 1), e = at(0, 1);
+      P.shade.moveTo(a[0], a[1]); P.shade.lineTo(b[0], b[1]); P.shade.lineTo(c[0] + 3.2, c[1] + 3.9); P.shade.lineTo(e[0] + 3.2, e[1] + 3.9); P.shade.closePath();
+      quad(P.frame, 0, 1, 0, 1);
+      const mu = 1.1 / len, u0 = mu, u1 = 1 - mu, v0 = 0.9 / dep, v1 = 1 - 1.1 / dep;
+      quad(P.seats, u0, u1, v0, v1);
+      for (let v = v0 + 0.85 / dep; v < v1 - 0.2 / dep; v += 0.85 / dep) { line(P.rows, u0, u1, v); line(P.backs, u0, u1, v - 0.3 / dep); }
+      const nA = Math.max(1, Math.round(len / 12));
+      for (let j = 1; j < nA; j++) { const u = j / nA, h = 0.55 / len; quad(P.aisles, u - h, u + h, v0, v1); }
+      line(P.front, u0 * 0.5, 1 - u0 * 0.5, v0 * 0.55);
+      // the roof over the back rows, with the lines of its panels
+      quad(P.roof, 0, 1, 0.52, 1);
+      const nR = Math.max(1, Math.round(len / 7));
+      for (let j = 0; j <= nR; j++) line(P.roofLines, j / nR, j / nR, 0.52, 1);
+      line(P.roofLines, 0, 1, 0.52);
+    });
+    return P;
   }
 
   /* Night races: the floodlight glow around the track is drawn once, into a picture of the whole circuit (about
@@ -1113,6 +1296,9 @@
     const vr = Math.hypot(this.w, this.h) / 2 / cam.z + 8;
     const vis = G.chunks.filter(function (ch) { return Math.hypot(ch.cx - vc[0], ch.cy - vc[1]) < ch.r + vr; });
     const wx = frame.weather, wet = wx ? wx.wet : 0, rain = wx ? wx.rain : 0, ld = wx ? wx.ld : 0;
+    // (version 28) how much detail in the scenery drawn shape by shape (the stored tiles always have it all): less
+    // without a graphics chip, so it stays smooth; Low graphics: as before
+    const detail = this.lite ? 'low' : this.cpu || this.accel === false ? 'light' : 'rich';
     this.wetNow = wet; this.rainNow = rain;           // (version 22: the smoothness watch's rain check, main.js)
 
     // the ground, the scenery, the track and the pit lane: laid down from the stored tiles when they are on (a dry
@@ -1153,7 +1339,7 @@
       const tx0 = Math.floor((vc[0] - vr) / 100), tx1 = Math.floor((vc[0] + vr) / 100);
       const ty0 = Math.floor((vc[1] - vr) / 100), ty1 = Math.floor((vc[1] + vr) / 100);
       const sceneKey = tx0 + ',' + tx1 + ',' + ty0 + ',' + ty1;
-      if (G.sceneKey !== sceneKey) { G.scene = buildScene(G, tx0, tx1, ty0, ty1, night); G.sceneKey = sceneKey; }
+      if (G.sceneKey !== sceneKey + detail) { G.scene = buildScene(G, tx0, tx1, ty0, ty1, night, detail); G.sceneKey = sceneKey + detail; }
       const merge = this.mergeFn(G, vis);
       // mown stripes, 12 m wide, fixed to the ground. The shape of the stripes covers whole 200 m squares around the
       // view, so it is made again only when the view moves into another square (every few seconds), not for every picture.
@@ -1168,7 +1354,10 @@
         return G.stripes;
       };
       const cull = function (x, y, r) { return Math.hypot(x - vc[0], y - vc[1]) < r + vr; };
-      this.paintGround(ctx, G, T, { SC: G.scene, vis: vis, merge: merge, stripes: stripes, cull: cull,
+      if (G.floorTex && detail === 'rich') {        // (version 28: the ground beyond the barriers with texture)
+        ctx.fillStyle = G.floorTex; ctx.fillRect(vc[0] - vr, vc[1] - vr, vr * 2, vr * 2);
+      }
+      this.paintGround(ctx, G, T, { SC: G.scene, vis: vis, merge: merge, stripes: stripes, cull: cull, detail: detail,
         wet: wet, rain: rain, ld: ld, frame: frame, dt: dt, vc: vc, vr: vr });
     }
 
@@ -1232,12 +1421,20 @@
   Renderer.prototype.paintGround = function (ctx, G, T, o) {
     const COL = G.pal, night = !!T.night, SC = o.SC, vis = o.vis, merge = o.merge, wet = o.wet || 0;
     if (G.dam) this.paintScene(ctx, G.dam, T, 'ground');      // (version 26: the Dam's lake, canyon, river and dam)
+    if (SC.sh) { ctx.fillStyle = COL.treeShade; ctx.fill(SC.sh); }        // (version 28: the trees' shadows)
     ctx.fillStyle = COL.tree1; ctx.fill(SC.p1);
     ctx.fillStyle = COL.tree2; ctx.fill(SC.p2);
+    if (SC.p3) { ctx.fillStyle = COL.tree3; ctx.fill(SC.p3); }              // (and the conifers)
     ctx.fillStyle = COL.treeHi; ctx.fill(SC.ph);
     if (SC.bp) {
+      if (SC.bsh) { ctx.fillStyle = COL.bldShade; ctx.fill(SC.bsh); }      // (version 28: the buildings' shadows)
       for (let v = 0; v < 3; v++) { ctx.fillStyle = COL.bld[v]; ctx.fill(SC.bp[v]); }
       ctx.fillStyle = COL.roof; ctx.fill(SC.roof);
+      if (SC.rim) {                                                         // (their parapets, and units on the roofs)
+        ctx.fillStyle = COL.bldRim; ctx.fill(SC.rim);
+        ctx.fillStyle = COL.bldShade; ctx.fill(SC.unitSh);
+        ctx.fillStyle = COL.bldUnit; ctx.fill(SC.units);
+      }
       if (night) {
         // lit windows, and neon outlines on some Las Vegas buildings
         ctx.fillStyle = 'rgba(255,206,120,0.62)'; ctx.fill(SC.win);
@@ -1247,8 +1444,22 @@
       }
     }
 
-    // decorations
-    G.deco.forEach(function (d) {
+    // decorations: the grandstands (version 28: seen from above and empty - rows of seats, stairs, a roof over the back
+    // rows; Low graphics: plain, as before)
+    if (G.stand && G.stand.any && !this.lite) {
+      const S = G.stand;
+      ctx.fillStyle = COL.standShade; ctx.fill(S.shade);
+      ctx.fillStyle = COL.standFrame; ctx.fill(S.frame);
+      ctx.fillStyle = COL.standSeat; ctx.fill(S.seats);
+      ctx.lineCap = 'butt';
+      ctx.strokeStyle = 'rgba(0,0,0,0.34)'; ctx.lineWidth = 0.16; ctx.stroke(S.rows);
+      ctx.strokeStyle = 'rgba(255,255,255,0.12)'; ctx.lineWidth = 0.12; ctx.stroke(S.backs);
+      ctx.fillStyle = COL.standAisle; ctx.fill(S.aisles);
+      ctx.strokeStyle = '#f2f4f6'; ctx.lineWidth = 0.4; ctx.stroke(S.front);
+      ctx.fillStyle = COL.standRoof; ctx.fill(S.roof);
+      ctx.strokeStyle = COL.standRoofLine; ctx.lineWidth = 0.18; ctx.stroke(S.roofLines);
+      ctx.lineCap = 'round';
+    } else G.deco.forEach(function (d) {
       ctx.fillStyle = d.color;
       ctx.beginPath(); ctx.moveTo(d.pts[0].x, d.pts[0].y); for (let i = 1; i < 4; i++) ctx.lineTo(d.pts[i].x, d.pts[i].y); ctx.closePath(); ctx.fill();
       ctx.strokeStyle = d.stripe; ctx.lineWidth = 0.6; ctx.stroke();
@@ -1270,19 +1481,35 @@
     ctx.strokeStyle = COL.armco; ctx.lineWidth = 0.66; ctx.stroke(merge('armcoLine'));
     ctx.strokeStyle = COL.barrier; ctx.lineWidth = 0.66; ctx.stroke(merge('barrierLine'));
     ctx.lineCap = 'round';
-    const grass = merge('grass');
-    ctx.fillStyle = T.street ? COL.runoffSt : COL.grassA;
-    ctx.fill(grass);
-    if (!T.street && !this.lite && !night) {
-      // mown stripes, 12 m wide, fixed to the ground (not at night: in the dark the two greens look the same)
-      ctx.save(); ctx.clip(o.stripes());
-      ctx.fillStyle = COL.grassB; ctx.fill(grass);
-      ctx.restore();
+    const grass = merge('grass'), detail = o.detail || (this.lite ? 'low' : 'rich');
+    if (T.street || detail === 'low') {
+      ctx.fillStyle = T.street ? COL.runoffSt : COL.grassA;
+      ctx.fill(grass);
+      if (!T.street && !this.lite && !night) {
+        // mown stripes, 12 m wide, fixed to the ground (not at night: in the dark the two greens look the same)
+        ctx.save(); ctx.clip(o.stripes());
+        ctx.fillStyle = COL.grassB; ctx.fill(grass);
+        ctx.restore();
+      }
+    } else {
+      // (version 28) mown in squares 12 m across, with texture, and soft patches over it (without a graphics chip:
+      // the squares alone)
+      ctx.fillStyle = detail === 'rich' ? G.grassTex : G.grassSquares;
+      ctx.imageSmoothingEnabled = detail === 'rich';
+      ctx.fill(grass);
+      ctx.imageSmoothingEnabled = true;
+      if (detail === 'rich') { ctx.fillStyle = G.grassPatch; ctx.fill(grass); }
     }
-    ctx.fillStyle = G.gravelPattern || COL.gravel;
+    ctx.fillStyle = detail !== 'low' && G.gravelTex || G.gravelPattern || COL.gravel;   // (version 28: grains of gravel)
     ctx.imageSmoothingEnabled = false;                 // (the gravel's grains: quicker without smoothing, looks the same)
     ctx.fill(merge('gravel'));
     ctx.imageSmoothingEnabled = true;
+    if (detail !== 'low') {                            // (version 28: the gravel's edge by the grass, and the rake's marks)
+      ctx.lineCap = 'butt';
+      if (detail === 'rich') { ctx.strokeStyle = COL.gravelRake; ctx.lineWidth = 0.28; ctx.stroke(merge('rake')); }
+      ctx.strokeStyle = COL.gravelEdge; ctx.lineWidth = 0.55; ctx.stroke(merge('gravelEdge'));
+      ctx.lineCap = 'round';
+    }
     // rain: everything off the track gets darker (deeper green grass, wet run-off and buildings)
     if (wet > 0.02) {
       ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0);
@@ -1829,12 +2056,12 @@
   /* One tile's square of ground (x0..x1, y0..y1 in metres), painted into g (already turned into metres): the same
      things in the same order as on the screen, the ones that reach into the square. */
   Renderer.prototype.paintTile = function (g, G, T, x0, y0, x1, y1, wet) {
-    g.fillStyle = T.street ? G.pal.city : G.pal.forest;
+    g.fillStyle = !this.lite && G.floorTex || (T.street ? G.pal.city : G.pal.forest);      // (version 28: with texture)
     g.fillRect(x0, y0, x1 - x0, y1 - y0);
     g.lineJoin = 'round'; g.lineCap = 'round';     // (as on the screen: the grandstands' corners are rounded)
     // trees and buildings stand in the 100 m square of their middle: the squares around, too (a tree or a building
     // in the next square may reach in)
-    const SC = buildScene(G, Math.floor((x0 - 20) / 100), Math.floor((x1 + 20) / 100), Math.floor((y0 - 20) / 100), Math.floor((y1 + 20) / 100), !!T.night);
+    const SC = buildScene(G, Math.floor((x0 - 20) / 100), Math.floor((x1 + 20) / 100), Math.floor((y0 - 20) / 100), Math.floor((y1 + 20) / 100), !!T.night, this.lite ? 'low' : 'rich');
     const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2, hx = (x1 - x0) / 2, hy = (y1 - y0) / 2;
     const cull = function (x, y, r) { return Math.abs(x - cx) < hx + r && Math.abs(y - cy) < hy + r; };
     const vis = G.chunks.filter(function (ch) { return cull(ch.cx, ch.cy, ch.r); });
@@ -1849,7 +2076,7 @@
       for (let x = Math.floor(x0 / 24) * 24; x < x1; x += 24) p.rect(x, y0, 12, y1 - y0);
       return p;
     };
-    this.paintGround(g, G, T, { SC: SC, vis: vis, merge: merge, stripes: stripes, cull: cull, tile: true, wet: wet ? 1 : 0, ld: 0, rain: 0, dt: 0 });
+    this.paintGround(g, G, T, { SC: SC, vis: vis, merge: merge, stripes: stripes, cull: cull, tile: true, detail: this.lite ? 'low' : 'rich', wet: wet ? 1 : 0, ld: 0, rain: 0, dt: 0 });
   };
   Renderer.prototype.tileStats = function (T) {
     const G = T ? this.tracks[T.id] : null, TL = G && G.tiles;

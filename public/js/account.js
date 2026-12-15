@@ -16,7 +16,7 @@
     cfg: null,                    // { signIn, clientId } from the server
     token: load('topdowngp.session'),
     me: load('topdowngp.me'),     // { name, code }
-    friends: null, sel: null,     // the friends list, and the one shown beside it
+    friends: null, sel: null,     // the friends list, and the one shown beside it (version 28: last time's, at first)
     boardTab: 'all', lastBoard: null,
     hooks: { toast: function () {}, confirm: null, join: null, net: null, nameChanged: null },
     on: function () { return !!(this.cfg && this.cfg.signIn); },
@@ -38,10 +38,22 @@
   }
   function forget() {
     Account.token = null; Account.me = null; Account.friends = null; Account.sel = null;
-    store('topdowngp.session', null); store('topdowngp.me', null);
+    store('topdowngp.session', null); store('topdowngp.me', null); store('topdowngp.friends', null);
     // (version 20: the other devices' career and race starts are shown only while signed in)
     store('topdowngp.cloud', null); store('topdowngp.cloudSent', null);
   }
+  /* (version 28) Your friends as they were last time, shown at once when you open Friends while the server is asked
+     again (it can take a while to answer after a quiet spell). Kept for this account only; who is online now and their
+     rooms are not kept - those come with the server's answer. */
+  function keepFriends(list) {
+    Account.friends = list;
+    if (!Account.me || !Array.isArray(list)) return;
+    store('topdowngp.friends', { code: Account.me.code, list: list.map(function (f) { const c = Object.assign({}, f); delete c.online; delete c.room; return c; }) });
+  }
+  (function () {
+    const s = load('topdowngp.friends');
+    if (s && Account.me && Account.token && s.code === Account.me.code && Array.isArray(s.list)) Account.friends = s.list.map(function (f) { return Object.assign({}, f, { online: false, room: null }); });
+  })();
   /* Is sign-in on? Asked when the page opens. No answer (the server may be waking up after a quiet spell, or the
      connection is down): "Connecting…", and asked again a few seconds later (never taken as "sign-in is off"). */
   let starting = null, cfgTries = 0, meTries = 0;
@@ -56,7 +68,9 @@
       starting = null; cfgTries++;
       Account.cfg = null;
       refreshAll();
-      setTimeout(Account.start, Math.min(30000, 2000 * cfgTries));
+      // (version 28: every 2 s for the first half minute, then less often - it waited longer each time before, so the
+      // game could sit for several seconds after the server was back)
+      setTimeout(Account.start, cfgTries <= 15 ? 2000 : Math.min(30000, 2000 * (cfgTries - 14)));
     });
     return starting;
   };
@@ -65,10 +79,11 @@
   function loadMe() {
     api('GET', '/me').then(function (j) {
       meTries = 0; setMe(j.me);
-      claim(j.me, function () { hello(); syncDaily(); cloudSync('start'); pushStats(true); refreshAll(); });
+      claim(j.me, function () { hello(); syncDaily(); cloudSync('start'); pushStats(true); refreshAll(); friendsSoon(); });
     }).catch(function (e) {
       // (the server still waking up, or offline: try again in a little while; signed out (401) is handled in api)
-      if (e.status !== 401 && meTries < 6) { meTries++; setTimeout(loadMe, 4000 * meTries); }
+      // (version 28: every 2 s at first, it was 4, 8, 12 s...)
+      if (e.status !== 401 && meTries < 12) { meTries++; setTimeout(loadMe, meTries <= 6 ? 2000 : 6000); }
     });
   }
   function setMe(m) {
@@ -306,9 +321,9 @@
       return;
     }
     if (!Account.signedIn()) {
-      box.appendChild(el('p', null, 'Sign in to get on the board, and to keep your daily medals and streak on every device.'));
+      box.appendChild(el('p', null, 'Sign in to get on the board.'));                       // (version 28: shorter)
       googleButton(box);
-      box.appendChild(el('p', 'mu', 'Your email is never stored or shown. You can play and win medals without signing in.'));
+      box.appendChild(el('p', 'mu', 'You can win medals without signing in.'));
       return;
     }
     const seg = el('div', 'seg board-seg');
@@ -342,12 +357,12 @@
 
   // ------------------------------------------------------------- the time trial leaderboards (version 21)
   /* The Time Trial page's Everyone / Friends tabs: the 10 best on a track and your place, or you and your friends.
-     o = { track, tab: 'all' | 'friends', list (the box for the rows), note, friendsNote, local (your best here, seconds,
-     and its car: { t, d } | null) }. Your best lap here is sent first if the board does not have it yet. */
+     o = { track, tab: 'all' | 'friends', list (the box for the rows), local (your best here, seconds, and its car:
+     { t, d } | null) }. Your best lap here is sent first if the board does not have it yet. (Version 28: no line under
+     the board any more - the number of players and your place among your friends.) */
   Account.ttBoard = function (o) {
     const list = o.list;
     list.innerHTML = '';
-    o.note.textContent = ''; o.friendsNote.textContent = '';
     if (!Account.on()) { list.appendChild(el('p', 'lb-msg', Account.cfg ? 'The leaderboards need sign-in, which is not switched on for this game yet.' : 'Connecting…')); return; }
     if (!Account.signedIn()) {
       list.appendChild(el('p', 'lb-msg', 'Sign in to put your best laps on the leaderboards and see how you compare with everyone else and your friends.'));
@@ -376,14 +391,6 @@
       if (o.tab !== 'friends' && b.me && !b.top.some(function (x) { return x.me; })) {
         list.appendChild(el('div', 'lb-more', '…'));
         line({ r: b.me.r, n: Account.me ? Account.me.name : 'You', t: b.me.t, d: b.me.d, me: true }, true);
-      }
-      o.note.textContent = b.me ? 'Your best lap here counts' : 'Set a lap here to join the board';
-      if (o.tab !== 'friends') o.note.textContent = b.players ? b.players + (b.players === 1 ? ' player on this track' : ' players on this track') : o.note.textContent;
-      const mine = b.friends.findIndex(function (x) { return x.me; });
-      if (mine >= 0 && b.friends.length > 1) {
-        const n = b.friends.length - 1, ord = function (p) { return p + (p % 10 === 1 && p % 100 !== 11 ? 'st' : p % 10 === 2 && p % 100 !== 12 ? 'nd' : p % 10 === 3 && p % 100 !== 13 ? 'rd' : 'th'); };
-        o.friendsNote.innerHTML = '';
-        o.friendsNote.append(el('b', null, ord(b.friends[mine].r)), document.createTextNode(' of you and your ' + n + (n === 1 ? ' friend' : ' friends')));
       }
     };
     list.dataset.track = o.track;
@@ -427,7 +434,7 @@
     const rm = el('button', 'linkbtn', 'Remove friend'); rm.type = 'button';
     rm.addEventListener('click', function () {
       const go = function () {
-        api('DELETE', '/friends/' + encodeURIComponent(f.code)).then(function (j) { Account.friends = j.friends; Account.sel = null; Account.renderFriends(); })
+        api('DELETE', '/friends/' + encodeURIComponent(f.code)).then(function (j) { keepFriends(j.friends); Account.sel = null; Account.renderFriends(); })
           .catch(function (e) { Account.hooks.toast(e.message); });
       };
       if (Account.hooks.confirm) Account.hooks.confirm({ title: 'Remove ' + f.name + '?', text: 'You stop seeing each other’s statistics. You can add each other again with your friend codes.', yes: 'Remove', go: go });
@@ -465,13 +472,16 @@
     if (!page) return;
     const left = $('friends-left'), right = $('friends-right');
     left.innerHTML = ''; right.innerHTML = '';
-    if (!Account.on()) {
+    // (version 28: still connecting - the server waking up after a quiet spell - but signed in on this device with a
+    // list from last time: that list at once, rather than "Connecting…")
+    const waking = !Account.cfg && !!Account.token && !!Account.me && !!Account.friends;
+    if (!Account.on() && !waking) {
       left.appendChild(el('h3', null, 'Friends'));
       left.appendChild(el('p', 'mu', Account.cfg ? 'Friends need sign-in, which is not switched on for this game yet.' : 'Connecting…'));
       canDo(right);
       return;
     }
-    if (!Account.signedIn()) {
+    if (!Account.signedIn() && !waking) {
       left.appendChild(el('h3', null, 'Friends'));
       left.appendChild(el('p', null, 'Sign in to get your friend code and add friends.'));
       googleButton(left);
@@ -485,7 +495,7 @@
     cp.addEventListener('click', function () { copy(Account.me && Account.me.code); });
     code.appendChild(cp);
     left.appendChild(code);
-    left.appendChild(el('p', 'mu', 'Send it to a friend. With it, you both see each other’s statistics.'));
+    left.appendChild(el('p', 'mu', 'Send it to a friend to see each other’s statistics.'));   // (version 28: shorter)
     left.appendChild(el('h3', 'sp', 'Add a friend'));
     const row = el('form', 'addrow'), inp = el('input'), add = el('button', 'btn', 'Add');
     inp.placeholder = 'FRIEND CODE'; inp.maxLength = 9; inp.autocomplete = 'off'; inp.id = 'friend-code'; inp.setAttribute('aria-label', 'Friend code');
@@ -496,7 +506,7 @@
       e.preventDefault();
       err.textContent = '';
       api('POST', '/friends', { code: inp.value }).then(function (j) {
-        Account.friends = j.friends; inp.value = '';
+        keepFriends(j.friends); inp.value = '';
         Account.hooks.toast('Friend added');
         Account.renderFriends();
       }).catch(function (x) { err.textContent = x.message; });
@@ -534,22 +544,38 @@
     ['See each other’s statistics and best laps', 'Join their open online rooms with one tap', 'Compare daily challenge results'].forEach(function (t) { ul.appendChild(el('li', null, t)); });
     box.appendChild(ul);
   }
-  let friendsTimer = null;
+  let friendsTimer = null, friendsRetry = null, friendsAsk = 0;
+  const friendsShown = function () { return $('career-page-friends') && !$('career-page-friends').classList.contains('hidden') && $('career') && $('career').classList.contains('active'); };
+  /* The friends list from the server: kept, and drawn again if it changed while Friends is showing. */
+  function fetchFriends() {
+    const ask = ++friendsAsk;
+    return api('GET', '/friends').then(function (j) {
+      if (ask !== friendsAsk || !Account.signedIn()) return;
+      const before = JSON.stringify(Account.friends);
+      keepFriends(j.friends);
+      if (friendsShown() && JSON.stringify(j.friends) !== before && !(document.activeElement && document.activeElement.id === 'friend-code')) Account.renderFriends();
+    });
+  }
+  /* (version 28) After signing in or opening the game: the list in the background, so Friends shows it at once. */
+  function friendsSoon() { if (Account.signedIn()) fetchFriends().catch(function () {}); }
   /* The Friends tab is open: the list now, and again every 15 seconds (who is playing, which room). */
   Account.openFriends = function () {
     Account.renderFriends();
-    clearInterval(friendsTimer);
+    clearInterval(friendsTimer); clearTimeout(friendsRetry);
     if (!Account.signedIn()) return;
     pushStats(false);
-    const load1 = function () {
-      if (!$('career-page-friends') || $('career-page-friends').classList.contains('hidden') || !$('career').classList.contains('active')) { clearInterval(friendsTimer); return; }
-      api('GET', '/friends').then(function (j) {
-        const before = JSON.stringify(Account.friends);
-        Account.friends = j.friends;
-        if (JSON.stringify(j.friends) !== before && !(document.activeElement && document.activeElement.id === 'friend-code')) Account.renderFriends();
-      }).catch(function () {});
+    let wait = 2000;
+    const load1 = function (first) {
+      // (version 28: the first ask goes at once - opened from the home screen, the page was not showing yet and the
+      // ask was skipped, so the list only came 15 s later)
+      if (first !== true && !friendsShown()) { clearInterval(friendsTimer); clearTimeout(friendsRetry); return; }
+      fetchFriends().then(function () { wait = 2000; }, function () {
+        // (no answer: asked again soon - after 2 s, 4 s, 8 s - rather than at the next 15 s)
+        clearTimeout(friendsRetry);
+        if (wait < 15000) { friendsRetry = setTimeout(load1, wait); wait *= 2; }
+      });
     };
-    load1();
+    load1(true);
     friendsTimer = setInterval(load1, 15000);
   };
   function copy(t) {
@@ -592,7 +618,7 @@
       return;
     }
     if (!Account.signedIn()) {
-      box.appendChild(el('p', null, 'Sign in with Google to get on the daily challenge board and the time trial leaderboards, add friends and keep your progress on every device (cloud save).'));
+      box.appendChild(el('p', null, 'Sign in with Google for leaderboards, friends and cloud save.'));   // (version 28: shorter)
       googleButton(box);
       box.appendChild(el('p', 'note', 'Your email is never stored or shown: the game keeps only a scrambled form of Google’s account number, your name and your results.'));
       return;
@@ -633,9 +659,12 @@
     if (!cs) return;
     const C = window.Cloud;
     let when = '';
-    if (C && C.lastAt) { const m = Math.floor((Date.now() - C.lastAt) / 60000); when = ' Last saved ' + (m < 1 ? 'just now' : m === 1 ? '1 min ago' : m < 60 ? m + ' min ago' : 'today') + '.'; }
-    else if (C && C.error) when = ' Not saved yet: ' + C.error + '.';
-    cs.textContent = 'Cloud save is on: your best laps and ghosts, time trial laps, achievements, statistics, race starts, Career mode, a championship in progress, your online seasons and your settings are kept with your account, and come back on any device you sign in on. Graphics and sound volumes stay on each device.' + when;
+    if (C && C.lastAt) { const m = Math.floor((Date.now() - C.lastAt) / 60000); when = 'Last saved ' + (m < 1 ? 'just now' : m === 1 ? '1 min ago' : m < 60 ? m + ' min ago' : 'today') + '.'; }
+    else if (C && C.error) when = 'Not saved yet: ' + C.error + '.';
+    // (version 28: two short lines - it listed everything that is kept, in one long sentence)
+    cs.innerHTML = '';
+    cs.append(document.createTextNode('Cloud save is on.'), el('br'), document.createTextNode('Sign in on another device and everything will be there.'));
+    if (when) cs.append(el('br'), document.createTextNode(when));
   }
   Account.hooks.cloud = cloudLine;
 

@@ -206,20 +206,21 @@
     return t;
   };
   F1.dailyText = function (ch) {
+    // (version 28: shorter)
     const s1 = SEC[ch.sector], s2 = SEC[(ch.sector + 1) % 3];
     switch (ch.type) {
       case 'lap': return 'One flying lap. Each track-limits offence adds 5 seconds.';
-      case 'wetlap': return 'One flying lap in the rain. The lap only counts if it is clean: no track-limits offences.';
-      case 'sector': return 'A flying run through ' + s1 + ' only. The clock starts and stops at the sector lines.';
-      case 'sectors2': return 'A flying run through ' + s1 + ' and ' + s2 + '. The clock starts and stops at the sector lines' +
-        (ch.sector === 2 ? ', and keeps running across the start / finish line.' : '.');     // (version 26)
-      case 'climb': return 'You start last, at the beginning of ' + s1 + ', with the field just ahead of you. Gain as many places as you can before the end of the sector. Running into a car or cutting a corner costs a place, and a place gained off the track must be given back or it won\u2019t count.';
-      case 'pitexit': return 'You start in your garage and the car drives itself down the pit lane. The clock starts at the pit exit and stops at the finish line. Each track-limits offence adds 5 seconds.';
+      case 'wetlap': return 'One flying lap in the rain. It only counts if it is clean: no track-limits offences.';
+      case 'sector': return 'A flying run through ' + s1 + ' only, timed between the sector lines.';
+      case 'sectors2': return 'A flying run through ' + s1 + ' and ' + s2 + ', timed between the sector lines' +
+        (ch.sector === 2 ? ', across the finish line.' : '.');     // (version 26: the clock keeps running across it)
+      case 'climb': return 'Start last at the beginning of ' + s1 + ' and gain as many places as you can by its end. Hitting a car or cutting a corner costs a place; a place gained off the track doesn\u2019t count.';
+      case 'pitexit': return 'The car drives itself down the pit lane: the clock runs from the pit exit to the finish line. Each track-limits offence adds 5 seconds.';
       case 'race': return 'A ' + ch.laps + '-lap race against ' + (ch.cars - 1) + ' cars. You start ' + ord(ch.grid) + '.';
-      case 'defend': return ch.double ? 'A restart two by two: second place right beside you and the rest in pairs behind, all rolling, DRS from the first lap. Speed up when you want, and hold on to the lead for ' + ch.laps + ' laps.'
-        : ch.rolling ? 'A restart, as after a safety car: the ' + (ch.cars - 1) + ' cars in one line right behind you, all rolling. Speed up when you want, and hold on to the lead for ' + ch.laps + ' laps.'
-        : 'You start on pole with ' + (ch.cars - 1) + ' cars behind you. Hold on to the lead for ' + ch.laps + ' laps.';
-      case 'trap': return 'Come out of the corner onto the fastest straight as fast as you can: the speed trap is 250 m down the straight. You start just before the corner.';
+      case 'defend': return ch.double ? 'A rolling restart, two by two, with DRS from the first lap. Go when you want and hold the lead for ' + ch.laps + ' laps.'
+        : ch.rolling ? 'A rolling restart with the ' + (ch.cars - 1) + ' cars in a line behind you. Go when you want and hold the lead for ' + ch.laps + ' laps.'
+        : 'You start on pole with ' + (ch.cars - 1) + ' cars behind you. Hold the lead for ' + ch.laps + ' laps.';
+      case 'trap': return 'Start just before the corner and carry all the speed you can onto the fastest straight: the speed trap is 250 m down it.';
     }
     return '';
   };

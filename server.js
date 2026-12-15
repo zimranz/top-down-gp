@@ -97,12 +97,22 @@ app.post('/report/crash', express.json({ limit: '8kb' }), function (req, res) {
 const server = http.createServer(app);
 const io = new Server(server, { pingInterval: 10000, pingTimeout: 20000 });
 
-// Build tracks (racing lines, AI speed profiles) once at start-up.
-Object.keys(F1.TRACK_DEFS).forEach(function (id) {
-  const T = F1.getTrack(id);
-  Object.keys(F1.AI_LEVELS).forEach(function (lv) { F1.speedProfile(T, lv); });
-  F1.refLapTime(T);
-});
+// Build tracks (racing lines, AI speed profiles) once, in the background after the server is answering, one track at a
+// time (version 28: it was done before the server answered anything - on a small server that has just woken up after a
+// quiet spell, that held every answer, the friends list and the leaderboards too, for many seconds). A track that is
+// wanted before its turn is built there and then (getTrack keeps it).
+function buildTracks() {
+  const ids = Object.keys(F1.TRACK_DEFS), t0 = Date.now();
+  let i = 0;
+  const one = function () {
+    if (i >= ids.length) { console.log('Tracks ready (' + ids.length + ', ' + ((Date.now() - t0) / 1000).toFixed(1) + ' s)'); return; }
+    const T = F1.getTrack(ids[i++]);
+    Object.keys(F1.AI_LEVELS).forEach(function (lv) { F1.speedProfile(T, lv); });
+    F1.refLapTime(T);
+    setTimeout(one, 5);
+  };
+  one();
+}
 
 const rooms = new Map();
 const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -1224,6 +1234,8 @@ setInterval(function () {
 
 server.listen(PORT, function () {
   console.log('Top-Down GP (version ' + F1.VERSION + ', build ' + assets.build + ') running on port ' + PORT);
-  console.log('Files: ' + assets.files + ', ' + assets.rawKB + ' KB (' + assets.sentKB + ' KB compressed)');
+  console.log('Files: ' + assets.files + ', ' + assets.rawKB + ' KB');
   console.log('Open http://localhost:' + PORT + ' in your browser');
+  // (version 28: the slower jobs once the server is answering - the first calls after waking up go through first)
+  setTimeout(function () { assets.compress(function (kb) { console.log('Files compressed: ' + kb + ' KB'); }); setTimeout(buildTracks, 200); }, 1500);
 });
