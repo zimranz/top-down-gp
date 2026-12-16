@@ -3387,8 +3387,9 @@
 
   /* Smoothness watch, while you drive (not in menus or paused), on Auto graphics:
      - phones and tablets: many late pictures for about 6 seconds → Low graphics for the rest of the visit;
-     - computers: only when the browser draws without the graphics chip and the game can't keep up, a slightly softer
-       picture (sharpness 2 → 1.5) for the rest of the visit. Never Low by itself; High is always the full picture.
+     - computers: when the game can't keep up, a slightly softer picture (sharpness 2 → 1.5: about half the pixels to
+       fill) for the rest of the visit (version 30: with the graphics chip too - up to 29 only without it). Never Low by
+       itself; High is always the full picture.
      - version 22, computers in the rain: the game can't keep up while it rains or the track is wet → lighter rain
        (spray, falling drops and puddles as in Low graphics; the rest of the picture as it was) for the rest of the
        visit. First, before the softer picture.
@@ -3430,7 +3431,7 @@
     if (game && game.type === 'race') sess.race = true;
     const touch = document.body.classList.contains('touch');
     const rainy = !touch && !perf.autoRain && (R.wetNow > 0.08 || R.rainNow > 0.1);       // (version 22)
-    const soft = !touch && !perf.autoSoft && graphicsChip() === false;
+    const soft = !touch && !perf.autoSoft && R.dpr > 1.5;      // (version 30: with or without the graphics chip)
     if (Settings.data.graphics !== 'auto' || (touch ? R.lite : !rainy && !soft)) { perf.t = 0; perf.slow = 0; return; }
     perf.t += raw;
     // (version 27: a phone held to a steady 30 pictures a second - battery saver, or Low Power Mode on an iPhone - with
@@ -3684,6 +3685,7 @@
     wasAway = false;
     watchFrames(raw, driving, work);
     if (FPS) countFrame(now, raw, work, driving);
+    R.afterFrame(t0, pace.beat * 1000);      // (version 30: the tiles ahead, painted in the time to spare)
     requestAnimationFrame(frame);
   }
   graphicsChip();
@@ -3694,12 +3696,8 @@
   /* What's new (version 20): once after each update, on the home screen, for players who had played before (a new
      player just starts). The lines are this version's main changes. */
   const WHATS_NEW = [
-    '<b>Smooth barriers:</b> no more spikes in the hairpins, and the wall you hit is where you see it',
-    '<b>Run-off, gravel and kerbs like the real tracks:</b> wider at the fast corners, tarmac where the real track has it',
-    '<b>Tyre walls, concrete walls and impact barriers,</b> with brake boards and marshal posts',
-    '<b>Every track its own look:</b> desert, dunes, farmland, forests and palms; lakes, harbours and the sea',
-    '<b>Landmarks, stands and flags:</b> Suzuka\u2019s Ferris wheel, Monaco\u2019s tunnel, crowds in their colours',
-    '<b>Monaco\u2019s pit lane</b> is on the harbour side, as on the real track'
+    '<b>Smoother driving:</b> the track ahead is now prepared between frames, so no more hitches as you drive into a new part of a track',
+    '<b>Keeps itself smooth:</b> on a computer that can\u2019t keep up, the picture softens a little to stay smooth (High graphics always shows the full picture)'
   ];
   function whatsNew() {
     const KEY = 'topdowngp.seenVersion';

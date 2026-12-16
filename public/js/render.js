@@ -2544,6 +2544,7 @@
       while (l < 2 && ratio(l) < 0.66) l++;
     }
     this.lvl = l;
+    if (!hold) { const I = R.idleSet || (R.idleSet = {}); I.tiles = this; I.l = l; }      // (version 30: what to paint between the pictures)
     // the tiles in view
     let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
     for (let q = 0; q < 4; q++) {
@@ -2634,8 +2635,14 @@
     const R = this.R, TS = this.TS, v = R.camV || [0, 0], t0 = performance.now(), wetToo = this.wetMode;
     // (behind the loading card: as many as fit in 30 ms each picture, so the race starts with them all ready)
     const rush = !!R.tileRush, budget = rush ? 30 : F1.clamp((R.frameMs || 16) * 0.15, 3, 8), most = rush ? Infinity : 1;
-    const vc = R.toWorld(R.w / 2, R.h / 2), vr = this.reach();
-    const px = vc[0] + v[0] * 0.5, py = vc[1] + v[1] * 0.5, rr = (vr + TS * 0.75) * (vr + TS * 0.75);
+    const vc = R.toWorld(R.w / 2, R.h / 2);
+    // (version 30) when the tiles further ahead are painted between the pictures (see aheadIdle), a picture paints one
+    // itself only if it comes into view within a quarter of a second and is still missing: a tile takes a few ms to
+    // paint (more since the scenery of versions 28 and 29), and painting it in the picture made that picture late
+    const idle = R.idleOn && !rush;
+    const vr = idle ? Math.hypot(R.w, R.h) / 2 / R.cam.z + Math.hypot(v[0], v[1]) * 0.25 : this.reach();
+    const lead = idle ? 0.25 : 0.5;
+    const px = vc[0] + v[0] * lead, py = vc[1] + v[1] * lead, rr = (vr + TS * 0.75) * (vr + TS * 0.75);
     const want = [];
     for (let ix = Math.floor((px - vr) / TS); ix <= Math.floor((px + vr) / TS); ix++) {
       for (let iy = Math.floor((py - vr) / TS); iy <= Math.floor((py + vr) / TS); iy++) {
@@ -2654,6 +2661,42 @@
       if (!t.c[l]) { this.ready(t, l, 0, false); done++; }
       if (wetToo && !t.c[3 + l] && done < most) { this.ready(t, l, 1, false); done++; }
     }
+  };
+  /* Version 30: between the pictures (see Renderer.paintIdle) - the tiles the camera will need in the next second or so:
+     round the way it is going, from where it is to where it will be in a second, as far as the screen reaches zoomed
+     right out; the nearest to where it will be in a third of a second first. One after another while left() says there
+     is time for one more (a tile's time from the ones painted before), the wet pictures too while rain is coming or the
+     track is wet. */
+  Tiles.prototype.aheadIdle = function (l, left) {
+    const R = this.R, TS = this.TS, v = R.camV || [0, 0], wetToo = this.wetMode;
+    const vc = R.toWorld(R.w / 2, R.h / 2), vr = this.reach() + TS * 0.75;
+    const ax = vc[0], ay = vc[1], ex = v[0], ey = v[1], ee = ex * ex + ey * ey || 1;
+    const qx = ax + ex * 0.33, qy = ay + ey * 0.33;
+    const x0 = Math.min(ax, ax + ex) - vr, x1 = Math.max(ax, ax + ex) + vr, y0 = Math.min(ay, ay + ey) - vr, y1 = Math.max(ay, ay + ey) + vr;
+    const want = [];
+    for (let ix = Math.floor(x0 / TS); ix <= Math.floor(x1 / TS); ix++) {
+      for (let iy = Math.floor(y0 / TS); iy <= Math.floor(y1 / TS); iy++) {
+        const cx = (ix + 0.5) * TS, cy = (iy + 0.5) * TS;
+        let u = ((cx - ax) * ex + (cy - ay) * ey) / ee;
+        u = u < 0 ? 0 : u > 1 ? 1 : u;
+        const dx = cx - (ax + ex * u), dy = cy - (ay + ey * u);
+        if (dx * dx + dy * dy > vr * vr) continue;
+        const t = this.get(ix, iy, false);
+        if (!t || !t.c[l] || (wetToo && !t.c[3 + l])) want.push([(cx - qx) * (cx - qx) + (cy - qy) * (cy - qy), ix, iy]);
+      }
+    }
+    if (!want.length) return;
+    want.sort(function (a, b) { return a[0] - b[0]; });
+    const one = this.stat.painted ? this.stat.paintMs / this.stat.painted : 6;
+    for (let i = 0; i < want.length; i++) {
+      const t = this.get(want[i][1], want[i][2], true);
+      const need = (t.c[l] ? 0 : 1) + (wetToo && !t.c[3 + l] ? 1 : 0);
+      if (left() < one * need + 1) break;
+      if (!t.c[l]) this.ready(t, l, 0, false);
+      if (wetToo && !t.c[3 + l]) this.ready(t, l, 1, false);
+      this.stat.idle = (this.stat.idle || 0) + need;
+    }
+    if (this.bytes > this.limit()) this.evict();
   };
   /* Tile t's dry and wet pictures (level l, both there) blended into one: the wet one over the dry one as much as the
      track is wet (w). */
@@ -2696,6 +2739,38 @@
   Tiles.prototype.limit = function () {
     const r = this.reach() + this.TS * 0.75, n = Math.PI * r * r / (this.TS * this.TS) * 1.3;
     return Math.min(TILE_CAP_MB * 1048576, Math.max(TILE_MB * 1048576, 2 * n * Math.pow(TILE_PX[0] + 2 * TILE_PAD, 2) * 4) * (this.wetMode ? 3 : 1));
+  };
+
+  /* Version 30: after each picture (main.js) - the tiles ahead are painted in the time to spare before the next
+     picture: when the browser says how much there is (requestIdleCallback), or else right after the picture, within
+     what is left of the screen's beat (2 ms kept back). Only while the last picture was laid down from the tiles. */
+  Renderer.prototype.afterFrame = function (t0, beatMs) {
+    this.idleOn = true;
+    this.frameT0 = t0; this.beatMs = beatMs > 3 && beatMs < 40 ? beatMs : 1000 / 60;
+    if (this.idleAsked || !this.tileFrame || !this.idleSet) return;
+    this.idleAsked = true;
+    const self = this;
+    if (window.requestIdleCallback) {
+      if (!this.idleCb) this.idleCb = function (dl) { self.idleAsked = false; self.paintIdle(function () { return dl.timeRemaining(); }); };
+      window.requestIdleCallback(this.idleCb, { timeout: 250 });
+    } else {
+      if (!this.idleCh) {
+        this.idleCh = new MessageChannel();
+        this.idleCh.port1.onmessage = function () {
+          self.idleAsked = false;
+          const end = self.frameT0 + self.beatMs - 2;
+          self.paintIdle(function () { return end - performance.now(); });
+        };
+      }
+      this.idleCh.port2.postMessage(0);
+    }
+  };
+  Renderer.prototype.paintIdle = function (left) {
+    const S = this.idleSet;
+    if (!S || !this.tileFrame || !this.tilesOn) return;
+    const G = this.tracks[S.tiles.T.id];
+    if (!G || G.tiles !== S.tiles) return;            // (that track, or those tiles, let go since)
+    try { S.tiles.aheadIdle(S.l, left); } catch (err) { console.error(err); }
   };
 
   /* Lay down the ground from the stored tiles (made the first time they are needed). false: not ready this time. */
