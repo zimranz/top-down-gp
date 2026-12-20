@@ -3432,7 +3432,11 @@
     const touch = document.body.classList.contains('touch');
     const rainy = !touch && !perf.autoRain && (R.wetNow > 0.08 || R.rainNow > 0.1);       // (version 22)
     const soft = !touch && !perf.autoSoft && R.dpr > 1.5;      // (version 30: with or without the graphics chip)
-    if (Settings.data.graphics !== 'auto' || (touch ? R.lite : !rainy && !soft)) { perf.t = 0; perf.slow = 0; return; }
+    // (version 31) and on a computer with neither left - its screen not sharper than 1.5, or the softer picture on
+    // already - Low graphics, as on a phone. Up to 30 nothing was done there: a slower laptop with an ordinary screen
+    // that couldn't keep up stayed as it was, though Auto says "eased off if the game can't keep up".
+    const low = !touch && !R.lite;
+    if (Settings.data.graphics !== 'auto' || (touch ? R.lite : !rainy && !soft && !low)) { perf.t = 0; perf.slow = 0; return; }
     perf.t += raw;
     // (version 27: a phone held to a steady 30 pictures a second - battery saver, or Low Power Mode on an iPhone - with
     //  the game's own work done in good time is not too slow: Low graphics can't make it smoother, so it stays as it is)
@@ -3440,7 +3444,7 @@
     if (raw > (capped ? pace.beat * 1.5 : 0.022)) perf.slow += raw;
     if (perf.t < 6) return;                            // (about 6 seconds of steady trouble, not a brief stutter)
     if (perf.slow / perf.t > 0.45) {
-      if (touch) {
+      if (touch || (!rainy && !soft)) {
         R.setLite(true); perf.autoLite = true; applyGlass();
         toast('Graphics switched to Low to keep the game smooth (Settings → Graphics)', 6000);
       } else if (rainy) { perf.autoRain = true; R.setRainLite(true); }
@@ -3696,8 +3700,9 @@
   /* What's new (version 20): once after each update, on the home screen, for players who had played before (a new
      player just starts). The lines are this version's main changes. */
   const WHATS_NEW = [
-    '<b>Smoother driving:</b> the track ahead is now prepared between frames, so no more hitches as you drive into a new part of a track',
-    '<b>Keeps itself smooth:</b> on a computer that can\u2019t keep up, the picture softens a little to stay smooth (High graphics always shows the full picture)'
+    '<b>Smoother driving:</b> no more judder or short freezes while racing, at the start and in the rain too',
+    '<b>Track list:</b> every track and flag is there at once, even when you scroll fast',
+    '<b>Slower computers:</b> on Auto graphics, the game switches to Low if it can\u2019t keep up'
   ];
   function whatsNew() {
     const KEY = 'topdowngp.seenVersion';
@@ -3822,5 +3827,7 @@
       if (i < ids.length) idle(work);
     };
     setTimeout(function () { idle(work); }, 1200);
+    // (version 31) and every flag, loaded once and kept (see flags.js): the lists show them at once
+    setTimeout(function () { idle(function () { window.Flags.preload(); }); }, 1500);
   })();
 })();

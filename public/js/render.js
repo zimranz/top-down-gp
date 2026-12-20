@@ -2385,6 +2385,7 @@
   // (memory: up to 192 MB of tiles on a computer, 64 MB on a phone or tablet, or more if the screen needs it; never more
   // than 1 GB, or 320 MB on a phone or tablet, where the browser allows only so much for pictures)
   const TILE_PX = [512, 362, 256], TILE_PAD = 8;
+  const NEAR_LVL = [[0, 1, 2], [1, 0, 2], [2, 1, 0]];      // (version 31: the levels to lay a tile down from, nearest first)
   const COARSE = !!(window.matchMedia && window.matchMedia('(pointer: coarse)').matches);
   const TILE_MB = COARSE ? 64 : 192, TILE_CAP_MB = COARSE ? 320 : 1024;
   let tileEpoch = 0;                // (a web font finished loading: tiles with names on them are painted again)
@@ -2508,15 +2509,17 @@
       const p = R.toWorld(q & 1 ? R.w : 0, q >> 1 ? R.h : 0);
       if (p[0] < x0) x0 = p[0]; if (p[0] > x1) x1 = p[0]; if (p[1] < y0) y0 = p[1]; if (p[1] > y1) y1 = p[1];
     }
-    let all = true;
+    let all = true, made = 0;
     for (let ix = Math.floor(x0 / TS); ix <= Math.floor(x1 / TS); ix++) {
       for (let iy = Math.floor(y0 / TS); iy <= Math.floor(y1 / TS); iy++) {
         if (!this.onScreen(ix, iy)) continue;
         const t = this.get(ix, iy, true);
         if ((!needDry || t.c[l]) && (!needWet || t.c[3 + l])) continue;
-        if (performance.now() - t0 > budget) { all = false; continue; }
-        if (needDry) this.ready(t, l, 0, false);
-        if (needWet) this.ready(t, l, 1, false);
+        // (version 31: and two pictures at most each time - see aheadIdle)
+        if (made >= 2 || performance.now() - t0 > budget) { all = false; continue; }
+        if (needDry && !t.c[l]) { this.ready(t, l, 0, false); made++; }
+        if (needWet && !t.c[3 + l] && made < 2) { this.ready(t, l, 1, false); made++; }
+        if ((needDry && !t.c[l]) || (needWet && !t.c[3 + l])) all = false;
       }
     }
     this.n++;
@@ -2561,13 +2564,23 @@
     // than several slow ones)
     const vc = R.toWorld(R.w / 2, R.h / 2), jumped = !this.lastC || Math.hypot(vc[0] - this.lastC[0], vc[1] - this.lastC[1]) > this.reach();
     this.lastC = vc;
-    const lacks = function (t) { return (needDry && !t.c[l]) || (needWet && !t.c[3 + l]); };
-    let missing = 0;
+    // (version 31) each tile is laid down from the level wanted (l) when its pictures are there, otherwise from the
+    // nearest level that has them - for a moment a little softer or sharper - while the wanted ones are made, two a
+    // picture at most (the smaller copies, from the sharp pictures). A tile with none at any level is painted now, as
+    // before. Making every tile on the screen at once, more in the wet, was a burst of work for the graphics chip in one
+    // picture: a late picture.
+    const near = NEAR_LVL[l];
+    const has = function (t, L) { return !((needDry && !t.c[L]) || (needWet && !t.c[3 + L])); };
+    const pick = function (t) { for (let q = 0; q < 3; q++) if (has(t, near[q])) return near[q]; return -1; };
+    let missing = 0, quick = 0;
     for (let i = 0; i < vis.length; i++) {
       const t = vis[i];
-      if (needDry) this.ready(t, l, 0, true);
-      if (needWet) this.ready(t, l, 1, true);
-      if (lacks(t)) missing++;
+      if (!has(t, l) && quick < 2) {
+        if (needDry && !t.c[l] && this.ready(t, l, 0, true)) quick++;
+        if (needWet && !t.c[3 + l] && this.ready(t, l, 1, true)) quick++;
+      }
+      t.dl = pick(t);
+      if (t.dl < 0) missing++;
     }
     if (missing && paintMs === 0) return false;      // (only what it has: version 21, see drawTiles)
     if (missing) {
@@ -2577,23 +2590,25 @@
       let done = 0;
       for (let i = 0; i < vis.length && missing; i++) {
         const t = vis[i];
-        if (!lacks(t)) continue;
+        if (t.dl >= 0) continue;
         if (performance.now() - t0 > cap || done++ >= most) break;
         if (needDry) this.ready(t, l, 0, false);
         if (needWet) this.ready(t, l, 1, false);
-        missing--;
+        t.dl = pick(t);
+        if (t.dl >= 0) missing--;
       }
       if (missing) { this.stat.missed++; return false; }
     }
     // lay them down, each a little bigger than its square (1.5 screen pixels each side): neighbours overlap, no seams
     ctx.save();
     ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'low';
-    const P = TILE_PX[l], K = P / TS, e = 1.5 / s, sx = TILE_PAD - e * K, sw = P + 2 * e * K;
+    const e = 1.5 / s, SRC = this.src || (this.src = [[0, 0], [0, 0], [0, 0]]);
+    for (let L = 0; L < 3; L++) { const K = TILE_PX[L] / TS; SRC[L][0] = TILE_PAD - e * K; SRC[L][1] = TILE_PX[L] + 2 * e * K; }
     const layDown = function (g, v) {
       for (let i = 0; i < vis.length; i++) {
-        const t = vis[i];
-        g.drawImage(t.c[v * 3 + l], sx, sx, sw, sw, t.ix * TS - e, t.iy * TS - e, TS + 2 * e, TS + 2 * e);
-        t.u[v * 3 + l] = n;
+        const t = vis[i], L = t.dl, sr = SRC[L];
+        g.drawImage(t.c[v * 3 + L], sr[0], sr[0], sr[1], sr[1], t.ix * TS - e, t.iy * TS - e, TS + 2 * e, TS + 2 * e);
+        t.u[v * 3 + L] = n; t.u[v * 3 + l] = n;
       }
     };
     if (needWet && needDry) {
@@ -2602,18 +2617,29 @@
          the size of the screen, every picture, and that layer over the dry ones: the same look, but nearly twice the
          work for the graphics chip, so light rain made the game jerky. Laid straight over the dry ones, see-through,
          the overlaps between neighbouring tiles would get the wet tint twice: a grid of darker lines.) The blend is
-         made again when the track's wetness has changed by a step (1/40), a few tiles a picture. */
+         made again when the track's wetness has changed by a step (1/40), a few tiles a picture. (Version 31: two a
+         picture, was six - and the same for a tile laid down from another level for the moment; a tile just come into
+         view is still blended at once.) */
       const wq = Math.round(wa * 40) / 40;
-      let redo = 0;
-      for (let i = 0; i < vis.length; i++) {
+      let made = 0, redo = 0;          // (three blends a picture at most: the tiles new in view first, then two redone)
+      for (let i = 0; i < vis.length && made < 3; i++) { const t = vis[i]; if (!t.c[6]) { this.blend(t, t.dl, wq); made++; } }
+      for (let i = 0; i < vis.length && made < 3 && redo < 2; i++) {
         const t = vis[i];
-        if (!t.c[6] || t.ml !== l) this.blend(t, l, wq);
-        else if (t.mw !== wq && redo < 6) { this.blend(t, l, wq); redo++; }
+        if (t.c[6] && (t.ml !== t.dl || t.mw !== wq)) { this.blend(t, t.dl, wq); made++; redo++; }
       }
       for (let i = 0; i < vis.length; i++) {
         const t = vis[i];
-        ctx.drawImage(t.c[6], sx, sx, sw, sw, t.ix * TS - e, t.iy * TS - e, TS + 2 * e, TS + 2 * e);
-        t.u[6] = n; t.u[l] = n; t.u[3 + l] = n;
+        if (!t.c[6]) {
+          // (version 31) not blended yet - many at once: the track has just turned damp, or new tiles took over - the
+          // nearer of its two pictures for a moment (just damp: the dry one, the same to the eye), blended three a picture
+          const L = t.dl, sr = SRC[L], v = wq < 0.5 ? 0 : 1;
+          ctx.drawImage(t.c[v * 3 + L], sr[0], sr[0], sr[1], sr[1], t.ix * TS - e, t.iy * TS - e, TS + 2 * e, TS + 2 * e);
+          t.u[L] = n; t.u[3 + L] = n;
+          continue;
+        }
+        const L = t.ml, sr = SRC[L];
+        ctx.drawImage(t.c[6], sr[0], sr[0], sr[1], sr[1], t.ix * TS - e, t.iy * TS - e, TS + 2 * e, TS + 2 * e);
+        t.u[6] = n; t.u[L] = n; t.u[3 + L] = n; t.u[l] = n; t.u[3 + l] = n;
       }
     } else {
       if (needDry) layDown(ctx, 0);
@@ -2634,7 +2660,9 @@
   Tiles.prototype.ahead = function (l) {
     const R = this.R, TS = this.TS, v = R.camV || [0, 0], t0 = performance.now(), wetToo = this.wetMode;
     // (behind the loading card: as many as fit in 30 ms each picture, so the race starts with them all ready)
-    const rush = !!R.tileRush, budget = rush ? 30 : F1.clamp((R.frameMs || 16) * 0.15, 3, 8), most = rush ? Infinity : 1;
+    // (version 31: and four at most each picture - on a quick computer 30 ms painted thirty or more, a pile of work for the
+    // graphics chip that could still be going on when the card had gone and the race was on the screen)
+    const rush = !!R.tileRush, budget = rush ? 30 : F1.clamp((R.frameMs || 16) * 0.15, 3, 8), most = rush ? 4 : 1;
     const vc = R.toWorld(R.w / 2, R.h / 2);
     // (version 30) when the tiles further ahead are painted between the pictures (see aheadIdle), a picture paints one
     // itself only if it comes into view within a quarter of a second and is still missing: a tile takes a few ms to
@@ -2688,13 +2716,19 @@
     if (!want.length) return;
     want.sort(function (a, b) { return a[0] - b[0]; });
     const one = this.stat.painted ? this.stat.paintMs / this.stat.painted : 6;
+    // (version 31) one picture each time at most (a tile's dry or its wet one). A tile takes the page under a
+    // millisecond on a quick computer, but the graphics chip about as much work as a whole picture of the race (the
+    // textures): painting all that fitted in the page's spare time gave the chip several at once - a late picture, felt
+    // as judder (the tiles ahead are wanted all the time while driving), worse in the rain (dry and wet ones) and at
+    // the start. One a picture is 60 to 144 a second, many times what driving needs.
     for (let i = 0; i < want.length; i++) {
       const t = this.get(want[i][1], want[i][2], true);
-      const need = (t.c[l] ? 0 : 1) + (wetToo && !t.c[3 + l] ? 1 : 0);
-      if (left() < one * need + 1) break;
+      if (left() < one + 1) break;
       if (!t.c[l]) this.ready(t, l, 0, false);
-      if (wetToo && !t.c[3 + l]) this.ready(t, l, 1, false);
-      this.stat.idle = (this.stat.idle || 0) + need;
+      else if (wetToo && !t.c[3 + l]) this.ready(t, l, 1, false);
+      else continue;
+      this.stat.idle = (this.stat.idle || 0) + 1;
+      break;
     }
     if (this.bytes > this.limit()) this.evict();
   };
