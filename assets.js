@@ -82,7 +82,8 @@ module.exports = function (app, opts) {
   const list = {};
   files.forEach(function (f, p) {
     if (p === '/index.html') list['/'] = f.hash;
-    else if (!p.endsWith('.html') && !p.endsWith('.md') && p.indexOf('/LICENSE') < 0 && p !== '/sw-template.js') list[p] = f.hash;
+    else if (!p.endsWith('.html') && !p.endsWith('.md') && p.indexOf('/LICENSE') < 0 && p !== '/sw-template.js' &&
+      p.indexOf('/js/vendor/') !== 0) list[p] = f.hash;       // (version 32: the new engine's library only loads with ?engine=pixi)
   });
   const tpl = files.get('/sw-template.js');
   if (tpl) {

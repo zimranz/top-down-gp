@@ -192,6 +192,7 @@
 
   function Renderer(canvas, opts) {
     this.cv = canvas;
+    this.pixiWant = !!(window.EngineSwitch && window.EngineSwitch.pixi);     // (version 32: the new engine, on trial)
     // (opts.cpu, for testing: the canvas drawn without the graphics chip, as on a computer without graphics acceleration)
     this.cpu = !!(opts && opts.cpu);
     // (opts.tiles: the ground from stored tiles, see Tiles below, and a stored timing tower and dashboard. 'auto': the
@@ -233,6 +234,7 @@
     this.cv.height = Math.round(this.h * this.dpr);
     this.cv.style.width = this.w + 'px';
     this.cv.style.height = this.h + 'px';
+    if (this.pixi) this.pixi.resize();
   };
 
   /* Only the tracks in use keep their drawn shapes (ids: the ones to keep); one needed again is made again. */
@@ -1715,6 +1717,36 @@
 
   // ------------------------------------------------------------- frame
   /* frame = { track, cars:[{id,x,y,a,vx,vy,delta,team,code,number,me,ghost,drsOpen,label}], focus } */
+  /* Version 32: the new engine (engine-pixi.js, on trial: with ?engine=pixi, on the trial's tracks, not with Low
+     graphics) draws the static world of this picture - what the stored tiles hold - on the graphics chip, under this
+     canvas. pixiWhy: why not (for ?fps). */
+  Renderer.prototype.pixiMake = function () {
+    if (!this.pixi && this.pixiWant && window.PixiEngine) this.pixi = window.PixiEngine.create(this);
+    return this.pixi;
+  };
+  Renderer.prototype.pixiOn = function (T) {
+    const E = this.pixiMake();
+    this.pixiWhy = !E ? (window.EngineSwitch.failed ? 'off: didn\u2019t load' : 'getting ready') : E.broken ? 'off: went wrong'
+      : !window.EngineSwitch.tracks[T.id] ? 'off: not on this track' : this.lite ? 'off: Low graphics' : !E.ok ? 'getting ready' : null;
+    return !this.pixiWhy;
+  };
+  // (behind the loading card: the track's blocks of triangles made now, not in the race's first picture)
+  Renderer.prototype.pixiPrep = function (T) {
+    if (this.pixiWant && this.pixiOn(T)) this.pixi.scene(T);
+  };
+  Renderer.prototype.pixiFrame = function (T, G, frame) {
+    if (!this.pixiWant) return false;
+    let ok = false;
+    if (this.pixiOn(T)) {
+      const wx = frame.weather;
+      ok = this.pixi.frame(T, G, wx ? wx.wet : 0);
+      if (ok === 'lost') { this.pixi.hide(); this.pixiWhy = 'off: graphics reset'; this.pixiShown = false; return false; }
+      if (!ok) this.pixiWhy = 'off: went wrong';
+    }
+    if (!ok && this.pixi) { this.pixi.hide(); this.pixi.dropAll(); }
+    this.pixiShown = ok;
+    return ok;
+  };
   Renderer.prototype.drawWorld = function (frame, dt) {
     this.world = frame.world || null;          // (version 26, The Dam: the floodgates and the wind, from the session's clock)
     const ctx = this.ctx, T = frame.track, G = this.prep(T), cam = this.cam, dpr = this.dpr;
@@ -1723,9 +1755,15 @@
     const tNow = performance.now();
     this.frameMs = this.tPrev ? Math.min(100, tNow - this.tPrev) : 16;     // (time between pictures)
     this.tPrev = tNow;
+    // (version 32, the new engine on trial: it draws the static world under this canvas - what the tiles hold - so this
+    // canvas is cleared, not filled, and the tiles aren't laid down; everything else is drawn here as over the tiles)
+    const pix = this.pixiFrame(T, G, frame);
     ctx.setTransform(1, 0, 0, 1, 0, 0);
-    ctx.fillStyle = T.street ? COL.city : COL.forest;
-    ctx.fillRect(0, 0, this.cv.width, this.cv.height);
+    if (pix) ctx.clearRect(0, 0, this.cv.width, this.cv.height);
+    else {
+      ctx.fillStyle = T.street ? COL.city : COL.forest;
+      ctx.fillRect(0, 0, this.cv.width, this.cv.height);
+    }
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.translate(cam.ax, cam.ay);
     ctx.rotate(cam.rot);
@@ -1748,10 +1786,10 @@
       if (this.tilesBroken) tileWhy = 'off: went wrong';
       else if (this.tileMode !== 'always' && (this.cpu || this.accel !== true)) tileWhy = this.cpu || this.accel === false ? 'off: no graphics chip' : 'checking graphics chip';
     }
-    const tiled = this.tilesOn && !tileWhy && this.drawTiles(ctx, G, T, wet, rain);
+    const tiled = !pix && this.tilesOn && !tileWhy && this.drawTiles(ctx, G, T, wet, rain);
     this.tileFrame = tiled;
-    this.tileWhy = !this.tilesOn ? null : tiled ? 'on' : tileWhy || 'getting ready';
-    if (tiled) {
+    this.tileWhy = pix ? 'off: new engine' : !this.tilesOn ? null : tiled ? 'on' : tileWhy || 'getting ready';
+    if (tiled || pix) {
       // (what the tiles leave out: the pit exit light, and the cars in the garages under their roof)
       if (G.pit && Math.hypot(G.pit.cx - vc[0], G.pit.cy - vc[1]) < G.pit.r + vr) {
         ctx.save();
@@ -4533,7 +4571,7 @@
       // graphics chip, and the freeze recorder
       const fb = this.fpsBox;
       if (fb) {
-        const k = phone ? 0.85 : 1, lh = Math.round(15 * k), bh = Math.round(7 * k + 24 * k + lh * ((fb.freezes ? 3 : 2) + (fb.tiles ? 1 : 0)) + 6 * k);
+        const k = phone ? 0.85 : 1, lh = Math.round(15 * k), bh = Math.round(7 * k + 24 * k + lh * ((fb.freezes ? 3 : 2) + (fb.tiles ? 1 : 0) + (fb.engine ? 1 : 0)) + 6 * k);
         ctx.save();
         ctx.fillStyle = 'rgba(10,10,14,0.72)';
         roundRect(ctx, ux, fy, uw, bh, 8); ctx.fill();
@@ -4560,6 +4598,8 @@
         if (fb.freezes) { y += lh; ctx.fillStyle = '#ffb020'; ctx.fillText('Last: ' + fb.cause, x, y); }
         // (whether the stored tiles are in use)
         if (fb.tiles) { y += lh; ctx.fillStyle = fb.tiles === 'on' ? '#3ddc84' : '#9aa1a8'; ctx.fillText('Stored tiles ' + fb.tiles, x, y); }
+        // (version 32: with ?engine=pixi, whether the new engine drew the picture)
+        if (fb.engine) { y += lh; ctx.fillStyle = fb.engine === 'on' ? '#3ddc84' : '#9aa1a8'; ctx.fillText('New engine ' + fb.engine, x, y); }
         ctx.restore();
         fy += bh + 8;
       }

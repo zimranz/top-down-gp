@@ -312,6 +312,7 @@
       later(function () {
         R.prep(T);                            // what is drawn: grass, gravel, kerbs, trees and buildings, the pit lane
         graphicsChip();                       // (and, the first time, whether the browser draws with the graphics chip)
+        R.pixiPrep(T);                        // (version 32, with ?engine=pixi: the new engine's blocks for this track)
         $('lc-fill').style.width = '100%';
         later(function () { LC.ready = true; go(); });
       });
@@ -3527,7 +3528,8 @@
     if (f.wait.length && now - f.wait[0][1] > 400) { const w = f.wait.shift(); f.cause = freezeCause(w[0], w[1], w[2]); }
     f.lastWork = work;
     const hz = pace.beat ? Math.round(1 / pace.beat) : 0, chip = R.cpu ? 'graphics chip off (test)' : gfxChip === true ? 'graphics chip on' : gfxChip === false ? 'no graphics chip' : 'graphics chip ?';
-    R.fpsBox = { fps: f.fps, ms: f.ms, hz: hz, chip: chip, freezes: f.freezes, longest: f.longest, cause: f.cause, tiles: R.tileWhy };
+    R.fpsBox = { fps: f.fps, ms: f.ms, hz: hz, chip: chip, freezes: f.freezes, longest: f.longest, cause: f.cause, tiles: R.pixiShown ? null : R.tileWhy,
+      engine: R.pixiWant ? (R.pixiShown ? 'on' : R.pixiWhy || 'off') : null };       // (version 32: with ?engine=pixi)
   }
   /* Parked in your garage: a panel with your session so far and the way back out. */
   let garShown = null;
@@ -3699,11 +3701,8 @@
   setTimeout(startNotes, 1500);
   /* What's new (version 20): once after each update, on the home screen, for players who had played before (a new
      player just starts). The lines are this version's main changes. */
-  const WHATS_NEW = [
-    '<b>Smoother driving:</b> no more judder or short freezes while racing, at the start and in the rain too',
-    '<b>Track list:</b> every track and flag is there at once, even when you scroll fast',
-    '<b>Slower computers:</b> on Auto graphics, the game switches to Low if it can\u2019t keep up'
-  ];
+  // (version 32: none - nothing new for players to see; the card isn't shown)
+  const WHATS_NEW = [];
   function whatsNew() {
     const KEY = 'topdowngp.seenVersion';
     let seen = null, played = false;
@@ -3715,7 +3714,7 @@
     if (seen === F1.VERSION || (seen && seen.split('.')[0] === F1.VERSION.split('.')[0])) return;
     if (params.get('debug') === '1' && params.get('whatsnew') !== '1') return;      // (the tests: only when asked for)
     const done = function () { try { window.localStorage.setItem(KEY, F1.VERSION); } catch (e) { /* ignore */ } };
-    if (!played) { done(); return; }
+    if (!played || !WHATS_NEW.length) { done(); return; }
     // (only on the home screen: if a game or another menu is up, ask again a little later)
     if (mode !== 'menu' || !$('home').classList.contains('active') || $('overlay').classList.contains('hidden') || !$('rotnotice').classList.contains('hidden')) { setTimeout(whatsNew, 3000); return; }
     $('wn-title').textContent = 'Version ' + F1.VERSION;
