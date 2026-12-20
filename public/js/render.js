@@ -190,6 +190,18 @@
 
   function lerpAngle(a, b, t) { return a + F1.wrapAngle(b - a) * t; }
 
+  /* (version 33) A closed shape (x0, y0, x1, y1, ...) added to a path turned the same way round as the grass's triangles
+     (as the area sum's sign has it): pieces of one fill that all turn alike only ever add up where they overlap. */
+  function shapeTurned(path, P) {
+    let a = 0;
+    for (let i = 0, n = P.length; i < n; i += 2) { const j = (i + 2) % n; a += P[i] * P[j + 1] - P[j] * P[i + 1]; }
+    const n = P.length / 2;
+    for (let k = 0; k < n; k++) {
+      const i = a >= 0 ? k : n - 1 - k;
+      if (k === 0) path.moveTo(P[i * 2], P[i * 2 + 1]); else path.lineTo(P[i * 2], P[i * 2 + 1]);
+    }
+    path.closePath();
+  }
   function Renderer(canvas, opts) {
     this.cv = canvas;
     this.pixiWant = !!(window.EngineSwitch && window.EngineSwitch.pixi);     // (version 32: the new engine, on trial)
@@ -473,9 +485,13 @@
           if (Math.sign(cr1) !== side || Math.sign(cr2) !== side) folded = true;
         }
         if (!folded) {
-          for (let k = c0; k <= c1; k++) { const i = k % N; if (k === c0) ch.grass.moveTo(X[i], Y[i]); else ch.grass.lineTo(X[i], Y[i]); }
-          for (let k = c1; k >= c0; k--) { const e = E[k - c0]; ch.grass.lineTo(e[0], e[1]); }
-          ch.grass.closePath();
+          // (version 33: every piece of grass turned the same way round, as the triangles are - an outline on one side
+          // of the track goes round the other way to one on the other side, and where the two overlapped, as where the
+          // track doubles back, they cancelled out: odd wedges of bare ground in the grass)
+          const P = [];
+          for (let k = c0; k <= c1; k++) { const i = k % N; P.push(X[i], Y[i]); }
+          for (let k = c1; k >= c0; k--) { const e = E[k - c0]; P.push(e[0], e[1]); }
+          shapeTurned(ch.grass, P);
           continue;
         }
         for (let k = c0; k < c1; k++) {
@@ -660,10 +676,8 @@
 
     // (and the little patches of ground left inside the run-off: grass too)
     (T.runoffPatches || []).forEach(function (pt) {
-      const ch = G.chunks[Math.min(G.chunks.length - 1, Math.floor(pt.o / CH))], p = pt.p;
-      ch.grass.moveTo(p[0], p[1]);
-      for (let a = 2; a < p.length; a += 2) ch.grass.lineTo(p[a], p[a + 1]);
-      ch.grass.closePath();
+      const ch = G.chunks[Math.min(G.chunks.length - 1, Math.floor(pt.o / CH))];
+      shapeTurned(ch.grass, pt.p);           // (version 33: turned the same way round as the rest of the grass)
     });
 
     // a bridge (Suzuka): the upper road over the crossing, drawn after the cars underneath it
@@ -1489,6 +1503,19 @@
   /* detail (version 28): 'low' (Low graphics: round trees and plain roofs, as before), 'light' (drawn shape by shape
      without a graphics chip: round trees with shadows), 'rich' (trees with crowns of leaves). Buildings get shadows,
      parapets and rooftop units unless 'low'. */
+  /* Version 33: a whole ellipse, turned by rot, added to a path as four curves (the same shape). The browser's own turned
+     ellipse turns the whole path to add one, so on a long path - all the palms' fronds of a stretch of track - each one
+     cost more than the last (at Jacarepagua, seconds, when the new engine records the whole track). */
+  function ovalTurned(P, x, y, rx, ry, rot) {
+    const c = Math.cos(rot), s = Math.sin(rot), k = 0.5522847498;
+    const ax = rx * c, ay = rx * s, bx = -ry * s, by = ry * c;
+    P.moveTo(x + ax, y + ay);
+    P.bezierCurveTo(x + ax + k * bx, y + ay + k * by, x + bx + k * ax, y + by + k * ay, x + bx, y + by);
+    P.bezierCurveTo(x + bx - k * ax, y + by - k * ay, x - ax + k * bx, y - ay + k * by, x - ax, y - ay);
+    P.bezierCurveTo(x - ax - k * bx, y - ay - k * by, x - bx - k * ax, y - by - k * ay, x - bx, y - by);
+    P.bezierCurveTo(x - bx + k * ax, y - by + k * ay, x + ax - k * bx, y + ay - k * by, x + ax, y + ay);
+    // (not closed: it ends where it began, and the browser's closePath, too, costs more the longer the path)
+  }
   function buildScene(G, tx0, tx1, ty0, ty1, night, detail) {
     const low = detail === 'low', crowns = detail === 'rich';
     const p1 = new Path2D(), p2 = new Path2D(), p3 = new Path2D(), ph = new Path2D(), sh = low ? null : new Path2D();
@@ -1505,8 +1532,7 @@
           const a0 = t[4] || 0;
           for (let k = 0; k < 8; k++) {
             const a = a0 + k * TAU / 8;
-            pp.moveTo(x + Math.cos(a) * r, y + Math.sin(a) * r);
-            pp.ellipse(x + Math.cos(a) * r * 0.52, y + Math.sin(a) * r * 0.52, r * 0.52, r * 0.15, a, 0, TAU);
+            ovalTurned(pp, x + Math.cos(a) * r * 0.52, y + Math.sin(a) * r * 0.52, r * 0.52, r * 0.15, a);
           }
           ph.moveTo(x + r * 0.2, y); ph.arc(x, y, r * 0.2, 0, TAU);
           continue;
@@ -1717,9 +1743,11 @@
 
   // ------------------------------------------------------------- frame
   /* frame = { track, cars:[{id,x,y,a,vx,vy,delta,team,code,number,me,ghost,drsOpen,label}], focus } */
-  /* Version 32: the new engine (engine-pixi.js, on trial: with ?engine=pixi, on the trial's tracks, not with Low
-     graphics) draws the static world of this picture - what the stored tiles hold - on the graphics chip, under this
+  /* Version 32: the new engine (engine-pixi.js, on trial: with ?engine=pixi - version 33: on every track - not with
+     Low graphics) draws the static world of this picture - what the stored tiles hold - on the graphics chip, under this
      canvas. pixiWhy: why not (for ?fps). */
+  // (the night lamps' pictures of light, dry and wet, for the new engine)
+  Renderer.prototype.lampSprites = function () { return [getLampSprite(), getWetLampSprite()]; };
   Renderer.prototype.pixiMake = function () {
     if (!this.pixi && this.pixiWant && window.PixiEngine) this.pixi = window.PixiEngine.create(this);
     return this.pixi;
@@ -1727,12 +1755,19 @@
   Renderer.prototype.pixiOn = function (T) {
     const E = this.pixiMake();
     this.pixiWhy = !E ? (window.EngineSwitch.failed ? 'off: didn\u2019t load' : 'getting ready') : E.broken ? 'off: went wrong'
-      : !window.EngineSwitch.tracks[T.id] ? 'off: not on this track' : this.lite ? 'off: Low graphics' : !E.ok ? 'getting ready' : null;
+      : window.EngineSwitch.skip[T.id] ? 'off: not on this track' : this.lite ? 'off: Low graphics' : !E.ok ? 'getting ready' : null;
     return !this.pixiWhy;
   };
-  // (behind the loading card: the track's blocks of triangles made now, not in the race's first picture)
-  Renderer.prototype.pixiPrep = function (T) {
-    if (this.pixiWant && this.pixiOn(T)) this.pixi.scene(T);
+  // (whether a session on this track needs the loading card for the new engine: its blocks not made yet)
+  Renderer.prototype.pixiNeeds = function (id) {
+    const E = this.pixi, ES = window.EngineSwitch;
+    return !!(this.pixiWant && E && E.ok && !E.broken && ES && !ES.skip[id] && !this.lite && !E.scenes[id]);
+  };
+  // (behind the loading card: the track's blocks of triangles made now, in steps while the card shows - done() when
+  // they are ready, or at once when the engine won't draw this track; progress(share) as it goes)
+  Renderer.prototype.pixiPrep = function (T, done, progress) {
+    if (this.pixiWant && this.pixiOn(T)) this.pixi.want(T, true, done, progress);
+    else if (done) done(false);
   };
   Renderer.prototype.pixiFrame = function (T, G, frame) {
     if (!this.pixiWant) return false;
@@ -1740,10 +1775,11 @@
     if (this.pixiOn(T)) {
       const wx = frame.weather;
       ok = this.pixi.frame(T, G, wx ? wx.wet : 0);
-      if (ok === 'lost') { this.pixi.hide(); this.pixiWhy = 'off: graphics reset'; this.pixiShown = false; return false; }
+      // (the graphics chip reset, or the track's blocks still being made: today's drawing meanwhile)
+      if (ok === 'lost' || ok === 'building') { this.pixi.hide(); this.pixiWhy = ok === 'lost' ? 'off: graphics reset' : 'getting ready'; this.pixiShown = false; return false; }
       if (!ok) this.pixiWhy = 'off: went wrong';
     }
-    if (!ok && this.pixi) { this.pixi.hide(); this.pixi.dropAll(); }
+    if (!ok && this.pixi) { this.pixi.hide(); this.pixi.cancel(); this.pixi.dropAll(); }
     this.pixiShown = ok;
     return ok;
   };
@@ -1868,11 +1904,12 @@
     }
 
     // night: floodlight posts behind the barriers, each with a pool of light
+    const deco = pix && this.pixi.decoOn;          // (version 33: the new engine draws the light and the flags itself)
     if (night) {
       // (a wet track shines back: bigger, brighter pools of light)
       const sprite = wet > 0.15 ? getWetLampSprite() : getLampSprite(), R = 17 * (1 + 0.3 * wet);
       ctx.globalCompositeOperation = 'lighter';
-      for (const ch of vis) {
+      for (const ch of (deco && deco.lamps ? [] : vis)) {
         if (!ch.lamps) continue;
         for (let v = 0; v < ch.lamps.length; v++) { const lp = ch.lamps[v]; ctx.drawImage(sprite, lp[0] - R, lp[1] - R, 2 * R, 2 * R); }
       }
@@ -1888,7 +1925,7 @@
       }
       ctx.fillStyle = '#fff8e0'; ctx.fill(G.posts);
     }
-    if (G.flags && G.flagSprite && !this.lite) this.drawFlags(ctx, G, vc, vr, this.cpu || this.accel === false);     // (version 29: flags in the wind)
+    if (G.flags && G.flagSprite && !this.lite && !(deco && deco.flags)) this.drawFlags(ctx, G, vc, vr, this.cpu || this.accel === false);     // (version 29: flags in the wind)
     this.drawMoving(frame, dt, G, T, vc, vr, wet, rain, ld);
   };
 

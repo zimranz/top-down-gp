@@ -18,6 +18,9 @@
   const PX = window.PIXI;
   if (!PX || !window.EngineSwitch) return;
   const TOL = 0.02;             // (metres: how closely curves are followed - under a screen pixel at the closest zoom)
+  // (version 33: whole circles - the trees' crowns and shadows, most of a wooded track's points - a little less closely:
+  //  5 cm, still under a screen pixel at the game's zoom, with 8 sides at least)
+  const TOL_ROUND = 0.05;
   const CELL = 200;             // (metres: the squares of ground the static world is cut into, each drawn only when in view)
   const TEXT_K = 40;            // (writing on the ground is drawn this many pixels to the metre, to stay sharp up close)
   const I6 = [1, 0, 0, 1, 0, 0];
@@ -136,38 +139,38 @@
   function scaleOf(m) { return Math.sqrt(Math.abs(m[0] * m[3] - m[1] * m[2])) || 1; }
   function newS() { return { sub: null, cx: 0, cy: 0, sx: 0, sy: 0, has: false, m: null }; }
   // out: [{ p: [x0, y0, x1, y1, ...], closed }]
-  function flatten(shape, out) {
+  // (version 33: in steps - a forest's thousands of tree tops are millions of points; pv: the share done, given back
+  //  at each step)
+  function* flattenSteps(shape, out, pv) {
     const S = newS();
-    walk(shape.c, shape.adds, shape.m, S, out);
+    yield* walk(shape.c, shape.adds, shape.m, S, out, pv);
     if (S.sub && S.sub.p.length >= 4) out.push(S.sub);
     return out;
   }
+  function flatten(shape, out) { const g = flattenSteps(shape, out, 0); while (!g.next().done) { /* on */ } return out; }
   function start(S, out, x, y, m) {
     if (S.sub && S.sub.p.length >= 4) out.push(S.sub);
-    const q = tx(m, x, y);
-    S.sub = { p: [q[0], q[1]], closed: false };
+    S.sub = { p: [m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5]], closed: false };
     S.cx = x; S.cy = y; S.sx = x; S.sy = y; S.has = true; S.m = m;
   }
   function lineTo(S, out, x, y, m) {
     if (!S.has) { start(S, out, x, y, m); return; }
-    const q = tx(m, x, y);
-    S.sub.p.push(q[0], q[1]);
+    S.sub.p.push(m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5]);
     S.cx = x; S.cy = y;
   }
   function closeS(S, out, m) {
     // closed: the next step starts a new part from where this one began
     if (S.has && S.sub) {
       S.sub.closed = true; out.push(S.sub);
-      const q = tx(S.m || m, S.sx, S.sy);
-      S.sub = { p: [q[0], q[1]], closed: false }; S.cx = S.sx; S.cy = S.sy;
+      const k = S.m || m;
+      S.sub = { p: [k[0] * S.sx + k[2] * S.sy + k[4], k[1] * S.sx + k[3] * S.sy + k[5]], closed: false }; S.cx = S.sx; S.cy = S.sy;
     }
   }
   function rectS(S, out, m, x, y, w, h) {
     // a rectangle: a closed part of its own, and a new part starting at its corner
     start(S, out, x, y, m); lineTo(S, out, x + w, y, m); lineTo(S, out, x + w, y + h, m); lineTo(S, out, x, y + h, m);
     S.sub.closed = true; out.push(S.sub);
-    const q = tx(m, x, y);
-    S.sub = { p: [q[0], q[1]], closed: false }; S.cx = x; S.cy = y; S.sx = x; S.sy = y; S.has = true; S.m = m;
+    S.sub = { p: [m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5]], closed: false }; S.cx = x; S.cy = y; S.sx = x; S.sy = y; S.has = true; S.m = m;
   }
   function curveS(S, out, m, cubic, a, b, c, d, e, f) {
     if (!S.has) start(S, out, a, b, m);
@@ -185,9 +188,9 @@
     const TAU = Math.PI * 2;
     if (!ccw) { if (sw >= TAU) sw = TAU; else { sw = sw % TAU; if (sw < 0) sw += TAU; } }
     else { if (sw <= -TAU) sw = -TAU; else { sw = sw % TAU; if (sw > 0) sw -= TAU; } }
-    const rr = Math.max(Math.abs(rx), Math.abs(ry)) * scaleOf(m);
-    const step = rr > TOL ? 2 * Math.acos(Math.max(-1, 1 - TOL / rr)) : Math.PI / 2;
-    const n = Math.max(1, Math.min(360, Math.ceil(Math.abs(sw) / Math.max(step, 0.005))));
+    const rr = Math.max(Math.abs(rx), Math.abs(ry)) * scaleOf(m), whole = Math.abs(sw) >= TAU - 1e-9, tol = whole ? TOL_ROUND : TOL;
+    const step = rr > tol ? 2 * Math.acos(Math.max(-1, 1 - tol / rr)) : Math.PI / 2;
+    const n = Math.max(whole ? 8 : 1, Math.min(360, Math.ceil(Math.abs(sw) / Math.max(step, 0.005))));
     const cr = Math.cos(rot), sr = Math.sin(rot);
     for (let s = 0; s <= n; s++) {
       const t = a0 + sw * s / n, ex = rx * Math.cos(t), ey = ry * Math.sin(t);
@@ -211,9 +214,10 @@
     lineTo(S, out, t1x, t1y, m);
     arcS(S, out, m, ccx, ccy, r, r, 0, Math.atan2(t1y - ccy, t1x - ccx), Math.atan2(t2y - ccy, t2x - ccx), cross > 0);
   }
-  function walk(c, adds, base, S, out) {
-    let m = base || I6;
+  function* walk(c, adds, base, S, out, pv) {
+    let m = base || I6, n = 0;
     for (let i = 0; i < c.length;) {
+      if (++n === 1500) { n = 0; yield pv; }
       switch (c[i]) {
         case 1: start(S, out, c[i + 1], c[i + 2], m); i += 3; break;
         case 2: lineTo(S, out, c[i + 1], c[i + 2], m); i += 3; break;
@@ -231,7 +235,7 @@
           S.sub = null; S.has = false;
           if (A && A[0] && A[0].c) {
             const inner = newS();
-            walk(A[0].c, A[0].adds, A[1] ? mul(m, A[1]) : m, inner, out);
+            yield* walk(A[0].c, A[0].adds, A[1] ? mul(m, A[1]) : m, inner, out, pv);
             if (inner.sub && inner.sub.p.length >= 4) out.push(inner.sub);
           }
           i += 2; break;
@@ -269,6 +273,64 @@
       if (on && cur && cur.length >= 4) out.push({ p: cur, closed: false });
     }
     return out;
+  }
+
+  // (for the notes: whether a fill has a part inside another part going the other way round - a hole, as a canvas
+  //  fills it - which needs cutting out)
+  function area(p) { let a = 0; for (let i = 0, n = p.length; i < n; i += 2) { const j = (i + 2) % n; a += p[i] * p[j + 1] - p[j] * p[i + 1]; } return a / 2; }
+  function inside(p, x, y) {
+    let c = false;
+    for (let i = 0, n = p.length, j = n - 2; i < n; j = i, i += 2) {
+      if ((p[i + 1] > y) !== (p[j + 1] > y) && x < (p[j] - p[i]) * (y - p[i + 1]) / (p[j + 1] - p[i + 1]) + p[i]) c = !c;
+    }
+    return c;
+  }
+  /* The holes in a fill, as a canvas fills it (the non-zero rule): a part is a hole of the part it lies in (the
+     smallest one) when that one isn't a hole itself and goes the other way round - there, the two cancel out. Every
+     other part is filled (an island in a hole, a part inside another going the same way). Returns null when there is
+     no hole, else { of: Map(outer part -> its holes), hole: Set of the hole parts }. (The parts are looked up through a
+     grid of 50 m squares, so a layer of thousands of small parts stays quick.) */
+  function whollyIn(outer, q) { for (let i = 0; i < q.length; i += 2) if (!inside(outer, q[i], q[i + 1])) return false; return true; }
+  function holesOf(subs) {
+    const n = subs.length, A = new Array(n);
+    let pos = false, neg = false;
+    for (let i = 0; i < n; i++) { A[i] = subs[i].p.length >= 6 ? area(subs[i].p) : 0; if (A[i] > 0) pos = true; else if (A[i] < 0) neg = true; }
+    if (!pos || !neg) return null;
+    const box = subs.map(function (sb) { let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity; for (let i = 0; i < sb.p.length; i += 2) { const x = sb.p[i], y = sb.p[i + 1]; if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; } return [x0, y0, x1, y1]; });
+    const order = [];
+    for (let i = 0; i < n; i++) if (A[i]) order.push(i);
+    order.sort(function (a, b) { return Math.abs(A[b]) - Math.abs(A[a]); });
+    const G = 50, grid = new Map(), huge = [], role = new Array(n);      // role: 1 filled part, 2 hole
+    const of = new Map(), hole = new Set();
+    for (const j of order) {
+      const px = subs[j].p[0], py = subs[j].p[1], key = Math.floor(px / G) * 100003 + Math.floor(py / G);
+      let parent = -1;
+      const list = grid.get(key), cand = list ? (huge.length ? list.concat(huge) : list) : huge;
+      if (cand.length) {
+        for (const i of cand) {
+          const b = box[i], c = box[j];
+          if (c[0] < b[0] || c[2] > b[2] || c[1] < b[1] || c[3] > b[3]) continue;
+          if ((parent < 0 || Math.abs(A[i]) < Math.abs(A[parent])) && inside(subs[i].p, px, py)) parent = i;
+        }
+      }
+      // (a hole only when it lies wholly inside: parts that overlap only partly, going the other way round, are grass
+      //  pieces and the like, meant to add up - version 33 turns those alike in render.js)
+      if (parent >= 0 && role[parent] === 1 && (A[parent] > 0) !== (A[j] > 0) && whollyIn(subs[parent].p, subs[j].p)) {
+        role[j] = 2; hole.add(j);
+        if (!of.has(parent)) of.set(parent, []);
+        of.get(parent).push(j);
+      } else role[j] = 1;
+      // (into the grid: the squares its box covers)
+      const b = box[j], gx0 = Math.floor(b[0] / G), gx1 = Math.floor(b[2] / G), gy0 = Math.floor(b[1] / G), gy1 = Math.floor(b[3] / G);
+      if ((gx1 - gx0 + 1) * (gy1 - gy0 + 1) > 40000) { huge.push(j); continue; }     // (bigger than 10 km across: looked at every time)
+      for (let gx = gx0; gx <= gx1; gx++) for (let gy = gy0; gy <= gy1; gy++) {
+        const k = gx * 100003 + gy;
+        let L = grid.get(k);
+        if (!L) { L = []; grid.set(k, L); }
+        L.push(j);
+      }
+    }
+    return hole.size ? { of: of, hole: hole } : null;
   }
 
   /* ---- 3. colours ---- */
@@ -319,11 +381,12 @@
   function Grow(T, n) { this.T = T; this.a = new T(n); this.n = 0; }
   Grow.prototype.room = function (k) {
     if (this.n + k <= this.a.length) return;
-    let m = this.a.length * 2;
-    while (m < this.n + k) m *= 2;
+    // (by half again - less room left over than doubling, at the end of a track's making)
+    let m = Math.ceil(this.a.length * 1.5);
+    while (m < this.n + k) m = Math.ceil(m * 1.5);
     const b = new this.T(m); b.set(this.a.subarray(0, this.n)); this.a = b;
   };
-  Grow.prototype.done = function () { return this.a.slice(0, this.n); };
+  Grow.prototype.done = function () { return this.n === this.a.length ? this.a : this.a.slice(0, this.n); };
   // a square's triangles: the corners, and two lists of triangles - the solid layers' (drawn first, the top layer
   // first, so the graphics chip skips what a solid layer above hides: blocks per layer, turned round at the end), and
   // the see-through layers' (drawn after, in order)
@@ -405,13 +468,56 @@
     return L.join('\n');
   }
 
+  /* ---- 5b. what moves or changes on the ground each picture, over the static world: the night lamps' pools of light
+     (added light, as a canvas's 'lighter'), and the flags in the wind - the same sums as render.js's drawFlags, done
+     by the graphics chip for each corner ---- */
+  const LAMP_VERT = [
+    'in vec2 aCenter;', 'in vec2 aCorner;', 'out vec2 vUV;',
+    'uniform mat3 uProjectionMatrix;', 'uniform mat3 uWorldTransformMatrix;', 'uniform mat3 uTransformMatrix;', 'uniform float uR;',
+    'void main() {',
+    '  mat3 mvp = uProjectionMatrix * uWorldTransformMatrix * uTransformMatrix;',
+    '  gl_Position = vec4((mvp * vec3(aCenter + aCorner * uR, 1.0)).xy, 0.0, 1.0);',
+    '  vUV = aCorner * 0.5 + 0.5;',
+    '}'].join('\n');
+  const LAMP_FRAG = ['in vec2 vUV;', 'out vec4 finalColor;', 'uniform sampler2D uTex;', 'void main() { finalColor = texture(uTex, vUV); }'].join('\n');
+  const FLAG_VERT = [
+    'in vec2 aCenter;', 'in vec2 aLocal;', 'in vec2 aInfo;', 'in vec2 aUV;',
+    'out vec2 vUV;', 'out vec4 vColor;', 'out float vTex;',
+    'uniform mat3 uProjectionMatrix;', 'uniform mat3 uWorldTransformMatrix;', 'uniform mat3 uTransformMatrix;', 'uniform float uT;',
+    'void main() {',
+    '  mat3 mvp = uProjectionMatrix * uWorldTransformMatrix * uTransformMatrix;',
+    '  float q = aInfo.x, ph = aInfo.y;',
+    '  float rot = 0.7 + 0.12 * sin(uT * 0.9 + ph);',          // (the wind, swinging a little)
+    '  vec2 l = aLocal;',
+    '  if (q > -0.5) {',                                        // a strip of the flag: it ripples, and its strength flickers
+    '    float s = uT * 6.0 + ph + q * 1.3;',
+    '    l.y += sin(s) * 0.12 * (q + 1.0) / 4.0;',
+    '    float a = 0.88 + 0.12 * sin(s + 1.0);',
+    '    vColor = vec4(a, a, a, a); vTex = 1.0;',
+    '  } else if (q > -1.5) { vColor = vec4(0.0, 0.0, 0.0, 0.22); vTex = 0.0; }',              // its shadow
+    '  else { vColor = vec4(42.0 / 255.0, 45.0 / 255.0, 51.0 / 255.0, 1.0); vTex = 0.0; }',   // the pole
+    '  float c = cos(rot), sn = sin(rot);',
+    '  vec2 w = aCenter + vec2(c * l.x - sn * l.y, sn * l.x + c * l.y);',
+    '  gl_Position = vec4((mvp * vec3(w, 1.0)).xy, 0.0, 1.0);',
+    '  vUV = aUV;',
+    '}'].join('\n');
+  const FLAG_FRAG = ['in vec2 vUV;', 'in vec4 vColor;', 'in float vTex;', 'out vec4 finalColor;', 'uniform sampler2D uTex;',
+    'void main() { vec4 t = vTex > 0.5 ? texture(uTex, vUV) : vec4(1.0); finalColor = t * vColor; }'].join('\n');
+  // (sin(t x 6) and sin(t x 0.9) both repeat every 2 pi / 0.3 seconds: the clock is sent within that, exact in a float)
+  const FLAG_PERIOD = 2 * Math.PI / 0.3;
+  function quadGeo(attrs, nq) {
+    const idx = new Uint32Array(nq * 6);
+    for (let i = 0; i < nq; i++) { const b = i * 4, o = i * 6; idx[o] = b; idx[o + 1] = b + 1; idx[o + 2] = b + 2; idx[o + 3] = b; idx[o + 4] = b + 2; idx[o + 5] = b + 3; }
+    return new PX.Geometry({ attributes: attrs, indexBuffer: nq * 4 > 65535 ? idx : Uint16Array.from(idx) });
+  }
+
   /* ---- 6. the engine ---- */
   function Engine(R) {
     this.R = R;
     this.ok = false;
     this.broken = null;
     this.scenes = {};
-    this.stat = { built: 0, buildMs: 0, ops: 0, frames: 0, warn: null };
+    this.stat = { built: 0, buildMs: 0, ops: 0, frames: 0, warn: null, log: [] };
     const self = this;
     const cv = this.cv = document.createElement('canvas');
     cv.id = 'game-gpu';
@@ -478,43 +584,47 @@
   };
 
   /* Record the static world of a track: the game prepares the track again, for the engine (its shapes are recorded
-     only then, and let go after), and its tile painting is run over the whole track, dry and wet. */
-  E_.record = function (T) {
+     only then, and let go after), and its tile painting is run over the whole track, dry and wet. In three steps
+     (version 33), with the game's own drawing free to run between them (the recorder is off then). */
+  E_.recordSteps = function* (T, out) {
     const R = this.R, ES = window.EngineSwitch, mc = document.createElement('canvas').getContext('2d');
     const keep = R.tracks[T.id];
-    let G, box, dry, wet;
+    let G;
     const t0 = performance.now();
     ES.begin();
-    try {
-      delete R.tracks[T.id];
-      G = R.prep(T);
-      this.stat.prepMs = Math.round(performance.now() - t0);
-      let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
-      for (const ch of G.chunks) { x0 = Math.min(x0, ch.cx - ch.r); y0 = Math.min(y0, ch.cy - ch.r); x1 = Math.max(x1, ch.cx + ch.r); y1 = Math.max(y1, ch.cy + ch.r); }
-      const pad = 420;              // (the scenery stands well beyond the track's own chunks; the view reaches further still)
-      x0 = Math.floor((x0 - pad) / CELL) * CELL; y0 = Math.floor((y0 - pad) / CELL) * CELL; x1 = Math.ceil((x1 + pad) / CELL) * CELL; y1 = Math.ceil((y1 + pad) / CELL) * CELL;
-      box = [x0, y0, x1, y1];
-      dry = new Rec(mc); wet = new Rec(mc);
-      R.paintTile(dry, G, T, x0, y0, x1, y1, false);
-      R.paintTile(wet, G, T, x0, y0, x1, y1, true);
-    } finally {
-      ES.end();
-      if (keep) R.tracks[T.id] = keep; else delete R.tracks[T.id];
-    }
+    try { delete R.tracks[T.id]; G = R.prep(T); } finally { ES.end(); if (keep) R.tracks[T.id] = keep; else delete R.tracks[T.id]; }
+    this.stat.prepMs = Math.round(performance.now() - t0);
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (const ch of G.chunks) { x0 = Math.min(x0, ch.cx - ch.r); y0 = Math.min(y0, ch.cy - ch.r); x1 = Math.max(x1, ch.cx + ch.r); y1 = Math.max(y1, ch.cy + ch.r); }
+    const pad = 420;              // (the scenery stands well beyond the track's own chunks; the view reaches further still)
+    x0 = Math.floor((x0 - pad) / CELL) * CELL; y0 = Math.floor((y0 - pad) / CELL) * CELL; x1 = Math.ceil((x1 + pad) / CELL) * CELL; y1 = Math.ceil((y1 + pad) / CELL) * CELL;
+    yield 0.04;
+    const dry = new Rec(mc), wet = new Rec(mc);
+    ES.begin();
+    try { R.paintTile(dry, G, T, x0, y0, x1, y1, false); } finally { ES.end(); }
+    yield 0.08;
+    ES.begin();
+    try { R.paintTile(wet, G, T, x0, y0, x1, y1, true); } finally { ES.end(); }
     this.stat.recordMs = Math.round(performance.now() - t0);
-    return { dry: dry, wet: wet, box: box, G: G };
+    out.dry = dry; out.wet = wet; out.box = [x0, y0, x1, y1]; out.G = G;
+    yield 0.12;
   };
+  // (all at once: for the tests' probes)
+  E_.record = function (T) { const out = {}, g = this.recordSteps(T, out); while (!g.next().done) { /* on */ } return out; };
 
-  /* Turn the recording into blocks of triangles, one per square of ground, every layer in order. */
-  E_.build = function (T) {
-    const t0 = performance.now(), rc = this.record(T), self = this;
+  /* Turn the recording into blocks of triangles, one per square of ground, every layer in order - in small steps
+     (version 33): yield gives back the share done, and the engine's pump runs the steps in the time the game leaves
+     free (behind the loading card, in bigger steps). */
+  E_.steps = function* (T) {
+    const t0 = performance.now(), rc = {}, self = this, gpu = this.app.renderer.buffer;
+    yield* this.recordSteps(T, rc);
     const D = rc.dry.ops, W = rc.wet.ops, box = rc.box, G = rc.G;
     const memo = new Map();                // (this track's textures)
     const root = new PX.Container();
     root.label = 'static ' + T.id;
     const cull = [];              // what is drawn only when in view: [object, x0, y0, x1, y1] (metres)
     const top = [];               // (for measuring: the points in each step)
-    const stat = { verts: 0, tris: 0, solidTris: 0, cells: 0, runs: 0, cut: 0, texts: 0, imgs: 0, clipped: 0, bytes: 0, mismatch: 0, slots: 0 };
+    const stat = { verts: 0, tris: 0, solidTris: 0, cells: 0, runs: 0, cut: 0, texts: 0, imgs: 0, clipped: 0, holes: 0, bytes: 0, mismatch: 0, slots: 0 };
     const uni = new PX.UniformGroup({ uWet: { value: 0, type: 'f32' }, uStep: { value: 0, type: 'f32' },
       uSheet: { value: new Float32Array([0, 0, 0, 0]), type: 'vec4<f32>' }, uSheetLayer: { value: -1, type: 'f32' } });
     const solidSet = new Set();   // (the solid layers' blocks - for measuring)
@@ -528,6 +638,10 @@
       pairs.push([d && d.k === w.k ? d : null, w]); i++; j++;
     }
     stat.mismatch += D.length - i;
+    // (version 33: the recording let go as it is used - the prepared track and the lists of steps now, each layer's
+    //  steps once made: a wooded track's recording is a few hundred MB while it lasts)
+    const pal = G.pal;
+    rc.G = null; D.length = 0; W.length = 0;
     const step = 2 / (pairs.length + 2);
     uni.uniforms.uStep = step;
     // the rain's darkening of everything off the track (a sheet over all painted before it): when there is just the
@@ -547,41 +661,59 @@
     let run = null;
     const runs = [];
     const newRun = function () { run = { slots: [PX.Texture.WHITE.source], cells: new Map() }; runs.push(run); };
-    const endRun = function () {
+    // (closing a run makes its squares' blocks: in steps at the end of the track - most of the track is one run -,
+    //  at once when a run closes midway, for a clipped step or when its texture places are full)
+    const endRun = function () { const g = closeRun(0.9); while (!g.next().done) { /* on */ } };
+    const closeRun = function* (pv) {
       if (!run) return;
       if (run.cells.size) {
         const res = { ground: uni };
         for (let k = 0; k < self.slotsMax; k++) res['uTex' + k] = run.slots[k] || PX.Texture.WHITE.source;
         const shader = PX.Shader.from({ gl: { vertex: VERT, fragment: fragFor(self.slotsMax), name: 'ground' }, resources: res });
-        const solidM = [], seeM = [];
-        run.cells.forEach(function (c) {
-          if (!c.idxO.n && !c.idxT.n) return;
+        let nc = 0;
+        for (const c of run.cells.values()) {
+          if (++nc % 6 === 0) yield pv;
+          if (!c.idxO.n && !c.idxT.n) continue;
           const pos = c.pos.done(), uv = c.uv.done(), dr = c.dry.done(), we = c.wet.done(), me = c.meta.done();
-          const B = function (data) { return new PX.Buffer({ data: data, usage: PX.BufferUsage.VERTEX | PX.BufferUsage.COPY_DST }); };
+          // (version 33: the blocks are kept on the graphics chip only - PixiJS keeps no copy of buffers made with a
+          //  size alone, written once now. At a wooded track a copy was 200 MB of the page's memory. When the graphics
+          //  chip resets they are lost, so the track's blocks are made again then)
+          const B = function (data, usage, fmt) {
+            const b = new PX.Buffer({ size: data.byteLength, usage: usage | PX.BufferUsage.COPY_DST, indexFormat: fmt });
+            gpu.write(b, data);
+            return b;
+          };
+          const V = PX.BufferUsage.VERTEX;
           const attrs = {
-            aPosition: { buffer: B(pos), format: 'float32x2' },
-            aUV: { buffer: B(uv), format: 'float32x2' },
-            aDry: { buffer: B(new Uint8Array(dr.buffer)), format: 'unorm8x4' },
-            aWet: { buffer: B(new Uint8Array(we.buffer)), format: 'unorm8x4' },
-            aMeta: { buffer: B(me), format: 'float32' }
+            aPosition: { buffer: B(pos, V), format: 'float32x2' },
+            aUV: { buffer: B(uv, V), format: 'float32x2' },
+            aDry: { buffer: B(new Uint8Array(dr.buffer, dr.byteOffset, dr.byteLength), V), format: 'unorm8x4' },
+            aWet: { buffer: B(new Uint8Array(we.buffer, we.byteOffset, we.byteLength), V), format: 'unorm8x4' },
+            aMeta: { buffer: B(me, V), format: 'float32' }
           };
           const box = [c.cx * CELL, c.cy * CELL, (c.cx + 1) * CELL, (c.cy + 1) * CELL];
+          // (version 33: each square's blocks a group of their own - shown or hidden as one as the view moves, without
+          //  PixiJS going over all the others again, and moved with the view as one)
+          const grp = new PX.Container({ isRenderGroup: true });
           stat.verts += c.nv; stat.cells++;
           stat.bytes += pos.byteLength + uv.byteLength + dr.byteLength + we.byteLength + me.byteLength;
           for (const solid of [true, false]) {
             const L = solid ? c.idxO : c.idxT;
             if (!L.n) continue;
             const ix32 = solid ? c.solid() : L.done(), idx = c.nv > 65535 ? ix32 : Uint16Array.from(ix32);
-            const mesh = new PX.Mesh({ geometry: new PX.Geometry({ attributes: attrs, indexBuffer: idx }), shader: shader });
+            const ib = B(idx, PX.BufferUsage.INDEX, idx instanceof Uint16Array ? 'uint16' : 'uint32');
+            const mesh = new PX.Mesh({ geometry: new PX.Geometry({ attributes: attrs, indexBuffer: ib }), shader: shader });
             mesh.state = self.state;
-            (solid ? solidM : seeM).push(mesh);
-            cull.push([mesh, box[0], box[1], box[2], box[3]]);
+            grp.addChild(mesh);
+            if (solid) solidSet.add(mesh);
             stat.tris += L.n / 3; stat.bytes += idx.byteLength;
             if (solid) stat.solidTris += L.n / 3;
           }
-        });
-        for (const m of solidM) { root.addChild(m); solidSet.add(m); }
-        for (const m of seeM) root.addChild(m);
+          root.addChild(grp);
+          cull.push([grp, box[0], box[1], box[2], box[3]]);
+          // (its growing lists let go now, not at the end of the track: less memory while the track is made)
+          c.pos = c.uv = c.dry = c.wet = c.meta = c.idxO = c.idxT = null; c.blocks = null;
+        }
         stat.slots = Math.max(stat.slots, run.slots.length);
       }
       run = null;
@@ -713,7 +845,9 @@
     newRun();
     let ops = 0;
     for (let k = 0; k < pairs.length; k++) {
+      if (k) yield 0.12 + 0.78 * k / pairs.length;
       const d = pairs[k][0], w = pairs[k][1], o = w;
+      pairs[k] = null;
       ops++;
       const meta0 = k * 16;
       if (o.clip) {
@@ -762,42 +896,28 @@
         continue;
       }
       // a fill or a stroke: PixiJS's shape code makes the triangles (and the texture places), then into the squares
-      const subs0 = flatten(o.p, []);
+      const subs0 = [];
+      yield* flattenSteps(o.p, subs0, 0.12 + 0.78 * k / pairs.length);
       if (!subs0.length) continue;
+      if (o.s && o.s.__stops) rc.wet.note('colour fade ' + (o.s.__rad ? 'round' : 'straight'));
+
       const sc = scaleOf(o.m || I6);
-      const subs = o.k === 'stroke' && o.dash && o.dash.length && o.dash.some(function (v) { return v > 0; }) ? dashes(subs0, o.dash, o.doff || 0, sc) : subs0;
-      let pts = 0;
-      const gc = new PX.GraphicsContext();
-      let st;
-      if (o.k === 'fill') {
-        for (const sb of subs) if (sb.p.length >= 6) { gc.poly(sb.p, true); pts += sb.p.length / 2; }
-        st = typeof o.s === 'string' ? { color: 0xffffff, alpha: 1 } : this.style(memo, o.s, 1, o.sm, o.m);
-        gc.fill(st);
-      } else {
+      let subs = o.k === 'stroke' && o.dash && o.dash.length && o.dash.some(function (v) { return v > 0; }) ? dashes(subs0, o.dash, o.doff || 0, sc) : subs0;
+      // (a stroke's parts of no length with round ends are dots, as a canvas draws them - the tyre walls' rows of
+      //  tyres are dashes of no length: discs, filled, in the same layer)
+      let dots = null;
+      if (o.k === 'stroke' && o.cap === 'round') {
+        const keep = [];
         for (const sb of subs) {
-          if (sb.p.length < 4) continue;
-          gc.moveTo(sb.p[0], sb.p[1]);
-          for (let q = 2; q < sb.p.length; q += 2) gc.lineTo(sb.p[q], sb.p[q + 1]);
-          if (sb.closed) gc.closePath();
-          pts += sb.p.length / 2;
+          let flat = true;
+          for (let i = 2; i < sb.p.length && flat; i += 2) if (Math.abs(sb.p[i] - sb.p[0]) > 1e-6 || Math.abs(sb.p[i + 1] - sb.p[1]) > 1e-6) flat = false;
+          if (flat) (dots || (dots = [])).push(sb.p[0], sb.p[1]); else keep.push(sb);
         }
-        st = typeof o.s === 'string' ? { color: 0xffffff, alpha: 1 } : this.style(memo, o.s, 1, o.sm, o.m);
-        st.width = o.w * sc; st.cap = o.cap; st.join = o.join; st.miterLimit = o.ml;
-        gc.stroke(st);
+        if (dots) subs = keep;
       }
-      if (!pts) { gc.destroy(); continue; }
-      top.push([pts, o.k, typeof o.s === 'string' ? o.s : o.s && o.s.__src ? 'texture ' + o.s.__src.width : 'other', o.k === 'stroke' ? +(o.w * sc).toFixed(2) : 0, subs.length]);
-      const gpu = new PX.GpuGraphicsContext();
-      PX.buildContextBatches(gc, gpu);
-      const gd = gpu.geometryData;
-      const prims = [];
-      let tex = null;
-      for (const b of gpu.batches) {
-        if (b.topology && b.topology !== 'triangle-list') continue;
-        prims.push([b.attributeOffset, b.attributeSize, b.indexOffset, b.indexSize]);
-        if (!tex && b.texture && b.texture !== PX.Texture.WHITE) tex = b.texture;
-      }
-      const slot = tex ? slotOf(tex) : 0;
+      const st = typeof o.s === 'string' ? { color: 0xffffff, alpha: 1 } : this.style(memo, o.s, 1, o.sm, o.m);
+      if (o.k === 'stroke') { st.width = o.w * sc; st.cap = o.cap; st.join = o.join; st.miterLimit = o.ml; }
+      const tex = st.fill && st.fill.texture ? st.fill.texture : null, slot = tex ? slotOf(tex) : 0;
       let dry, wet;
       if (typeof o.s === 'string') {
         const cw = colour(o.s), cd = d && typeof d.s === 'string' ? colour(d.s) : cw;
@@ -807,18 +927,57 @@
         if (d && d.s !== o.s && !(d.s && o.s && d.s.__src === o.s.__src)) rc.wet.note('texture differs in the wet');
       }
       const opq = (dry >>> 24) === 255 && (wet >>> 24) === 255 && (!tex || solidTex(tex.source));
-      emit(gd.vertices, gd.uvs, gd.indices, prims, dry, wet, meta0 + slot, opq);
-      gpu.destroy(); gc.destroy();
+      // the parts in groups, each made into triangles on its own (a part with holes alone, its holes cut out of it -
+      // PixiJS cuts into the last part filled), so no step is long; a layer's parts can go in any order
+      const H = o.k === 'fill' && subs.length > 1 ? holesOf(subs) : null;
+      if (H) stat.holes += H.hole.size;
+      const groups = [];
+      let cur = [];
+      for (let q = 0; q < subs.length; q++) {
+        if (subs[q].p.length < (o.k === 'fill' ? 6 : 4) || (H && H.hole.has(q))) continue;
+        if (H && H.of.has(q)) { groups.push({ outer: q, holes: H.of.get(q) }); continue; }
+        cur.push(q);
+        if (cur.length >= 600) { groups.push({ parts: cur }); cur = []; }
+      }
+      if (cur.length) groups.push({ parts: cur });
+      if (dots) for (let i = 0; i < dots.length; i += 1200) groups.push({ dots: dots.slice(i, i + 1200) });
+      let pts = 0;
+      for (let gi = 0; gi < groups.length; gi++) {
+        if (gi) yield 0.12 + 0.78 * k / pairs.length;
+        const gr = groups[gi], gc = new PX.GraphicsContext();
+        if (gr.dots) {
+          const r = o.w * sc / 2, fs = typeof o.s === 'string' ? { color: 0xffffff, alpha: 1 } : this.style(memo, o.s, 1, o.sm, o.m);
+          for (let i = 0; i < gr.dots.length; i += 2) gc.circle(gr.dots[i], gr.dots[i + 1], r);
+          gc.fill(fs); pts += gr.dots.length / 2;
+        } else if (o.k === 'fill') {
+          if (gr.parts) { for (const q of gr.parts) { gc.poly(subs[q].p, true); pts += subs[q].p.length / 2; } gc.fill(st); }
+          else { gc.poly(subs[gr.outer].p, true); gc.fill(st); pts += subs[gr.outer].p.length / 2; for (const h of gr.holes) { gc.poly(subs[h].p, true); pts += subs[h].p.length / 2; } gc.cut(); }
+        } else {
+          for (const q of gr.parts) {
+            const sb = subs[q];
+            gc.moveTo(sb.p[0], sb.p[1]);
+            for (let i = 2; i < sb.p.length; i += 2) gc.lineTo(sb.p[i], sb.p[i + 1]);
+            if (sb.closed) gc.closePath();
+            pts += sb.p.length / 2;
+          }
+          gc.stroke(st);
+        }
+        const gpu = new PX.GpuGraphicsContext();
+        PX.buildContextBatches(gc, gpu);
+        const gd = gpu.geometryData, prims = [];
+        for (const b of gpu.batches) if (!b.topology || b.topology === 'triangle-list') prims.push([b.attributeOffset, b.attributeSize, b.indexOffset, b.indexSize]);
+        emit(gd.vertices, gd.uvs, gd.indices, prims, dry, wet, meta0 + slot, opq);
+        gpu.destroy(); gc.destroy();
+      }
+      if (pts) top.push([pts, o.k, typeof o.s === 'string' ? o.s : o.s && o.s.__src ? 'texture ' + o.s.__src.width : 'other', o.k === 'stroke' ? +(o.w * sc).toFixed(2) : 0, subs.length]);
     }
-    endRun();
+    yield 0.9;
+    yield* closeRun(0.9);
     if (atlasTex) atlasTex.source.update();      // (all the writing is in its picture now)
     stat.runs = runs.length;
     const warn = Object.assign({}, rc.dry.warn, rc.wet.warn);
     this.stat.warn = Object.keys(warn).length ? warn : null;
     this.stat.ops = ops;
-    this.stat.buildMs = Math.round(performance.now() - t0);
-    this.stat.built++;
-    this.stat.builtAt = performance.now();
     this.stat.objects = cull.length;
     this.stat.mesh = stat;
     top.sort(function (a, b) { return b[0] - a[0]; });
@@ -826,26 +985,90 @@
     this.stat.top = top.slice(0, 12);
     // every square's triangles go to the graphics chip now (while the track loads), not the first time each comes into
     // view - that would be a little burst of work as you drive into a new part of the track
-    const tu = performance.now();
-    try {
-      const rt = PX.RenderTexture.create({ width: 4, height: 4 });
-      this.app.renderer.render({ container: root, target: rt });
-      rt.destroy(true);
-    } catch (e) { /* (fine: they go up when first seen) */ }
-    this.stat.uploadMs = Math.round(performance.now() - tu);
-    const bg = colour(T.street ? G.pal.city : G.pal.forest).c;
+    // (a few blocks at a time)
+    let tu = 0;
+    const rt = PX.RenderTexture.create({ width: 4, height: 4 });
+    for (let i = 0; i < root.children.length; i += 12) {
+      yield 0.9 + 0.1 * i / root.children.length;
+      const t1 = performance.now();
+      try { for (let j = i; j < Math.min(root.children.length, i + 12); j++) this.app.renderer.render({ container: root.children[j], target: rt }); } catch (e) { /* (fine: they go up when first seen) */ }
+      tu += performance.now() - t1;
+    }
+    rt.destroy(true);
+    this.stat.uploadMs = Math.round(tu);
+    this.stat.buildMs = Math.round(performance.now() - t0);
+    const bg = colour(T.street ? pal.city : pal.forest).c;
     return { root: root, cull: cull, T: T, uni: uni, memo: memo, bg: bg, sheet: sheet, solid: solidSet };
   };
 
-  // the static world of this track, ready (made the first time it is asked for)
+  // (all at once: for the tests' probes)
+  E_.build = function (T) { const g = this.steps(T); let r; while (!(r = g.next()).done) { /* on */ } return r.value; };
+
+  /* The static world of this track, when it is ready. The first time it is asked for, the engine starts making it,
+     a step at a time (one track at a time: the one before is let go), and until it is ready today's drawing stands in.
+     want(): start it (rush: behind the loading card, in bigger steps), with what to do when it is done, and as it goes. */
   E_.scene = function (T) {
     if (!this.ok || this.broken) return null;
-    let sc = this.scenes[T.id];
-    if (!sc) {
-      for (const id in this.scenes) this.drop(id);       // (one track at a time)
-      try { sc = this.scenes[T.id] = this.build(T); } catch (e) { this.fail('build ' + T.id, e); return null; }
+    const sc = this.scenes[T.id];
+    if (sc) return sc;
+    this.want(T);
+    return null;
+  };
+  E_.want = function (T, rush, done, progress) {
+    if (!this.ok || this.broken) { if (done) done(false); return; }
+    if (this.scenes[T.id]) { if (done) done(true); return; }
+    let job = this.job;
+    if (!job || job.id !== T.id) {
+      if (job) job.cancel = true;
+      this.dropAll();
+      job = this.job = { id: T.id, gen: this.steps(T), cancel: false, done: [], progress: null, rush: false, t0: performance.now(), busy: 0, slices: 0, longest: 0, step: 0, stepAt: 0, last: 0 };
+      this.pump(job, false);
     }
-    return sc;
+    if (rush) job.rush = true;
+    if (done) job.done.push(done);
+    if (progress) job.progress = progress;
+  };
+  E_.cancel = function () { if (this.job) { this.job.cancel = true; this.job = null; } };
+  // the steps, run in the time the game leaves free: idle time while racing (a few milliseconds at a time), longer
+  // stretches behind the loading card (it still moves between them)
+  E_.pump = function (job, now) {
+    const self = this;
+    const run = function (deadline) {
+      if (job.cancel || self.job !== job) return;
+      const t0 = performance.now();
+      const budget = job.rush ? 40 : deadline && !deadline.didTimeout ? Math.max(3, deadline.timeRemaining() - 2) : 5;
+      let r;
+      try {
+        do {
+          const a = performance.now();
+          r = job.gen.next();
+          const d = performance.now() - a;
+          if (d > job.step) { job.step = d; job.stepAt = job.last; }      // (the longest single step, and after which share)
+          job.last = r.value;
+        } while (!r.done && performance.now() - t0 < budget);
+      } catch (e) {
+        self.job = null; self.fail('build ' + job.id, e);
+        for (const f of job.done) f(false);
+        return;
+      }
+      const took = performance.now() - t0;
+      job.busy += took; job.slices++; if (took > job.longest) job.longest = took;
+      if (r.done) {
+        self.job = null;
+        self.scenes[job.id] = r.value;
+        self.stat.built++; self.stat.builtAt = performance.now();
+        self.stat.log.push({ id: job.id, rush: job.rush, ms: Math.round(performance.now() - job.t0), busy: Math.round(job.busy), slices: job.slices, longest: Math.round(job.longest), step: Math.round(job.step), stepAt: job.stepAt, prep: self.stat.prepMs, record: self.stat.recordMs });
+        if (self.stat.log.length > 20) self.stat.log.shift();
+        if (job.progress) job.progress(1);
+        for (const f of job.done) f(true);
+        return;
+      }
+      if (job.progress && typeof r.value === 'number') job.progress(r.value);
+      self.pump(job, false);
+    };
+    if (job.rush) requestAnimationFrame(function () { setTimeout(run, 0); });
+    else if (window.requestIdleCallback) window.requestIdleCallback(run, { timeout: 120 });
+    else setTimeout(run, 16);
   };
   E_.drop = function (id) {
     const sc = this.scenes[id];
@@ -855,13 +1078,16 @@
     //  two blocks of a square share their corners)
     const geos = new Set(), bufs = new Set(), shaders = new Set();
     for (const c of sc.cull) {
-      const m = c[0], g = m.geometry;
-      if (m.shader) shaders.add(m.shader);
-      if (g && !geos.has(g)) { geos.add(g); for (const b of g.buffers) bufs.add(b); }
+      for (const m of c[0].children.length ? c[0].children : [c[0]]) {
+        const g = m.geometry;
+        if (m.shader) shaders.add(m.shader);
+        if (g && !geos.has(g)) { geos.add(g); for (const b of g.buffers) bufs.add(b); }
+      }
     }
     try { sc.root.destroy({ children: true }); } catch (e) { /* ignore */ }
     try { geos.forEach(function (g) { g.destroy(false); }); bufs.forEach(function (b) { b.destroy(); }); shaders.forEach(function (x) { x.destroy(); }); } catch (e) { /* ignore */ }
     sc.memo.forEach(function (per) { for (const k in per) { try { per[k].destroy(true); } catch (e) { /* ignore */ } } });
+    this.decoDrop(sc.deco);
     delete this.scenes[id];
   };
   // one picture: the camera as the game's, the wetness, then the graphics chip draws it all
@@ -869,12 +1095,33 @@
     // (the graphics chip's drawing reset by the browser - a phone that slept, a driver update: PixiJS puts everything
     //  back when it returns; until then today's drawing stands in)
     const gl = this.ok && this.app.renderer.gl;
-    if (gl && gl.isContextLost()) return 'lost';
+    if (gl && gl.isContextLost()) { this.wasLost = true; return 'lost'; }
+    // (version 33: the blocks live on the graphics chip only, so a reset lost them: made again, today's drawing
+    //  standing in meanwhile)
+    if (this.wasLost) { this.wasLost = false; this.cancel(); this.dropAll(); }
     const sc = this.scene(T);
-    if (!sc) return false;
+    if (!sc) return this.job && this.job.id === T.id ? 'building' : false;
     try {
       const R = this.R, cam = R.cam, w = this.world;
       if (sc.root.parent !== w) { w.removeChildren(); w.addChild(sc.root); }
+      // the night lamps' light and the flags (made the first time; the flags once their picture is in)
+      const d = sc.deco || (sc.deco = { lamps: T.night ? this.lampsFor(T, G) || false : false, flags: null });
+      if (d.lamps) {
+        d.lamps.uni.uniforms.uR = 17 * (1 + 0.3 * wet);
+        const which = wet > 0.15 ? 1 : 0;
+        for (let i = 0; i < d.lamps.meshes.length; i++) {
+          const m = d.lamps.meshes[i];
+          if (m.parent !== w) w.addChild(m);
+          m.visible = i === which;
+        }
+      }
+      if (d.flags && d.flags.img !== G.flagSprite) { this.decoDrop({ flags: d.flags }); d.flags = null; }
+      if (!d.flags && G.flagSprite) d.flags = this.flagsFor(G) || null;
+      if (d.flags) {
+        if (d.flags.mesh.parent !== w) w.addChild(d.flags.mesh);
+        d.flags.uni.uniforms.uT = (performance.now() / 1000) % FLAG_PERIOD;
+      }
+      this.decoOn = { lamps: !!d.lamps, flags: !!d.flags };
       if (this.app.renderer.resolution !== R.dpr || this.app.renderer.width !== Math.round(R.w * R.dpr)) this.resize();
       w.position.set(cam.ax, cam.ay);
       w.rotation = cam.rot;
@@ -903,6 +1150,64 @@
       if (this.cv.style.display === 'none') this.cv.style.display = 'block';
       return true;
     } catch (e) { this.fail('frame', e); return false; }
+  };
+  // the night lamps' light: a square of light round each lamp (all the track's lamps, one call), the dry and the wet
+  // picture of the light (render.js's own), and the flags (once their picture has loaded)
+  E_.lampsFor = function (T, G) {
+    const R = this.R, pts = [];
+    for (const ch of G.chunks) if (ch.lamps) for (const lp of ch.lamps) pts.push(lp[0], lp[1]);
+    if (!pts.length || !R.lampSprites) return null;
+    const n = pts.length / 2, cen = new Float32Array(n * 8), cor = new Float32Array(n * 8), C = [-1, -1, 1, -1, 1, 1, -1, 1];
+    for (let i = 0; i < n; i++) for (let k = 0; k < 4; k++) { cen[i * 8 + k * 2] = pts[i * 2]; cen[i * 8 + k * 2 + 1] = pts[i * 2 + 1]; cor[i * 8 + k * 2] = C[k * 2]; cor[i * 8 + k * 2 + 1] = C[k * 2 + 1]; }
+    const geo = quadGeo({ aCenter: { buffer: cen, format: 'float32x2' }, aCorner: { buffer: cor, format: 'float32x2' } }, n);
+    const uni = new PX.UniformGroup({ uR: { value: 17, type: 'f32' } }), sp = R.lampSprites(), out = { uni: uni, geo: geo, meshes: [], tex: [] };
+    for (const cv of sp) {
+      const t = new PX.Texture({ source: new PX.CanvasSource({ resource: cv, scaleMode: 'linear', addressMode: 'clamp-to-edge' }) });
+      const m = new PX.Mesh({ geometry: geo, shader: PX.Shader.from({ gl: { vertex: LAMP_VERT, fragment: LAMP_FRAG, name: 'lamps' }, resources: { uTex: t.source, lamp: uni } }) });
+      m.blendMode = 'add';                  // (light added to what is under it, as the canvas's 'lighter')
+      out.meshes.push(m); out.tex.push(t);
+    }
+    return out;
+  };
+  E_.flagsFor = function (G) {
+    const F = G.flags, img = G.flagSprite;
+    if (!F || !F.length || !img) return null;
+    const per = 4 + 16 + 18;              // (corners: the shadow, four strips, the pole's disc of 16 sides)
+    const nv = F.length * per, cen = new Float32Array(nv * 2), loc = new Float32Array(nv * 2), inf = new Float32Array(nv * 2), uv = new Float32Array(nv * 2);
+    const idx = [];
+    let v = 0;
+    const put = function (f, lx, ly, q, u, w) { cen[v * 2] = f.x; cen[v * 2 + 1] = f.y; loc[v * 2] = lx; loc[v * 2 + 1] = ly; inf[v * 2] = q; inf[v * 2 + 1] = f.ph; uv[v * 2] = u; uv[v * 2 + 1] = w; return v++; };
+    const quad = function (a) { idx.push(a, a + 1, a + 2, a, a + 2, a + 3); };
+    const W = img.width, Hh = img.height;
+    for (const f of F) {
+      const k = f.small ? 0.7 : 1, L = 3.3 * k, H = 2.2 * k;
+      // its shadow (as fillRect(0.5, 0.5 - H / 2 + 0.6, L, H) in the flag's turn)
+      let a = put(f, 0.5, 0.5 - H / 2 + 0.6, -1, 0, 0); put(f, 0.5 + L, 0.5 - H / 2 + 0.6, -1, 0, 0); put(f, 0.5 + L, 0.5 + H / 2 + 0.6, -1, 0, 0); put(f, 0.5, 0.5 + H / 2 + 0.6, -1, 0, 0);
+      quad(a);
+      // four strips (as drawImage(img, 12 q, 0, 12, 36, L q / 4, -H / 2 + ripple, L / 4 + 0.02, H))
+      for (let q = 0; q < 4; q++) {
+        const x0 = L * q / 4, x1 = x0 + L / 4 + 0.02, u0 = 12 * q / W, u1 = (12 * q + 12) / W, v1 = 36 / Hh;
+        a = put(f, x0, -H / 2, q, u0, 0); put(f, x1, -H / 2, q, u1, 0); put(f, x1, H / 2, q, u1, v1); put(f, x0, H / 2, q, u0, v1);
+        quad(a);
+      }
+      // the pole (a disc)
+      const r = 0.16 * (f.small ? 0.8 : 1.4), c0 = put(f, 0, 0, -2, 0, 0);
+      for (let i = 0; i <= 16; i++) put(f, r * Math.cos(i / 16 * 2 * Math.PI), r * Math.sin(i / 16 * 2 * Math.PI), -2, 0, 0);
+      for (let i = 0; i < 16; i++) idx.push(c0, c0 + 1 + i, c0 + 2 + i);
+    }
+    const geo = new PX.Geometry({ attributes: { aCenter: { buffer: cen, format: 'float32x2' }, aLocal: { buffer: loc, format: 'float32x2' }, aInfo: { buffer: inf, format: 'float32x2' }, aUV: { buffer: uv, format: 'float32x2' } },
+      indexBuffer: nv > 65535 ? Uint32Array.from(idx) : Uint16Array.from(idx) });
+    const t = new PX.Texture({ source: new PX.CanvasSource({ resource: img, scaleMode: 'linear', addressMode: 'clamp-to-edge' }) });
+    const uni = new PX.UniformGroup({ uT: { value: 0, type: 'f32' } });
+    const m = new PX.Mesh({ geometry: geo, shader: PX.Shader.from({ gl: { vertex: FLAG_VERT, fragment: FLAG_FRAG, name: 'flags' }, resources: { uTex: t.source, flag: uni } }) });
+    return { mesh: m, geo: geo, tex: t, uni: uni, img: img };
+  };
+  E_.decoDrop = function (d) {
+    if (!d) return;
+    try {
+      if (d.lamps) { for (const m of d.lamps.meshes) { if (m.parent) m.parent.removeChild(m); m.shader.destroy(); m.destroy(); } d.lamps.geo.destroy(true); for (const t of d.lamps.tex) t.destroy(true); }
+      if (d.flags) { const m = d.flags.mesh; if (m.parent) m.parent.removeChild(m); m.shader.destroy(); m.destroy(); d.flags.geo.destroy(true); d.flags.tex.destroy(true); }
+    } catch (e) { /* ignore */ }
   };
   E_.hide = function () { if (this.cv && this.cv.style.display !== 'none') this.cv.style.display = 'none'; };
   // (every track's blocks let go: on a track the engine doesn't draw, or with Low graphics)

@@ -295,7 +295,7 @@
   const LC = { on: false, ready: false, tok: 0, at: 0, frames: 0, t: null };
   function withTrack(id, go) {
     const tok = ++LC.tok;
-    if (!F1.TRACK_DEFS[id] || (F1.trackBuilt(id) && R.hasTrack(id))) { if (LC.on) hideLoadCard(true); go(); return; }
+    if (!F1.TRACK_DEFS[id] || (F1.trackBuilt(id) && R.hasTrack(id) && !R.pixiNeeds(id))) { if (LC.on) hideLoadCard(true); go(); return; }
     const T0 = F1.trackOutline(id);
     $('lc-name').textContent = T0.name;
     $('lc-sub').innerHTML = window.Flags.svg(T0.country) + esc(T0.country) + ' · ' + (T0.length / 1000).toFixed(3) + ' km';
@@ -312,9 +312,17 @@
       later(function () {
         R.prep(T);                            // what is drawn: grass, gravel, kerbs, trees and buildings, the pit lane
         graphicsChip();                       // (and, the first time, whether the browser draws with the graphics chip)
-        R.pixiPrep(T);                        // (version 32, with ?engine=pixi: the new engine's blocks for this track)
-        $('lc-fill').style.width = '100%';
-        later(function () { LC.ready = true; go(); });
+        // (version 33, with ?engine=pixi: the new engine's blocks for this track, made in steps while the card shows -
+        // the bar moves on as they are made; never more than 20 s: today's drawing stands in until they are ready)
+        let fin = false;
+        const finish = function () {
+          if (fin) return;
+          fin = true;
+          $('lc-fill').style.width = '100%';
+          later(function () { LC.ready = true; go(); });
+        };
+        R.pixiPrep(T, finish, function (f) { if (!fin && tok === LC.tok) $('lc-fill').style.width = Math.round(55 + 45 * f) + '%'; });
+        setTimeout(finish, 20000);
       });
     });
   }
@@ -3639,7 +3647,7 @@
   document.addEventListener('visibilitychange', function () { if (document.hidden) PlayTime.flush(); });
   window.addEventListener('pagehide', function () { PlayTime.flush(); });
   // (the page was hidden, or the computer asleep, since the last picture: that gap is not the game being slow)
-  let wasAway = false;
+  let wasAway = false, cardWas = false;
   document.addEventListener('visibilitychange', function () { if (document.hidden) wasAway = true; });
   function frame(now) {
     const t0 = performance.now(), raw = (now - last) / 1000;
@@ -3687,7 +3695,11 @@
     if (audioOn && game.audioState) { try { const st = game.audioState(); if (st) { GameAudio.update(st, dt); window.Haptics.kerb(st.own); } } catch (err) { console.error(err); } }
     loadCardFrame(now);
     R.tileRush = LC.on && !LC.t;       // (behind the loading card: the stored tiles around the start are painted quickly)
-    const work = (performance.now() - t0) / 1000, driving = audioOn && game.kind !== 'attract' && !wasAway && raw < 5;
+    // (version 33: not while the loading card is up, nor the first picture after it - the track is being made then,
+    // and the ?fps count and the smoothness watch counted that as a freeze)
+    const card = LC.on || cardWas;
+    cardWas = LC.on;
+    const work = (performance.now() - t0) / 1000, driving = audioOn && game.kind !== 'attract' && !wasAway && !card && raw < 5;
     wasAway = false;
     watchFrames(raw, driving, work);
     if (FPS) countFrame(now, raw, work, driving);
@@ -3702,7 +3714,9 @@
   /* What's new (version 20): once after each update, on the home screen, for players who had played before (a new
      player just starts). The lines are this version's main changes. */
   // (version 32: none - nothing new for players to see; the card isn't shown)
-  const WHATS_NEW = [];
+  const WHATS_NEW = [
+    '<b>Tracks:</b> fixed patches of bare ground in the grass on some tracks'
+  ];
   function whatsNew() {
     const KEY = 'topdowngp.seenVersion';
     let seen = null, played = false;
