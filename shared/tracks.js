@@ -57,6 +57,7 @@
     abudhabi: {
       id: 'abudhabi', name: 'Abu Dhabi', country: 'United Arab Emirates', officialLength: 5281,
       halfWidth: 9, runoff: 30, startAt: 0,
+      night: true,                        // (version 34: the race starts at sunset and finishes under the floodlights)
       pts: [
         -13,-68.3,226.8,-100.6,239.5,-104.8,249,-114.6,255.6,-128.2,256.8,-141.7,253.3,-155.9,214.9,-318,
         208.3,-335.7,199.3,-348.7,184.3,-361.2,171.7,-367.4,103.7,-388.4,81.1,-399.8,64.3,-411.2,49.1,-425.5,
@@ -105,6 +106,9 @@
     interlagos: {
       id: 'interlagos', name: 'Interlagos', country: 'Brazil', officialLength: 4309,
       halfWidth: 8.4, runoff: 30, startAt: 0,
+      // (version 34: about 800 m up - air a little thinner, on the same scale as Mexico City and Kyalami: of the air
+      //  lost with height, about three quarters taken off the downforce and half off the drag)
+      airDrag: 0.96, airDown: 0.94, alt: 800,
       pts: [
         -191,310.4,-132.3,536.1,-126.1,559.9,-119.9,573.6,-105.8,594.4,-98.6,600.2,-88.2,604.4,-77.9,604.5,
         -66.6,602.2,-60.7,599.1,-42.3,582.3,-24.5,562.6,-17.4,557.4,-8.3,554.2,1,553.7,14.5,558,
@@ -133,6 +137,7 @@
     redbullring: {
       id: 'redbullring', name: 'Red Bull Ring', country: 'Austria', officialLength: 4318,
       halfWidth: 8.4, runoff: 30, startAt: 0,
+      airDrag: 0.96, airDown: 0.94, alt: 700,   // (version 34: about 700 m up - see Interlagos)
       pts: [
         235.4,375,149.1,397.8,-64.8,455.6,-79.5,456.7,-89.4,447.9,-105.9,416,-158.3,345.7,-215.2,265.4,
         -259.8,194.6,-300.6,124.7,-367.3,-19.7,-385.6,-58.2,-413.8,-103.6,-457.2,-156.3,-529.3,-228.2,-596,-294.4,
@@ -558,6 +563,7 @@
       halfWidth: 8.4, runoff: 20, startAt: 0, startShift: 200,   // the longest run to Turn 1: about 830 m from pole to the braking point
       pitSide: 1,                         // the pits are on the inside: the pit entry cuts inside the Peraltada
       airDrag: 0.88, airDown: 0.82,       // 2,200 m up, the air is thin: less drag (faster on the straights), less downforce (less grip)
+      alt: 2200,                          // (metres: for the engineer's thin-air message)
       pts: [
         -480.3,-384.1,-121.9,-334.7,-5.7,-319.6,116.7,-308.6,175.7,-301.3,328,-280,593.3,-240.8,648,-229.9,
         657.4,-226.2,662.3,-222,664.8,-215.3,665.4,-209.1,655.5,-143.9,656.7,-138.1,659.9,-132.9,687.8,-117.9,
@@ -794,6 +800,7 @@
       id: 'kyalami', name: 'Kyalami', country: 'South Africa', officialLength: 4529,
       halfWidth: 8.4, runoff: 24, startAt: 0, classic: true,
       airDrag: 0.92, airDown: 0.88,       // 1,500 m up: thinner air (not as thin as Mexico City's)
+      alt: 1500,
       pts: [
         228.2,207.8,395.3,23.3,417.7,6.5,698.7,-175.3,730.5,-201.6,736,-214.3,732.2,-230.1,721.2,-240.4,
         714.3,-245.1,615.5,-264.4,600.3,-272.2,586.9,-284,551.7,-351.8,529.6,-371,472.3,-404.6,460.9,-407,
@@ -1005,6 +1012,10 @@
     'redbullring', 'spa', 'hungaroring', 'monza', 'madring', 'baku', 'istanbul', 'singapore', 'austin', 'mexico', 'interlagos',
     'lasvegas', 'lusail', 'abudhabi'];
   F1.calendar2027 = function () { return F1.CALENDAR_2027.filter(function (id) { return !!F1.TRACK_DEFS[id]; }); };
+  /* Version 34: the tracks whose lap times started again - the air got thinner at Interlagos and the Red Bull Ring, so
+     their older laps aren't comparable (cleared once on every device, in the cloud saves, on the boards and in what
+     friends see: public/js/cloud.js, accounts.js). */
+  F1.LAPS_RESET = { v: 34, tracks: ['interlagos', 'redbullring'] };
 
   function wrapS(s, L) { s %= L; return s < 0 ? s + L : s; }
   function wrapAngle(a) { while (a > Math.PI) a -= 2 * Math.PI; while (a < -Math.PI) a += 2 * Math.PI; return a; }
@@ -1129,6 +1140,7 @@
       length: L, n: N, ds: ds, hw: hw, kerbW: 1.3, runoff: def.runoff, street: !!def.street, night: !!def.night, lineMargin: def.lineMargin || 0,
       scene: def.scene || null, k0: scale * posK,       // (version 26: the Dam's own scenery, drawn in the outline's units x k0)
       airDrag: def.airDrag || 1, airDown: def.airDown || 1,     // thin air (Mexico City): less drag, less downforce
+      alt: def.alt || 0,                                         // (version 34: the height, metres, where the air is thin)
       x: X, y: Y, hd: new Float64Array(N), tx: new Float64Array(N), ty: new Float64Array(N),
       nx: new Float64Array(N), ny: new Float64Array(N), curv: new Float64Array(N),
       kerb: new Uint8Array(N), gravel: new Uint8Array(N), wall: new Float32Array(N),
@@ -1836,6 +1848,63 @@
     T.wall = new Float32Array(N);
     for (let i = 0; i < N; i++) T.wall[i] = Math.max(WN[i], WP[i]);
     T.maxWall = wMax;
+    // (version 34) the walls the cars hit are the drawn barriers themselves: a car's corner may not be beyond one, seen
+    // from the car's middle (F1.wallCollide) - each point's straight-out distance (above) only stood for the barrier
+    // in its own sideways line: between two points, out in a run-off pocket, a corner stopped short of the barrier or
+    // passed it, and where another part of the track was nearer it was that part's wall. barCross: the first barrier
+    // the straight line from (ax, ay) to (bx, by) crosses - null if none; else out: its direction away from it on
+    // (ax, ay)'s side (nx, ny), and how far beyond it (bx, by) is (pen)
+    T.barCross = function (ax, ay, bx, by, out) {
+      const dx = bx - ax, dy = by - ay;
+      let best = Infinity, hp = null, ha = 0;
+      const cx0 = Math.floor(Math.min(ax, bx) / cellS), cx1 = Math.floor(Math.max(ax, bx) / cellS);
+      const cy0 = Math.floor(Math.min(ay, by) / cellS), cy1 = Math.floor(Math.max(ay, by) / cellS);
+      for (let cx = cx0; cx <= cx1; cx++) for (let cy = cy0; cy <= cy1; cy++) {
+        const l = sh.get(hk(cx, cy));
+        if (!l) continue;
+        for (let q = 0; q < l.length; q += 2) {
+          const p = lines[l[q]].p, n = p.length / 2, a = l[q + 1], b = (a + 1) % n;
+          const sx = p[2 * b] - p[2 * a], sy = p[2 * b + 1] - p[2 * a + 1];
+          const den = dx * sy - dy * sx;
+          if (Math.abs(den) < 1e-12) continue;
+          const qx = p[2 * a] - ax, qy = p[2 * a + 1] - ay;
+          const tt = (qx * sy - qy * sx) / den, u = (qx * dy - qy * dx) / den;
+          if (tt >= 0 && tt <= 1 && tt < best && u >= 0 && u <= 1) { best = tt; hp = p; ha = a; }
+        }
+      }
+      if (!hp) return null;
+      const n = hp.length / 2, b = (ha + 1) % n, x0 = hp[2 * ha], y0 = hp[2 * ha + 1];
+      let nx = -(hp[2 * b + 1] - y0), ny = hp[2 * b] - x0;
+      const L = Math.hypot(nx, ny) || 1;
+      nx /= L; ny /= L;
+      if ((ax - x0) * nx + (ay - y0) * ny < 0) { nx = -nx; ny = -ny; }
+      out.nx = nx; out.ny = ny; out.pen = -((bx - x0) * nx + (by - y0) * ny);
+      return out;
+    };
+    T.deck = deck; T.wallCap = cap;
+    // and for each point, how near the nearest barrier is, less one point's spacing: a car whose middle is closer to
+    // the track than that, less its size, touches none
+    T.wallNear = new Float32Array(N);
+    for (let i = 0; i < N; i++) {
+      let best = cap;
+      const cx = Math.floor(X[i] / cellS), cy = Math.floor(Y[i] / cellS);
+      for (let r = 0; r <= Math.ceil(cap / cellS) + 1 && (r - 1) * cellS < best; r++) {
+        for (let ax = cx - r; ax <= cx + r; ax++) for (let ay = cy - r; ay <= cy + r; ay++) {
+          if (Math.max(Math.abs(ax - cx), Math.abs(ay - cy)) !== r) continue;
+          const l = sh.get(hk(ax, ay));
+          if (!l) continue;
+          for (let q = 0; q < l.length; q += 2) {
+            const p = lines[l[q]].p, n = p.length / 2, a = l[q + 1], b = (a + 1) % n;
+            const vx = p[2 * b] - p[2 * a], vy = p[2 * b + 1] - p[2 * a + 1], wx = X[i] - p[2 * a], wy = Y[i] - p[2 * a + 1];
+            let t = (wx * vx + wy * vy) / (vx * vx + vy * vy || 1e-9);
+            if (t < 0) t = 0; else if (t > 1) t = 1;
+            const d = Math.hypot(wx - vx * t, wy - vy * t);
+            if (d < best) best = d;
+          }
+        }
+      }
+      T.wallNear[i] = Math.max(0, best - ds);
+    }
     // kerbs where another part of the track is right there (two roads side by side, the two sides of Monaco's
     // hairpins): taken away - the wall between the roads stands where the kerb would be
     for (let i = 0; i < N; i++) {

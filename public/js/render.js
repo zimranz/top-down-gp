@@ -1769,12 +1769,12 @@
     if (this.pixiWant && this.pixiOn(T)) this.pixi.want(T, true, done, progress);
     else if (done) done(false);
   };
-  Renderer.prototype.pixiFrame = function (T, G, frame) {
+  Renderer.prototype.pixiFrame = function (T, G, frame, live) {
     if (!this.pixiWant) return false;
     let ok = false;
     if (this.pixiOn(T)) {
       const wx = frame.weather;
-      ok = this.pixi.frame(T, G, wx ? wx.wet : 0);
+      ok = this.pixi.frame(T, G, wx ? wx.wet : 0, live);
       // (the graphics chip reset, or the track's blocks still being made: today's drawing meanwhile)
       if (ok === 'lost' || ok === 'building') { this.pixi.hide(); this.pixiWhy = ok === 'lost' ? 'off: graphics reset' : 'getting ready'; this.pixiShown = false; return false; }
       if (!ok) this.pixiWhy = 'off: went wrong';
@@ -1791,9 +1791,19 @@
     const tNow = performance.now();
     this.frameMs = this.tPrev ? Math.min(100, tNow - this.tPrev) : 16;     // (time between pictures)
     this.tPrev = tNow;
+    const vc = this.toWorld(this.w / 2, this.h / 2);
+    const vr = Math.hypot(this.w, this.h) / 2 / cam.z + 8;
+    const vis = G.chunks.filter(function (ch) { return Math.hypot(ch.cx - vc[0], ch.cy - vc[1]) < ch.r + vr; });
+    const wx = frame.weather, wet = wx ? wx.wet : 0, rain = wx ? wx.rain : 0, ld = wx ? wx.ld : 0;
+    // (version 34, stage 3: what moves this picture worked out first - the skid marks, the dust and smoke, the spray,
+    //  the rain, the standing water - so that the new engine can draw it; the same lists are drawn here otherwise)
+    const L = this.liveStep(frame, dt, G, T, vc, vr, vis, wet, rain, ld);
     // (version 32, the new engine on trial: it draws the static world under this canvas - what the tiles hold - so this
-    // canvas is cleared, not filled, and the tiles aren't laid down; everything else is drawn here as over the tiles)
-    const pix = this.pixiFrame(T, G, frame);
+    // canvas is cleared, not filled, and the tiles aren't laid down; everything else is drawn here as over the tiles.
+    // Version 34: and what moves over it, up to the first thing it can't draw (up) - this canvas draws that and the
+    // rest, as before)
+    const pix = this.pixiFrame(T, G, frame, L);
+    const up = this.liveUp = pix ? L.upTo : 0;
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     if (pix) ctx.clearRect(0, 0, this.cv.width, this.cv.height);
     else {
@@ -1805,10 +1815,6 @@
     ctx.rotate(cam.rot);
     ctx.scale(cam.z, cam.z);
     ctx.translate(-cam.x, -cam.y);
-    const vc = this.toWorld(this.w / 2, this.h / 2);
-    const vr = Math.hypot(this.w, this.h) / 2 / cam.z + 8;
-    const vis = G.chunks.filter(function (ch) { return Math.hypot(ch.cx - vc[0], ch.cy - vc[1]) < ch.r + vr; });
-    const wx = frame.weather, wet = wx ? wx.wet : 0, rain = wx ? wx.rain : 0, ld = wx ? wx.ld : 0;
     // (version 28) how much detail in the scenery drawn shape by shape (the stored tiles always have it all): less
     // without a graphics chip, so it stays smooth; Low graphics: as before
     const detail = this.lite ? 'low' : this.cpu || this.accel === false ? 'light' : 'rich';
@@ -1836,7 +1842,7 @@
       // drying: the dry line on the wet tarmac, with the kerbs, white lines, walls, start line and grid boxes over it,
       // as they always were (they are in the tiles too, but the dry line goes under them). Only in the strip the dry
       // line can cover: elsewhere the see-through lines, drawn twice, would come out stronger.
-      if (wet > 0.03 && ld > 0.05) {
+      if (up <= LIVE_IDX.dry && wet > 0.03 && ld > 0.05) {
         ctx.save();
         ctx.clip(this.dryBand(T, vis));
         this.drawDryLine(ctx, T, vis, COL, Math.min(1, wet * 4), ld);
@@ -1845,7 +1851,7 @@
         ctx.restore();
       }
       // heavy rain: standing water near the edges
-      if (wet > 0.55 && !this.lite && !this.rainLite) this.drawPuddles(ctx, vis, Math.min(1, (wet - 0.55) / 0.35), rain, night, dt, vc, vr);
+      if (up <= LIVE_IDX.pud && this.pudNow) this.drawPuddles(ctx, this.pudNow, night);
     } else {
       // trees and city blocks: the shapes for the visible 100 m squares are put together only when that set of
       // squares changes (every few seconds), not every frame
@@ -1878,7 +1884,7 @@
     // or when the oldest marks are let go), and a small one for the marks added since (version 18: a car sliding,
     // on the grass say, adds marks every picture - making the big shape again every picture, up to 3,000 marks, was
     // work enough to make the game jerky)
-    if (this.skids.length) {
+    if (this.skids.length && up <= LIVE_IDX.skid) {
       let sb = this.skidBox;
       const SK = this.skids, R2 = vr * 1.3;
       const add = function (path, from) {
@@ -1916,14 +1922,14 @@
       ctx.globalCompositeOperation = 'source-over';
       // (the posts in view as one shape, made again only when other parts of the track come into view)
       const pk = this.visKey(vis);
-      if (G.postKey !== pk) {
+      if (up > LIVE_IDX.posts) { /* (the new engine draws them) */ } else if (G.postKey !== pk) {
         G.postKey = pk; G.posts = new Path2D();
         for (const ch of vis) {
           if (!ch.lamps) continue;
           for (let v = 0; v < ch.lamps.length; v++) { const lp = ch.lamps[v]; G.posts.moveTo(lp[0] + 0.55, lp[1]); G.posts.arc(lp[0], lp[1], 0.55, 0, TAU); }
         }
       }
-      ctx.fillStyle = '#fff8e0'; ctx.fill(G.posts);
+      if (up <= LIVE_IDX.posts) { ctx.fillStyle = '#fff8e0'; ctx.fill(G.posts); }
     }
     if (G.flags && G.flagSprite && !this.lite && !(deco && deco.flags)) this.drawFlags(ctx, G, vc, vr, this.cpu || this.accel === false);     // (version 29: flags in the wind)
     this.drawMoving(frame, dt, G, T, vc, vr, wet, rain, ld);
@@ -2062,10 +2068,11 @@
     // drying: the tyres squeeze the water away, so it starts as two patchy tracks where the wheels run, which
     // widen and join into one dry line as more cars go round
     if (wet > 0.03 && o.ld > 0.05) this.drawDryLine(ctx, T, vis, COL, Math.min(1, wet * 4), o.ld);
+    if (ctx.mark) ctx.mark('ontrack');                  // (version 34: the new engine's dry line goes under what follows)
     this.paintOnTrack(ctx, G, T, vis, merge, o.cull);
 
     // heavy rain: standing water near the edges (not in the tiles: it comes and goes)
-    if (!o.tile && wet > 0.55 && !this.lite && !this.rainLite) this.drawPuddles(ctx, vis, Math.min(1, (wet - 0.55) / 0.35), o.rain, night, o.dt, o.vc, o.vr);
+    if (!o.tile && wet > 0.55 && !this.lite && !this.rainLite) this.drawPuddles(ctx, this.pudNow, night);
   };
 
   /* Version 29: the flags in view - a pole, the flag streaming out from it in the wind (all the same way), rippling:
@@ -2344,17 +2351,143 @@
 
   /* Over the ground: the cars (and a bridge between the ones under it and the rest), spray, sparks and smoke, the
      start lights; then, on the screen itself, the night shading, the rain and the name tags. */
-  Renderer.prototype.drawMoving = function (frame, dt, G, T, vc, vr, wet, rain, ld) {
-    const ctx = this.ctx, cam = this.cam, dpr = this.dpr, night = !!T.night;
+  /* Version 34, stage 3 of the new engine: what is drawn over the ground, in its order. The new engine draws those
+     before the first one it can't (LIVE_NO: the Dam's water and dam, the start lights) - this canvas draws that one
+     and the rest over its picture, as before. ?live=0: the engine draws none of them (as version 33). */
+  const LIVE = ['dry', 'pud', 'skid', 'posts', 'damLive', 'cars', 'damOver', 'over', 'spray', 'parts', 'gantry', 'vig', 'rain'];
+  const LIVE_IDX = {};
+  LIVE.forEach(function (k, i) { LIVE_IDX[k] = i; });
+  const LIVE_NO = { damLive: true, damOver: true, gantry: true };
+  let LIVE_OFF = false;
+  try { LIVE_OFF = /(?:^|[?&])live=0(?:&|$)/.test(location.search); } catch (e) { /* ignore */ }
+  Renderer.prototype.bridgeIn = function (G, vc, vr) {
+    return G.bridge && Math.hypot(G.bridge.cx - vc[0], G.bridge.cy - vc[1]) < G.bridge.r + vr ? G.bridge : null;
+  };
+  Renderer.prototype.lvOf = function (T, c) { return c.lvl !== undefined ? c.lvl : F1.levelNear(T, c.x, c.y, c.a); };
+  Renderer.prototype.gantryIn = function (G, T, vc, vr) {
+    return !!(G.gantry && Math.hypot(G.gantry.cx - vc[0], G.gantry.cy - vc[1]) < vr + T.hw + 10);
+  };
+  // the darker edges at night: painted once into a picture the size of the screen (copying it is about three times
+  // quicker than working out the gradient every picture)
+  Renderer.prototype.vigCanvas = function () {
+    const dpr = this.dpr, key = this.w + 'x' + this.h + 'x' + dpr;
+    if (!this.vig || this.vigKey !== key) {
+      const vc2 = document.createElement('canvas');
+      vc2.width = Math.round(this.w * dpr); vc2.height = Math.round(this.h * dpr);
+      const vx = vc2.getContext('2d');
+      vx.scale(dpr, dpr);
+      const d = Math.hypot(this.w, this.h) / 2, gr = vx.createRadialGradient(this.w / 2, this.h / 2, d * 0.35, this.w / 2, this.h / 2, d);
+      gr.addColorStop(0, 'rgba(2,3,12,0)'); gr.addColorStop(1, 'rgba(2,3,12,0.5)');
+      vx.fillStyle = gr; vx.fillRect(0, 0, this.w, this.h);
+      this.vig = vc2; this.vigKey = key;
+    }
+    return this.vig;
+  };
+  // each picture, before anything is drawn: what moves, worked out (the same for this canvas's drawing and the
+  // engine's), and how much of it the engine draws (upTo) with what it needs
+  Renderer.prototype.liveStep = function (frame, dt, G, T, vc, vr, vis, wet, rain, ld) {
+    const night = !!T.night, cars = frame.cars || [];
     // (version 21) the rain lights: on in the wet, flashing (each car's on its own beat)
     this.rainLights = wet > 0.12 || rain > 0.15;
     this.flashT = performance.now() / 1000;
+    if (cars.length) this.prepCars(cars);
+    this.liftT = T.jump ? T : null;                  // (version 26, The Dam: cars in the air off the jump)
+    // skid marks (and the smoke and dust thrown up) from the cars in view
+    for (let i = 0; i < cars.length; i++) {
+      const c = cars[i];
+      if (c.replay || Math.abs(c.x - vc[0]) > vr + 6 || Math.abs(c.y - vc[1]) > vr + 6) continue;
+      this.trackSkids(c, T);
+    }
+    // heavy rain: the standing water in view (and the rings of the drops landing in it)
+    const pud = wet > 0.55 && !this.lite && !this.rainLite ? this.puddleStep(vis, Math.min(1, (wet - 0.55) / 0.35), rain, dt, vc, vr) : null;
+    this.pudNow = pud;
+    // dust and smoke; spray behind the cars on a wet track; the rain on the screen
+    this.stepParticles(dt);
+    if (wet > 0.08) this.sprayNow = this.sprayStep(cars, wet * (1 - 0.5 * ld), vc, vr, night);
+    else { this.sprayNow = null; if (this.trails) this.trails = null; }
+    const rainOn = this.rainOnNow = rain > 0.01 || this.rainP.length > 0;
+    if (rainOn) this.rainStep(rain, wet, dt);
+    const L = { upTo: 0, idx: LIVE_IDX, act: null, night: night };
+    const E = this.pixi;
+    if (LIVE_OFF || this.liveOff || !this.pixiWant || !E || !E.liveCan || this.lite) return L;
+    const can = E.liveCan(T);
+    if (!can) return L;
+    const W = this.world;
+    const act = L.act = {
+      dry: wet > 0.03 && ld > 0.05, pud: !!pud, skid: this.skids.length > 0, posts: night,
+      damLive: !!(G.dam && G.dam.water && W && W.flood > 0.01), cars: cars.length > 0, damOver: !!G.dam,
+      over: !!(G.over && G.over.length), spray: !!this.sprayNow, parts: this.parts.length > 0,
+      gantry: this.gantryIn(G, T, vc, vr), vig: night && !this.lite, rain: rainOn
+    };
+    let up = 0;
+    while (up < LIVE.length && !(act[LIVE[up]] && (LIVE_NO[LIVE[up]] || (LIVE[up] === 'dry' && !can.dry)))) up++;
+    L.upTo = up;
+    if (up > LIVE_IDX.dry && act.dry) L.dry = { a: Math.min(1, wet * 4), ld: ld, col: mixHex(G.pal.asphalt, '#62666d', 0.2) };
+    if (up > LIVE_IDX.pud && pud) L.pud = pud;
+    if (up > LIVE_IDX.skid && act.skid) L.skids = { list: this.skids, cut: this.skidCut };
+    if (up > LIVE_IDX.posts && night) {
+      const P = [];
+      for (const ch of vis) { if (!ch.lamps) continue; for (let v = 0; v < ch.lamps.length; v++) P.push(ch.lamps[v][0], ch.lamps[v][1]); }
+      L.posts = P;
+    }
+    if (up > LIVE_IDX.cars && cars.length) {
+      // the cars in view as simple steps (carOps); at a bridge, those under it first, then the bridge, then the rest
+      const BR = this.bridgeIn(G, vc, vr), lo = [], hi = [];
+      for (let i = 0; i < cars.length; i++) {
+        const c = cars[i];
+        if (Math.abs(c.x - vc[0]) > vr + 6 || Math.abs(c.y - vc[1]) > vr + 6) continue;
+        this.carOps(c, BR && this.lvOf(T, c) < 0 ? lo : hi);
+      }
+      L.lower = lo; L.upper = hi; L.bridge = !!BR;
+    }
+    if (up > LIVE_IDX.spray) L.spray = this.sprayNow;
+    if (up > LIVE_IDX.parts) L.parts = this.parts;
+    if (up > LIVE_IDX.vig && act.vig) L.vig = this.vigCanvas();
+    if (up > LIVE_IDX.rain && rainOn) L.rainD = this.rainD;
+    return L;
+  };
+  /* A car (with its glow, if it's yours or the one a replay follows) as simple drawing steps, for the new engine - the
+     same pictures as drawMeGlow, drawFollowGlow and drawCar, placed the same: each step a picture (img) or a square of
+     colour (rect), placed by (x, y), turned by a and sized by s, its rectangle (dx, dy, dw, dh) in its own metres; or a
+     disc or a ring (radius r, lw wide) round (x, y); al: how strong. */
+  Renderer.prototype.carOps = function (c, out) {
+    if (c.me) {
+      out.push({ k: 'disc', col: 'rgba(255,214,0,0.16)', x: c.x, y: c.y, r: 4.4, al: 1 });
+      out.push({ k: 'ring', col: 'rgba(255,214,0,0.85)', x: c.x, y: c.y, r: 4.4, lw: 0.22, al: 1 });
+    } else if (c.follow) {
+      out.push({ k: 'disc', col: 'rgba(255,255,255,0.13)', x: c.x, y: c.y, r: 4.4, al: 1 });
+      out.push({ k: 'ring', col: 'rgba(255,255,255,0.95)', x: c.x, y: c.y, r: 4.4, lw: 0.24, al: 1 });
+    }
+    const ga = c.replay ? 0.38 : c.ghost ? 0.42 : 1;
+    const lift = this.liftT ? F1.jumpLift(this.liftT, c) : 0, s = lift > 0 ? 1 + 0.2 * lift : 1;
+    const ca = Math.cos(c.a), sa = Math.sin(c.a);
+    out.push({ k: 'img', img: carShadow(), x: c.x + 0.32 + lift * 3.2, y: c.y + 0.4 + lift * 4.2, a: c.a, s: 1,
+      dx: -CAR_X0 - SH_PAD, dy: -CAR_HW - SH_PAD, dw: CAR_X0 + CAR_X1 + 2 * SH_PAD, dh: 2 * CAR_HW + 2 * SH_PAD, al: ga * 0.5 * (1 - 0.45 * lift) });
+    const L = sprLevel(this.cam.z * this.dpr), tc = c.tyreC && F1.TYRES[c.tyreC] ? F1.TYRES[c.tyreC].col : null;
+    const ty = tyreSprite(tc, L), turn = c.a + (c.delta || 0) * 1.6;
+    for (let w = 0; w < 2; w++) {
+      const lx = 1.55 * s, ly = (w ? 0.77 : -0.77) * s;
+      out.push({ k: 'img', img: ty, x: c.x + ca * lx - sa * ly, y: c.y + sa * lx + ca * ly, a: turn, s: s, dx: -0.4, dy: -0.225, dw: 0.8, dh: 0.45, al: ga });
+    }
+    out.push({ k: 'img', img: carSprite(c.team, tc, c.drsOpen, L, tcamOf(c), c.dmg === true ? 2 : c.dmg | 0), x: c.x, y: c.y, a: c.a, s: s,
+      dx: -CAR_X0, dy: -CAR_HW, dw: CAR_X0 + CAR_X1, dh: 2 * CAR_HW, al: ga });
+    if (this.rainLights && !c.garage && ((this.flashT * 4 + (c.id || 0) * 0.37) % 1) < 0.55) {
+      out.push({ k: 'img', img: rainGlow(), x: c.x, y: c.y, a: c.a, s: s, dx: -2.84 - 0.95, dy: -0.95, dw: 1.9, dh: 1.9, al: ga });
+      out.push({ k: 'rect', col: '#ff3b30', x: c.x, y: c.y, a: c.a, s: s, dx: -2.9, dy: -0.1, dw: 0.12, dh: 0.2, al: ga });
+    } else if (this.night) {
+      out.push({ k: 'disc', col: 'rgba(255,40,40,0.28)', x: c.x - ca * 2.72 * s, y: c.y - sa * 2.72 * s, r: 0.75 * s, al: ga });
+      out.push({ k: 'rect', col: '#ff3b30', x: c.x, y: c.y, a: c.a, s: s, dx: -2.8, dy: -0.14, dw: 0.16, dh: 0.28, al: ga });
+    }
+  };
+  Renderer.prototype.drawMoving = function (frame, dt, G, T, vc, vr, wet, rain, ld) {
+    const ctx = this.ctx, cam = this.cam, dpr = this.dpr, night = !!T.night;
+    // (version 34, stage 3: the new engine draws what moves up to the first thing it can't - up - and this canvas that
+    //  and the rest. Each picture's moves - the rain lights' beat, skid marks, dust, spray, rain - are in liveStep)
+    const up = this.liveUp || 0;
     // cars (at a bridge: the cars underneath first, then the bridge, then everyone else)
     const cars = frame.cars, self = this;
-    if (cars && cars.length) this.prepCars(cars);
     // (version 26, The Dam: water over the road while the floodgates are open - under the cars; cars in the air off the jump)
-    if (G.dam) this.paintScene(ctx, G.dam, T, 'live');
-    this.liftT = T.jump ? T : null;
+    if (G.dam && up <= LIVE_IDX.damLive) this.paintScene(ctx, G.dam, T, 'live');
     const drawOne = function (c) {
       if (Math.abs(c.x - vc[0]) > vr + 6 || Math.abs(c.y - vc[1]) > vr + 6) return;
       if (c.me) self.drawMeGlow(ctx, c);
@@ -2362,52 +2495,40 @@
       ctx.globalAlpha = c.replay ? 0.38 : c.ghost ? 0.42 : 1;
       self.drawCar(ctx, c, c.team, c.delta || 0, c.drsOpen);
       ctx.globalAlpha = 1;
-      if (!c.replay) self.trackSkids(c, T);
     };
-    const BR = G.bridge && Math.hypot(G.bridge.cx - vc[0], G.bridge.cy - vc[1]) < G.bridge.r + vr ? G.bridge : null;
-    if (BR) {
-      const lv = function (c) { return c.lvl !== undefined ? c.lvl : F1.levelNear(T, c.x, c.y, c.a); };
-      for (let i = 0; i < cars.length; i++) if (lv(cars[i]) < 0) drawOne(cars[i]);
-      this.drawBridge(ctx, BR, T);
-      for (let i = 0; i < cars.length; i++) if (lv(cars[i]) >= 0) drawOne(cars[i]);
-    } else {
-      for (let i = 0; i < cars.length; i++) drawOne(cars[i]);
+    if (up <= LIVE_IDX.cars) {
+      const BR = this.bridgeIn(G, vc, vr);
+      if (BR) {
+        for (let i = 0; i < cars.length; i++) if (this.lvOf(T, cars[i]) < 0) drawOne(cars[i]);
+        this.drawBridge(ctx, BR, T);
+        for (let i = 0; i < cars.length; i++) if (this.lvOf(T, cars[i]) >= 0) drawOne(cars[i]);
+      } else {
+        for (let i = 0; i < cars.length; i++) drawOne(cars[i]);
+      }
     }
 
     // (version 26) the Dam: over the cars, the bridge's towers and railings, the tunnel's roof
-    if (G.dam) this.paintScene(ctx, G.dam, T, 'over');
+    if (G.dam && up <= LIVE_IDX.damOver) this.paintScene(ctx, G.dam, T, 'over');
     // (version 29) Monaco's tunnel, Abu Dhabi's hotel bridge
-    if (G.over && G.over.length) this.drawOverhead(ctx, G, T);
+    if (G.over && G.over.length && up <= LIVE_IDX.over) this.drawOverhead(ctx, G, T);
     // spray behind the cars on a wet track (over the cars behind: in heavy rain it hides them)
-    if (wet > 0.08) this.drawSpray(ctx, cars, wet * (1 - 0.5 * ld), vc, vr, night);
-    else if (this.trails) this.trails = null;
+    if (this.sprayNow && up <= LIVE_IDX.spray) this.drawSpray(ctx, this.sprayNow);
     // particles
-    this.updateParticles(ctx, dt);
+    if (up <= LIVE_IDX.parts) this.drawParticles(ctx);
     // start-light gantry over the cars
-    if (G.gantry && Math.hypot(G.gantry.cx - vc[0], G.gantry.cy - vc[1]) < vr + T.hw + 10) this.drawGantry(ctx, G.gantry, frame.lights || 0);
+    if (up <= LIVE_IDX.gantry && this.gantryIn(G, T, vc, vr)) this.drawGantry(ctx, G.gantry, frame.lights || 0);
 
     // labels in screen space
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    if (night && !this.lite) {
+    if (night && !this.lite && up <= LIVE_IDX.vig) {
       // darker towards the edges of the screen: the light is where the cars are (painted once into a picture the
       // size of the screen: copying it is about three times quicker than working out the gradient every frame)
-      const key = this.w + 'x' + this.h + 'x' + dpr;
-      if (!this.vig || this.vigKey !== key) {
-        const vc2 = document.createElement('canvas');
-        vc2.width = Math.round(this.w * dpr); vc2.height = Math.round(this.h * dpr);
-        const vx = vc2.getContext('2d');
-        vx.scale(dpr, dpr);
-        const d = Math.hypot(this.w, this.h) / 2, gr = vx.createRadialGradient(this.w / 2, this.h / 2, d * 0.35, this.w / 2, this.h / 2, d);
-        gr.addColorStop(0, 'rgba(2,3,12,0)'); gr.addColorStop(1, 'rgba(2,3,12,0.5)');
-        vx.fillStyle = gr; vx.fillRect(0, 0, this.w, this.h);
-        this.vig = vc2; this.vigKey = key;
-      }
       ctx.setTransform(1, 0, 0, 1, 0, 0);
-      ctx.drawImage(this.vig, 0, 0);
+      ctx.drawImage(this.vigCanvas(), 0, 0);
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     }
     // rain falling (and a greyer, darker picture when it pours)
-    if (rain > 0.01 || this.rainP.length) this.drawRain(ctx, rain, wet, dt);
+    if (this.rainOnNow && up <= LIVE_IDX.rain) this.drawRain(ctx);
     const small = !!(window.TouchUI && window.TouchUI.L && window.TouchUI.L.phone);     // a phone: smaller name tags
     const tagged = frame.garage && frame.garage.length ? cars.concat(frame.garage.filter(function (c) { return c.me; })) : cars;
     // (version 27: in a pack the tags no longer pile up - nearest the camera first, and a tag that would cover one
@@ -2975,10 +3096,13 @@
     this.veil.combo = cb;
     return this.veil;
   };
-  Renderer.prototype.drawSpray = function (ctx, cars, wet, vc, vr, night) {
+  // (version 34, stage 3: the pieces of spray worked out first - each [picture (0 the soft veil, 1 with streaks), x, y,
+  //  cos, sin of its turn, its rectangle dx, dy, dw, dh, strength] - then drawn: here, or by the new engine)
+  Renderer.prototype.sprayStep = function (cars, wet, vc, vr, night) {
     const now = performance.now() / 1000, LIFE = 0.4, TR = this.trails || (this.trails = {}), seen = {};
-    const lite = this.lite || this.rainLite, V = this.veilSprites(), step = lite ? 2.6 : 1.3;
-    const M = ctx.getTransform();                 // (each piece is placed from this directly: no saving and restoring)
+    const lite = this.lite || this.rainLite, step = lite ? 2.6 : 1.3;
+    const Q = this.sprayQ || (this.sprayQ = []);
+    Q.length = 0;
     const tint = night ? 0.72 : 1;
     for (let i = 0; i < cars.length; i++) {
       const c = cars[i];
@@ -3017,22 +3141,28 @@
         // thick just behind the car, then thinning out; wider further back
         const a = strength * Math.min(1, u * 6 + 0.25) * Math.pow(1 - u, 1.25) * (lite ? 0.48 : 0.32);
         const wid = 1.3 + 4.8 * Math.pow(u, 0.7) * (0.7 + 0.5 * k), lng = step * 2.6 + 1.5 * u;
-        ctx.setTransform(M.a * cs + M.c * sn, M.b * cs + M.d * sn, M.c * cs - M.a * sn, M.d * cs - M.b * sn, M.a * x + M.c * y + M.e, M.b * x + M.d * y + M.f);
         if (dist < 5 && !lite) {
           // first metres: two narrow trails straight off the rear wheels, coming together
           const sep = 0.8 * (1 - dist / 5);
-          ctx.globalAlpha = a * 0.9;
-          ctx.drawImage(V.soft, -lng / 2, -sep - 0.5, lng, 1.0);
-          ctx.drawImage(V.soft, -lng / 2, sep - 0.5, lng, 1.0);
+          Q.push(0, x, y, cs, sn, -lng / 2, -sep - 0.5, lng, 1.0, a * 0.9, 0, x, y, cs, sn, -lng / 2, sep - 0.5, lng, 1.0, a * 0.9);
         }
-        ctx.globalAlpha = a;
-        if (lite) ctx.drawImage(V.soft, -lng / 2, -wid / 2, lng, wid);
-        else ctx.drawImage(V.combo, -lng * 0.7, -wid / 2, lng * 1.4, wid);
+        if (lite) Q.push(0, x, y, cs, sn, -lng / 2, -wid / 2, lng, wid, a);
+        else Q.push(1, x, y, cs, sn, -lng * 0.7, -wid / 2, lng * 1.4, wid, a);
       }
+    }
+    for (const id in TR) if (!seen[id]) delete TR[id];
+    return Q;
+  };
+  Renderer.prototype.drawSpray = function (ctx, Q) {
+    const V = this.veilSprites(), M = ctx.getTransform();      // (each piece is placed from this directly: no saving and restoring)
+    for (let i = 0; i < Q.length; i += 10) {
+      const x = Q[i + 1], y = Q[i + 2], cs = Q[i + 3], sn = Q[i + 4];
+      ctx.setTransform(M.a * cs + M.c * sn, M.b * cs + M.d * sn, M.c * cs - M.a * sn, M.d * cs - M.b * sn, M.a * x + M.c * y + M.e, M.b * x + M.d * y + M.f);
+      ctx.globalAlpha = Q[i + 9];
+      ctx.drawImage(Q[i] ? V.combo : V.soft, Q[i + 5], Q[i + 6], Q[i + 7], Q[i + 8]);
     }
     ctx.setTransform(M);
     ctx.globalAlpha = 1;
-    for (const id in TR) if (!seen[id]) delete TR[id];
   };
 
   /* The dry line coming through after rain: two tyre tracks (a car's wheels are about 1.6 m apart) with ragged,
@@ -3119,22 +3249,16 @@
     cache[key] = cv;
     return cv;
   };
-  Renderer.prototype.drawPuddles = function (ctx, vis, a, rain, night, dt, vc, vr) {
+  // (version 34, stage 3: the pools in view and the rings' moves worked out first, then drawn - here, or by the new
+  //  engine: { list: the pools, a: how strong, rip: the rings })
+  Renderer.prototype.puddleStep = function (vis, a, rain, dt, vc, vr) {
     const rip = this.ripples || (this.ripples = []), live = [];
-    // (version 22: each pool placed from the transform worked out here, as the spray is - no saving and restoring)
-    const M = ctx.getTransform(), ga = ctx.globalAlpha;
-    ctx.globalAlpha = a;
     for (const ch of vis) {
       for (const p of ch.pudL) {
         if (Math.abs(p.x - vc[0]) > vr + 8 || Math.abs(p.y - vc[1]) > vr + 8) continue;
         live.push(p);
-        const cs = Math.cos(p.a), sn = Math.sin(p.a);
-        ctx.setTransform(M.a * cs + M.c * sn, M.b * cs + M.d * sn, M.c * cs - M.a * sn, M.d * cs - M.b * sn, M.a * p.x + M.c * p.y + M.e, M.b * p.x + M.d * p.y + M.f);
-        ctx.drawImage(this.puddleSprite(p.v, night), -p.l, -p.w, 2 * p.l, 2 * p.w);
       }
     }
-    ctx.setTransform(M);
-    ctx.globalAlpha = ga;
     // rain drops landing in them: small rings that spread and fade
     const st = Math.min(0.05, dt || 0);
     if (rain > 0.05 && live.length && st > 0) {
@@ -3147,17 +3271,34 @@
         want -= 1;
       }
     }
+    let k = 0;
+    for (let i = 0; i < rip.length; i++) {
+      const r = rip[i]; r.t += st;
+      if (r.t > 0.5) continue;
+      rip[k++] = r;
+    }
+    rip.length = k;
+    return { list: live, a: a, rip: rip };
+  };
+  Renderer.prototype.drawPuddles = function (ctx, P, night) {
+    if (!P) return;
+    const a = P.a, rip = P.rip;
+    // (version 22: each pool placed from the transform worked out here, as the spray is - no saving and restoring)
+    const M = ctx.getTransform(), ga = ctx.globalAlpha;
+    ctx.globalAlpha = a;
+    for (const p of P.list) {
+      const cs = Math.cos(p.a), sn = Math.sin(p.a);
+      ctx.setTransform(M.a * cs + M.c * sn, M.b * cs + M.d * sn, M.c * cs - M.a * sn, M.d * cs - M.b * sn, M.a * p.x + M.c * p.y + M.e, M.b * p.x + M.d * p.y + M.f);
+      ctx.drawImage(this.puddleSprite(p.v, night), -p.l, -p.w, 2 * p.l, 2 * p.w);
+    }
+    ctx.setTransform(M);
+    ctx.globalAlpha = ga;
     if (rip.length) {
       const path = new Path2D();
-      let k = 0;
       for (let i = 0; i < rip.length; i++) {
-        const r = rip[i]; r.t += st;
-        if (r.t > 0.5) continue;
-        rip[k++] = r;
-        const rad = 0.08 + r.t * 1.0;
+        const r = rip[i], rad = 0.08 + r.t * 1.0;
         path.moveTo(r.x + rad, r.y); path.arc(r.x, r.y, rad, 0, TAU);
       }
-      rip.length = k;
       ctx.strokeStyle = night ? 'rgba(170,185,210,' + (0.2 * a).toFixed(3) + ')' : 'rgba(235,242,250,' + (0.26 * a).toFixed(3) + ')';
       ctx.lineWidth = 0.045; ctx.stroke(path);
     }
@@ -3166,14 +3307,10 @@
   /* Rain on the screen, seen from above: faint, short flicks of falling drops, each a little different (length,
      angle, brightness, speed), with gusts swaying them now and then; little splash rings; and the picture a little
      darker and greyer the harder it rains (a light haze in a downpour). */
-  Renderer.prototype.drawRain = function (ctx, rain, wet, dt) {
+  // (version 34, stage 3: the drops' and splashes' moves worked out first, each picture, then drawn - here, or by the
+  //  new engine (rainD: what it needs))
+  Renderer.prototype.rainStep = function (rain, wet, dt) {
     const W = this.w, H = this.h, area = (W * H) / (1366 * 768), ph = Math.min(1.2, Math.max(0.6, H / 768));
-    // darker and a little greyer: in heavy rain a light haze hangs over everything (one wash over the screen)
-    const shade = 0.05 * wet + 0.22 * Math.max(0, rain - 0.25) / 0.75, haze = Math.max(0, rain - 0.3) / 0.7;
-    if (shade > 0.005) {
-      const r = Math.round(30 + 40 * haze), g = Math.round(38 + 40 * haze), b = Math.round(50 + 40 * haze);
-      ctx.fillStyle = 'rgba(' + r + ',' + g + ',' + b + ',' + shade.toFixed(3) + ')'; ctx.fillRect(0, 0, W, H);
-    }
     const now = performance.now() / 1000, mv = Math.min(dt, 0.05);
     const want = rain < 0.02 ? 0 : Math.round(area * (rain < 0.5 ? 50 + 320 * rain : 140 + 340 * rain) * (this.lite || this.rainLite ? 0.5 : 1));
     const P = this.rainP;
@@ -3190,33 +3327,51 @@
     };
     while (P.length < want) P.push(spawn({}, false));
     if (P.length > want) P.length = Math.max(want, P.length - Math.ceil(P.length * 0.04 + 1));     // eases off
-    const paths = [new Path2D(), new Path2D(), new Path2D()];
     for (let i = 0; i < P.length; i++) {
       const p = P[i], dx = Math.sin(ang + p.da), dy = Math.cos(ang + p.da);
       p.x += dx * p.v * mv; p.y += dy * p.v * mv;
       if (p.y - p.l > H || p.x - p.l > W) spawn(p, true);
-      paths[p.c].moveTo(p.x, p.y); paths[p.c].lineTo(p.x - dx * p.l, p.y - dy * p.l);
+      p.dx = dx; p.dy = dy;                                       // (its flick drawn back along the way it came)
     }
-    ctx.lineCap = 'butt';
-    ctx.lineWidth = rain > 0.55 ? 1.2 : 1;
-    const AL = [0.11, 0.2, 0.32];
-    for (let q = 0; q < 3; q++) { ctx.strokeStyle = 'rgba(215,226,244,' + AL[q] + ')'; ctx.stroke(paths[q]); }
-    ctx.lineCap = 'butt';
-    // splashes: little rings where drops land (fading as they grow: three shades, one stroke each)
+    // splashes: little rings where drops land
     if (!this.lite && !this.rainLite) {
-      const S = this.splash, now = performance.now() / 1000, life = 0.32;
+      const S = this.splash, life = 0.32;
       let add = rain * area * 110 * mv;
       while (add > 0) { if (add >= 1 || Math.random() < add) S.push({ x: Math.random() * W, y: Math.random() * H, t: now }); add -= 1; }
-      const rings = [new Path2D(), new Path2D(), new Path2D()];
       let k = 0;
+      for (let i = 0; i < S.length; i++) { const sp = S[i]; if ((now - sp.t) / life >= 1) continue; S[k++] = sp; }
+      S.length = k;
+    }
+    // darker and a little greyer: in heavy rain a light haze hangs over everything (one wash over the screen)
+    const shade = 0.05 * wet + 0.22 * Math.max(0, rain - 0.25) / 0.75, haze = Math.max(0, rain - 0.3) / 0.7;
+    const hz = (Math.round(30 + 40 * haze) << 16) | (Math.round(38 + 40 * haze) << 8) | Math.round(50 + 40 * haze);
+    this.rainD = { drops: P, rings: !this.lite && !this.rainLite ? this.splash : null, now: now, ph: ph, shade: shade, hz: hz, lw: rain > 0.55 ? 1.2 : 1 };
+  };
+  Renderer.prototype.drawRain = function (ctx) {
+    const D = this.rainD;
+    if (!D) return;
+    const W = this.w, H = this.h;
+    if (D.shade > 0.005) {
+      ctx.fillStyle = 'rgba(' + ((D.hz >> 16) & 255) + ',' + ((D.hz >> 8) & 255) + ',' + (D.hz & 255) + ',' + D.shade.toFixed(3) + ')'; ctx.fillRect(0, 0, W, H);
+    }
+    const P = D.drops, paths = [new Path2D(), new Path2D(), new Path2D()];
+    for (let i = 0; i < P.length; i++) {
+      const p = P[i];
+      paths[p.c].moveTo(p.x, p.y); paths[p.c].lineTo(p.x - p.dx * p.l, p.y - p.dy * p.l);
+    }
+    ctx.lineCap = 'butt';
+    ctx.lineWidth = D.lw;
+    const AL = [0.11, 0.2, 0.32];
+    for (let q = 0; q < 3; q++) { ctx.strokeStyle = 'rgba(215,226,244,' + AL[q] + ')'; ctx.stroke(paths[q]); }
+    // splashes (fading as they grow: three shades, one stroke each)
+    if (D.rings) {
+      const S = D.rings, life = 0.32, rings = [new Path2D(), new Path2D(), new Path2D()];
       for (let i = 0; i < S.length; i++) {
-        const sp = S[i], f = (now - sp.t) / life;
+        const sp = S[i], f = (D.now - sp.t) / life;
         if (f >= 1) continue;
-        S[k++] = sp;
-        const r = (0.8 + 4.2 * f) * ph, g = rings[f < 0.33 ? 0 : f < 0.66 ? 1 : 2];
+        const r = (0.8 + 4.2 * f) * D.ph, g = rings[f < 0.33 ? 0 : f < 0.66 ? 1 : 2];
         g.moveTo(sp.x + r, sp.y); g.arc(sp.x, sp.y, r, 0, TAU);
       }
-      S.length = k;
       ctx.lineWidth = 0.9;
       for (let q = 0; q < 3; q++) { ctx.strokeStyle = 'rgba(215,228,245,' + (0.26 - q * 0.08).toFixed(2) + ')'; ctx.stroke(rings[q]); }
     }
@@ -4054,7 +4209,8 @@
     if (this.parts.length > 600) this.parts.splice(0, this.parts.length - 600);
   };
 
-  Renderer.prototype.updateParticles = function (ctx, dt) {
+  // (version 34, stage 3: each picture's move of the particles apart from their drawing - the new engine may draw them)
+  Renderer.prototype.stepParticles = function (dt) {
     const keep = [];
     for (let i = 0; i < this.parts.length; i++) {
       const p = this.parts[i];
@@ -4064,6 +4220,14 @@
       // (slowing down: by the time, not by the picture - the same at 60 or 144 pictures a second; dust hangs on longer)
       const dk = Math.pow(p.kind === 'gravel' || p.kind === 'grass' ? 0.6 : 0.024, dt);
       p.vx *= dk; p.vy *= dk;
+      if (p.kind === 'debris') { p.rot += p.rv * dt; p.rv *= 0.9; }
+      keep.push(p);
+    }
+    this.parts = keep;
+  };
+  Renderer.prototype.drawParticles = function (ctx) {
+    for (let i = 0; i < this.parts.length; i++) {
+      const p = this.parts[i];
       const t = p.life / p.max;
       if (p.kind === 'spark') {
         ctx.strokeStyle = 'rgba(255,' + Math.floor(170 + 80 * t) + ',60,' + t.toFixed(2) + ')';
@@ -4080,7 +4244,6 @@
         ctx.beginPath(); ctx.arc(p.x, p.y, r, 0, TAU); ctx.fill();
       } else if (p.kind === 'debris') {
         // (version 21) carbon on the track: settles, then fades out at the end
-        p.rot += p.rv * dt; p.rv *= 0.9;
         ctx.save(); ctx.translate(p.x, p.y); ctx.rotate(p.rot);
         ctx.globalAlpha *= Math.min(1, p.life / 3);
         ctx.fillStyle = p.shade ? '#1b1b1e' : '#3a3b41';
@@ -4092,9 +4255,7 @@
         ctx.fillStyle = p.kind === 'gravel' ? 'rgba(232,220,190,' + (0.22 * t).toFixed(3) + ')' : 'rgba(140,150,96,' + (0.2 * t).toFixed(3) + ')';
         ctx.beginPath(); ctx.arc(p.x, p.y, p.r + (1 - t) * 1.5 * gr, 0, TAU); ctx.fill();
       }
-      keep.push(p);
     }
-    this.parts = keep;
   };
 
   // ------------------------------------------------------------- HUD

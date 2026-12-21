@@ -52,8 +52,8 @@
   // places to gain for bronze, silver, gold (from the AI driving your car: the Expert AI gains 2 places from a Medium
   // pack about half the time, 4 one time in ten)
   F1.DAILY_CLIMB = { medium: [1, 3, 5], hard: [1, 2, 4] };
-  /* From 1 December 2026 (version 18): the faster AI; the medal times measured with it (DAILY_REF; the days before
-     use DAILY_REF17), Short race to win against Hard, Climb the field against Hard or Expert (the day decides), and
+  /* From 1 December 2026 (version 18): the faster AI; the medal times measured with it (DAILY_REF; version 34: the
+     older times for the days before are gone - those days can't be played any more), Short race to win against Hard, Climb the field against Hard or Expert (the day decides), and
      these Climb the field targets. (From the AI driving your car at Expert pace, 72 runs on 12 tracks: against Hard it gains
      at least 1 place 76% of the time, 2 49%, 4 14%; against Expert, 1 44%, 2 22%, 3 8%.) */
   F1.DAILY_V18 = 334;                                     // (F1.dailyNum('2026-12-01'))
@@ -91,7 +91,7 @@
     if (!ids.length) return null;
     const type = deal(F1.DAILY_TYPE_IDS, n, 101), track = deal(ids, n, 202);
     const v18 = n >= F1.DAILY_V18;
-    const r = F1.rng(((n + 7) * 2654435761) >>> 0), TY = TYPES[type], ref = ((!v18 && F1.DAILY_REF17) || F1.DAILY_REF)[track];
+    const r = F1.rng(((n + 7) * 2654435761) >>> 0), TY = TYPES[type], ref = F1.DAILY_REF[track];
     const wetChance = { lap: 0, sector: 0.25, sectors2: 0.25, climb: 0.2, pitexit: 0.2, race: 0.25, defend: 0.25, trap: 0, wetlap: 1 }[type];
     const ch = { key: k, n: n, type: type, name: TY.name, better: TY.better, what: TY.what, track: track, sector: Math.floor(r() * 3),
       wet: r() < wetChance, laps: 0, cars: 1, grid: 1, level: null, medals: null, seed: (n * 48271 + 11) >>> 0 };

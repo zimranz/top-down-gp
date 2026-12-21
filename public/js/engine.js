@@ -138,5 +138,6 @@
   ES.ready = load('js/vendor/pixi.min.js')
     .then(function () { return load('js/vendor/pixi-unsafe-eval.min.js'); })
     .then(function () { return load('js/engine-pixi.js'); })
+    .then(function () { return load('js/engine-live.js'); })      // (version 34, stage 3: what moves)
     .catch(function (e) { ES.failed = String(e && e.message || e); ES.pixi = false; });
 })();

@@ -33,12 +33,9 @@
         if (raw) Object.assign(this.data, JSON.parse(raw));
       } catch (e) { /* storage unavailable: keep defaults */ }
       tidySettings(this.data);
-      // (settings from before version 27: the ones you had changed count as changed long ago, the others as never)
-      if (!this.data.sat || typeof this.data.sat !== 'object' || Array.isArray(this.data.sat)) {
-        const sat = {}, s = this.synced(), def = tidySettings(BASE_SETTINGS());
-        Object.keys(s).forEach(function (k) { if (JSON.stringify(s[k]) !== JSON.stringify(def[k])) sat[k] = 1; });
-        this.data.sat = sat;
-      }
+      // (when each setting was last changed here: none yet - version 34: settings from before version 27 are no longer
+      //  given a date of their own)
+      if (!this.data.sat || typeof this.data.sat !== 'object' || Array.isArray(this.data.sat)) this.data.sat = {};
       this.snap = snapOf(this.synced());
     },
     save: function () {

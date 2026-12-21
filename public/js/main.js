@@ -3715,7 +3715,10 @@
      player just starts). The lines are this version's main changes. */
   // (version 32: none - nothing new for players to see; the card isn't shown)
   const WHATS_NEW = [
-    '<b>Tracks:</b> fixed patches of bare ground in the grass on some tracks'
+    '<b>Abu Dhabi:</b> now a night race, as in real life',
+    '<b>Interlagos and Red Bull Ring:</b> thinner air up in the hills, as in real life - lap times there start again',
+    '<b>Walls:</b> the barriers you see are the walls you hit - no more invisible walls',
+    '<b>Engineer:</b> the thin-air message names the right track'
   ];
   function whatsNew() {
     const KEY = 'topdowngp.seenVersion';
@@ -3777,55 +3780,8 @@
   clickOutside($('welcome'), function (t) { return t === $('welcome'); }, closeWelcome);
   window.addEventListener('keydown', function (e) { if (e.key === 'Escape' && !$('welcome').classList.contains('hidden')) { e.preventDefault(); closeWelcome(); } });
 
-  // version 18: the one-time check of your saved laps for the track limits rule (a few seconds after the game opens);
-  // version 19: then, once, the laps it put aside are checked again with the gentler rule, and those that pass come back;
-  // version 22: then, once, your best laps with a replay are checked with the stricter rule (backup.js Check22)
-  setTimeout(function () {
-    window.LapCheck18.run(function (r) {
-      if (r) {
-        window.PB.load();
-        if (window.TTBoard) window.TTBoard.data = null;
-        const n = r.cut + r.noReplay + r.ttOut;
-        if (n) toast('Your saved laps were checked for the track limits rule: ' + n + (n === 1 ? ' lap was' : ' laps were') + ' taken out');
-      }
-      window.LapBack19.run(function (back) {
-        if (back) {
-          window.PB.load();
-          if (window.TTBoard) window.TTBoard.data = null;
-          toast('Track limits are gentler now: ' + back + (back === 1 ? ' of your laps is' : ' of your laps are') + ' back');
-        }
-        window.LapCheck22.run(function (r22) {
-          const cut = r22 ? r22.cut + (r22.tt || 0) : 0;
-          // version 22.1: then, once, the older time trial laps on those tracks (22.0 left them)
-          window.LapCheckTT.run(function (tt) {
-            // version 24: then, once, every lap without a replay that passed, from before 22.0 (only checked laps stay)
-            window.LapCheck24.run(function (r24) {
-              const n = cut + (tt || 0) + (r24 ? r24.out : 0), changed = n || (r24 && r24.rebuilt);
-              if (changed) {
-                window.PB.load();
-                if (window.TTBoard) window.TTBoard.data = null;
-              }
-              if (n) toast('Your saved laps were checked for the track limits: ' + n + (n === 1 ? ' lap was' : ' laps were') + ' taken out, as ' +
-                (n === 1 ? 'it' : 'they') + ' broke the rule or had no replay to check ' + (n === 1 ? 'it' : 'them') + ' with', 6000);
-              // version 27: then, once, best laps with a tow (slipstream) - your best lap is your own speed now
-              window.LapCheck27.run(function (r27) {
-                const t = r27 ? r27.out : 0, changed27 = changed || t > 0;
-                if (t) {
-                  window.PB.load();
-                  if (window.TTBoard) window.TTBoard.data = null;
-                  setTimeout(function () {
-                    toast('A lap with a tow (slipstream) no longer counts as your best lap: ' + t + (t === 1 ? ' of your best laps was' : ' of your best laps were') + ' taken out', 6000);
-                  }, n ? 6500 : 0);
-                }
-                if (changed27 && window.Cloud && window.Cloud.on()) window.Cloud.sync('check');      // (off the leaderboards, and on your other devices)
-                if (r || back || changed27) window.Account.pushStats(true);
-              });
-            });
-          });
-        });
-      });
-    });
-  }, 4000);
+  // (versions 18 to 27: one-time checks of your saved laps here, from backup.js - gone in version 34, with the laps they
+  //  put aside; cloud.js cleans up once)
   if (params.get('room')) openOnline(params.get('room').toUpperCase().slice(0, 4));
   requestAnimationFrame(frame);
   /* (version 28) Every track's outline for the track pictures, made in the quiet moments after the game opens: the

@@ -7,9 +7,8 @@
    each device on its own and added together where they are shown, so nothing counts twice.
    When: as the game opens (signed in), right after signing in, after each session, and when the page is put away.
    The merging is done here; the server only keeps the parts (accounts.js, /api/save).
-   Version 22: the laps put aside by the stricter track limits check (backup.js Check22) are listed (rej: { track:
-   [lap times in ms] }); the list goes with the save, and a lap on it never comes back from another device: any copy of
-   it here is put aside too, and it comes off the time trial leaderboards.
+   (Versions 22 to 33: the laps put aside by the old track limits checks were listed and went with the save - gone in
+   version 34, with the checks.)
    Version 27: everything that is yours goes with your account too - Career mode, the championship in progress, the
    online season you host and a friend's season you race in (each kept whole), and your settings (all but graphics,
    sound volumes and the full-screen and turn-your-phone notices, which stay on each device). Of two copies of a whole
@@ -29,7 +28,6 @@
   const DEV = 'topdowngp.device';            // this device's own name for its career (random)
   const OTHER = 'topdowngp.cloud';           // the other devices' careers and race starts, as the server last had them
   const SENT = 'topdowngp.cloudSent';        // what this device last saw on the server (a fingerprint of each part)
-  const REJ = 'topdowngp.rejected';          // (version 22) the laps put aside by the stricter track limits check
   const OWNER = 'topdowngp.owner';           // (version 27) { code, name }: whose progress this browser holds
   const TTUP = 'topdowngp.ttUp';             // (version 27) { who, laps: { track: ms } }: best time trial laps sent to the boards
   const SWITCHED = 'topdowngp.switched';     // (version 27) another player's progress was set aside at the last sign-in: said once
@@ -37,6 +35,46 @@
   const get = function (k) { try { return LS.getItem(k); } catch (e) { return null; } };
   const put = function (k, v) { try { if (v === null) LS.removeItem(k); else LS.setItem(k, v); return true; } catch (e) { return false; } };
   const parse = function (s) { try { const o = JSON.parse(s); return o && typeof o === 'object' ? o : null; } catch (e) { return null; } };
+
+  /* Version 34. What a copy of a player's progress (bag: { storage key: text }) keeps from before 34: not the lap times
+     at the tracks that started again (F1.LAPS_RESET - their air got thinner), and not the laps the old track limits
+     checks put aside (that list is gone, with the checks). */
+  const OLD_KEYS = ['topdowngp.aside', 'topdowngp.rejected', 'topdowngp.v18clean', 'topdowngp.v19back', 'topdowngp.v22check',
+    'topdowngp.v22tt', 'topdowngp.v24check', 'topdowngp.v27check'];
+  function clean34(bag) {
+    const R = F1.LAPS_RESET.tracks;
+    OLD_KEYS.forEach(function (k) { delete bag[k]; });
+    R.forEach(function (id) { delete bag['topdowngp.ghost.' + id]; });
+    ['topdowngp.pb', 'topdowngp.tt'].forEach(function (k) {
+      const o = parse(bag[k]);
+      if (o && !Array.isArray(o)) { R.forEach(function (id) { delete o[id]; }); bag[k] = JSON.stringify(o); }
+    });
+    return bag;
+  }
+  /* Once on each device, as the game opens (before anything is synced): this device's own copy cleaned the same way,
+     and the record of what went to the boards and the server, so the cleaned parts go again. A device that never ran
+     even the first of the old checks (it last opened the game before version 18) keeps none of its laps: they were
+     never checked, and the checks are gone. */
+  const DONE34 = 'topdowngp.v34laps';
+  (function () {
+    if (get(DONE34)) return;
+    try {
+      const bag = {}, keys = [];
+      for (let i = 0; i < LS.length; i++) { const k = LS.key(i); if (k) keys.push(k); }
+      const checked = ['topdowngp.v18clean', 'topdowngp.v19back', 'topdowngp.v22check', 'topdowngp.v24check', 'topdowngp.v27check'].some(function (k) { return keys.indexOf(k) >= 0; });
+      keys.forEach(function (k) { if (k === 'topdowngp.pb' || k === 'topdowngp.tt' || k.indexOf('topdowngp.ghost.') === 0 || OLD_KEYS.indexOf(k) >= 0) bag[k] = get(k); });
+      if (!checked) Object.keys(bag).forEach(function (k) { if (k === 'topdowngp.pb' || k === 'topdowngp.tt' || k.indexOf('topdowngp.ghost.') === 0) bag[k] = k.indexOf('ghost') > 0 ? null : '{}'; });
+      clean34(bag);
+      keys.forEach(function (k) { if ((k === 'topdowngp.pb' || k === 'topdowngp.tt' || k.indexOf('topdowngp.ghost.') === 0 || OLD_KEYS.indexOf(k) >= 0) && (bag[k] === undefined || bag[k] === null)) put(k, null); });
+      Object.keys(bag).forEach(function (k) { if (typeof bag[k] === 'string') put(k, bag[k]); });
+      const up = parse(get('topdowngp.ttUp'));
+      if (up && up.laps) { F1.LAPS_RESET.tracks.forEach(function (id) { delete up.laps[id]; }); put('topdowngp.ttUp', JSON.stringify(up)); }
+      const sent = parse(get('topdowngp.cloudSent'));
+      if (sent) { delete sent.pb; delete sent.tt; delete sent.rej; put('topdowngp.cloudSent', JSON.stringify(sent)); }
+    } catch (e) { /* (left as it is) */ }
+    put(DONE34, String(Date.now()));
+    if (window.PB) window.PB.load();                // (util.js read the best laps already)
+  })();
   /* A short fingerprint of a text (to see what changed). */
   function print(s) {
     s = String(s || '');
@@ -102,33 +140,6 @@
     return JSON.stringify(x === undefined ? null : x);
   }
   const same = function (x, y) { return canon(x) === canon(y); };
-  // version 22: the laps put aside (rej), both copies together; is the lap of t seconds on a track one of them?
-  function mergeRej(a, b) {
-    const out = {};
-    [a, b].forEach(function (o) {
-      Object.keys(o || {}).forEach(function (id) {
-        if (!F1.TRACK_DEFS[id] || !Array.isArray(o[id])) return;
-        o[id].forEach(function (ms) {
-          if (!(Number.isInteger(ms) && ms > 0)) return;
-          const l = out[id] || (out[id] = []);
-          if (l.indexOf(ms) < 0) l.push(ms);
-        });
-      });
-    });
-    Object.keys(out).forEach(function (id) { out[id].sort(function (p, q) { return p - q; }); if (out[id].length > 50) out[id] = out[id].slice(-50); });
-    return out;
-  }
-  const isRej = function (rej, id, t) { return !!(rej[id] && t > 0 && rej[id].indexOf(Math.round(t * 1000)) >= 0); };
-  function dropRej(o, rej, list) {
-    const out = {};
-    Object.keys(o || {}).forEach(function (id) {
-      if (!list) { if (!(o[id] && isRej(rej, id, o[id].t))) out[id] = o[id]; return; }
-      if (!Array.isArray(o[id])) return;
-      const l = o[id].filter(function (x) { return !(x && isRej(rej, id, x.t)); });
-      if (l.length) out[id] = l;
-    });
-    return out;
-  }
 
   // ---- version 27: the parts kept whole
   /* race: a career or a championship (compared by the races done); time: an online season (the one played last). */
@@ -178,7 +189,7 @@
 
   // ---- version 27: one player's progress in this browser at a time
   /* What in this browser is one player's own: set aside when another account signs in. */
-  const MINE = ['topdowngp.pb', 'topdowngp.tt', 'topdowngp.ach', 'topdowngp.achSeen', 'topdowngp.rejected', 'topdowngp.aside',
+  const MINE = ['topdowngp.pb', 'topdowngp.tt', 'topdowngp.ach', 'topdowngp.achSeen',
     'topdowngp.career', 'topdowngp.careerSeen', 'topdowngp.starts', 'topdowngp.cmode', 'topdowngp.champ', 'topdowngp.onlineSeason',
     'topdowngp.joinedSeason', 'topdowngp.daily', 'topdowngp.last', 'topdowngp.paceLast'];
   const mine = function (k) { return MINE.indexOf(k) >= 0 || k.indexOf('topdowngp.ghost.') === 0; };
@@ -231,6 +242,7 @@
     return asidePut({ code: old.code, name: old.name || '', at: Date.now(), keys: bag, settings: set }).then(function (kept) {
       return asideTake(me.code).then(function (back) {
         keys.forEach(function (k) { put(k, null); });
+        if (back && !(back.at > (Number(get(DONE34)) || 0))) clean34(back.keys);          // (version 34: set aside before it)
         if (back) Object.keys(back.keys).forEach(function (k) { if (mine(k) && typeof back.keys[k] === 'string') put(k, back.keys[k]); });
         if (S && S.reset) S.reset(back && back.settings && back.settings.s ? back.settings : null);
         put(SENT, null); put(OTHER, null); put(TTUP, null);
@@ -287,11 +299,10 @@
       const self = this, A = window.Account;
       this.busy = A.api('GET', '/save').then(function (j) {
         const cloud = j && j.keys && typeof j.keys === 'object' ? j.keys : {}, gt = j && j.ghosts && typeof j.ghosts === 'object' ? j.ghosts : {};
-        // ghosts: only the quicker ones are fetched (the server says each one's lap time), never a lap put aside
-        const rej = mergeRej(parse(get(REJ)), parse(cloud.rej));
+        // ghosts: only the quicker ones are fetched (the server says each one's lap time)
         const want = Object.keys(gt).filter(function (id) {
           const g = parse(get('topdowngp.ghost.' + id));
-          return F1.TRACK_DEFS[id] && gt[id] > 0 && !isRej(rej, id, gt[id]) && !(g && g.t > 0 && g.t <= gt[id]);
+          return F1.TRACK_DEFS[id] && gt[id] > 0 && !(g && g.t > 0 && g.t <= gt[id]);
         });
         const fetch = want.length ? A.api('GET', '/save?ghost=' + want.join(',')) : Promise.resolve({ keys: {} });
         return fetch.then(function (g) { Object.assign(cloud, (g && g.keys) || {}); return self.merge(cloud, gt, why); });
@@ -302,18 +313,6 @@
           Object.keys(up).forEach(function (k) { sent[k] = print(up[k]); });
           put(SENT, JSON.stringify(sent));
         });
-      }).then(function () {
-        // version 22: the laps put aside come off the time trial leaderboards (once a visit, and again if the list
-        // grows); your next best time trial lap on those tracks goes up instead
-        const rej = parse(get(REJ)) || {}, fp = A.token + '|' + print(JSON.stringify(rej));
-        if (!Object.keys(rej).length || self.offSent === fp) return null;
-        return A.api('POST', '/tt/withdraw', { laps: rej }).then(function (w) {
-          self.offSent = fp;
-          ((w && w.tracks) || []).forEach(function (id) {
-            const b = window.TTBoard && F1.TRACK_DEFS[id] ? window.TTBoard.list(id)[0] : null;
-            if (b && A.ttLap) A.ttLap(id, b.t, F1.seatOf(b.d));
-          });
-        }, function () { /* (tried again with the next save) */ });
       }).then(function () {
         // version 27: your best time trial lap on every track, onto the boards (as the game opens and as you sign in)
         if (why === 'start' || why === 'signin') return self.sendTT();
@@ -341,11 +340,11 @@
       const A = window.Account, who = A && A.me && A.me.code;
       if (!who || !window.TTBoard) return Promise.resolve();
       const was = parse(get(TTUP)), sent = was && was.who === who && was.laps && typeof was.laps === 'object' ? was.laps : {};
-      const rej = parse(get(REJ)) || {}, laps = {};
+      const laps = {};
       let n = 0;
       Object.keys(F1.TRACK_DEFS).forEach(function (id) {
         const b = window.TTBoard.list(id)[0];
-        if (!b || !(b.t > 0) || isRej(rej, id, b.t) || !F1.ttPlausible(id, b.t)) return;
+        if (!b || !(b.t > 0) || !F1.ttPlausible(id, b.t)) return;
         if (sent[id] && sent[id] <= Math.round(b.t * 1000)) return;
         laps[id] = { t: b.t, d: F1.seatOf(b.d) }; n++;
       });
@@ -359,42 +358,22 @@
     merge: function (cloud, gt, why) {
       const self = this, up = {}, dev = device(), sent = parse(get(SENT)) || {};
       let brought = 0;
-      // version 22: the laps put aside on any device - a copy of one here is put aside too (backup.js), and none comes
-      // back from the server
-      const rejL = parse(get(REJ)) || {}, rejC = parse(cloud.rej) || {}, rej = mergeRej(rejL, rejC);
-      if (!same(rej, mergeRej(rejL, {}))) put(REJ, JSON.stringify(rej));
-      // (only the laps on the list that are here: each track's ghost read once)
-      if (window.LapCheck22) {
-        const pbH = parse(get('topdowngp.pb')) || {}, ttH = parse(get('topdowngp.tt')) || {};
-        Object.keys(rej).forEach(function (id) {
-          const g = parse(get('topdowngp.ghost.' + id)), here = [];
-          [g, pbH[id]].concat(Array.isArray(ttH[id]) ? ttH[id] : []).forEach(function (x) {
-            if (x && x.t > 0 && isRej(rej, id, x.t)) { const ms = Math.round(x.t * 1000); if (here.indexOf(ms) < 0) here.push(ms); }
-          });
-          here.forEach(function (ms) { if (window.LapCheck22.putAside(id, ms)) brought++; });
-        });
-      }
-      if (!same(rej, mergeRej(rejC, {}))) up.rej = JSON.stringify(rej);
       // best laps: the quicker on each track
-      const pbL = parse(get('topdowngp.pb')) || {}, pbCraw = parse(cloud.pb) || {}, pbC = dropRej(pbCraw, rej);
-      const pb = mergePB(pbL, pbC);
-      // (version 24: the tracks where a lap came in from another device - checked below)
-      const inc = {};
-      Object.keys(pb).forEach(function (id) { if (pb[id] && (!pbL[id] || pb[id].t !== pbL[id].t)) inc[id] = 1; });
+      const pbL = parse(get('topdowngp.pb')) || {}, pbCraw = parse(cloud.pb) || {};
+      const pb = mergePB(pbL, pbCraw);
       if (!same(pb, pbL)) { put('topdowngp.pb', JSON.stringify(pb)); brought++; if (window.PB) window.PB.load(); }
       if (!same(pb, pbCraw)) up.pb = JSON.stringify(pb);
       // ghosts: the quicker lap on each track (gt: the lap time of each ghost on the server)
       Object.keys(F1.TRACK_DEFS).forEach(function (id) {
         const k = 'topdowngp.ghost.' + id, ck = 'ghost.' + id;
-        const gL = parse(get(k)), gC = parse(cloud[ck]), tC = gt[id] > 0 && !isRej(rej, id, gt[id]) ? gt[id] : null;
-        const okL = gL && gL.t > 0 && Array.isArray(gL.p), okC = gC && gC.t > 0 && Array.isArray(gC.p) && !isRej(rej, id, gC.t);
-        if (okC && (!okL || gC.t < gL.t)) { if (put(k, cloud[ck])) { brought++; inc[id] = 1; } }
-        else if (okL && (tC === null || gL.t < tC)) up[ck] = get(k);      // (and in place of a lap put aside)
+        const gL = parse(get(k)), gC = parse(cloud[ck]), tC = gt[id] > 0 ? gt[id] : null;
+        const okL = gL && gL.t > 0 && Array.isArray(gL.p), okC = gC && gC.t > 0 && Array.isArray(gC.p);
+        if (okC && (!okL || gC.t < gL.t)) { if (put(k, cloud[ck])) brought++; }
+        else if (okL && (tC === null || gL.t < tC)) up[ck] = get(k);
       });
       // time trial: the 10 quickest laps on each track
-      const ttL = parse(get('topdowngp.tt')) || {}, ttCraw = parse(cloud.tt) || {}, ttC = dropRej(ttCraw, rej, true);
-      const tt = mergeTT(ttL, ttC);
-      Object.keys(tt).forEach(function (id) { if (!same(tt[id], ttL[id] || [])) inc[id] = 1; });
+      const ttL = parse(get('topdowngp.tt')) || {}, ttCraw = parse(cloud.tt) || {};
+      const tt = mergeTT(ttL, ttCraw);
       if (!same(tt, mergeTT(ttL, {}))) { put('topdowngp.tt', JSON.stringify(tt)); brought++; if (window.TTBoard) window.TTBoard.data = null; }
       if (!same(tt, mergeTT(ttCraw, {}))) up.tt = JSON.stringify(tt);
       // achievements: the earliest date of each
@@ -462,18 +441,6 @@
         const txt = canon({ s: s2, t: t2 });
         if (cloud.settings !== txt) up.settings = txt;
       }
-      // version 24: laps that came in from another device get the same check as your own (backup.js Check24) - only
-      // checked laps stay; one put aside here goes on the list, and the next sync takes it off the server and the
-      // leaderboards. (Version 27: and the slipstream check, Check27.)
-      let n = 0;
-      [window.LapCheck24, window.LapCheck27].forEach(function (chk) {
-        if (!chk || !chk.done()) return;
-        Object.keys(inc).forEach(function (id) {
-          if (!F1.TRACK_DEFS[id]) return;
-          try { const r = chk.track(id); n += r.out + r.rebuilt; } catch (e) { /* (a broken entry: left as it is) */ }
-        });
-      });
-      if (n) { self.again = true; if (window.PB) window.PB.load(); if (window.TTBoard) window.TTBoard.data = null; }
       // (parts already sent unchanged since: not again)
       Object.keys(up).forEach(function (k) { if (sent[k] === print(up[k]) && cloud[k] === up[k]) delete up[k]; });
       // (version 27: the copies of the whole parts both sides now have)

@@ -26,7 +26,7 @@
   // ------------------------------------------------------------- talking to the server
   Account.api = function (m, p, b) { return api(m, p, b); };          // (cloud save: cloud.js)
   function api(method, path, body) {
-    const h = { 'content-type': 'application/json' };
+    const h = { 'content-type': 'application/json', 'x-tdgp-v': F1.VERSION };      // (version 34: the server knows an older page)
     if (Account.token) h.authorization = 'Bearer ' + Account.token;
     return fetch('/api' + path, { method: method, headers: h, body: body ? JSON.stringify(body) : undefined }).then(function (r) {
       return r.json().catch(function () { return {}; }).then(function (j) {

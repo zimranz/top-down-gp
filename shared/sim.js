@@ -214,28 +214,50 @@
     }
   }
 
-  function wallCollide(c, T) {
+  // (version 34) a corner pushed out of a wall: (nx, ny) away from it, pen how far in
+  function wallHit(c, k, px, py, nx, ny, pen) {
+    const j = F1.contactImpulse(c, null, px, py, nx, ny, 0.25, 0.45, false);
+    c.x += nx * pen; c.y += ny * pen;
+    if (j > c.wallHit) c.wallHit = j;
+    if (k < 2) {                                // (the front of the car: damage - version 25: the corners that touched,
+      c.hitSide = (c.hitSide || 0) | (k === 0 ? 1 : 2);   // their sides: square on, both - whichever took the hit's speed)
+      if (F1.lastVn > (c.hitFront || 0)) { c.hitFront = F1.lastVn; c.hitSrc = -1; }
+    }
+  }
+  const BX = {};
+  function wallCollide(c, T, dt) {
     pitWallCollide(c, T);
+    // (version 34: the walls are the drawn barriers themselves - no corner beyond one, seen from the car's middle; a
+    //  car whose middle is closer to the track than the nearest barrier, less its size, touches none. Along the pit
+    //  lane on its side - the garages - and on the bridge's deck - its sides -, and beyond every run-off's reach
+    //  (through a gap between barriers), the walls are as before: so far from the centre line)
     const wallHere = F1.wallAt(T, c.seg, c.d);
-    if (c.dist < Math.min(wallHere, T.wallN[c.seg], T.wallP[c.seg]) - 3.2) return;
+    if (c.dist < Math.min(wallHere, T.wallN[c.seg], T.wallP[c.seg], T.wallNear ? T.wallNear[c.seg] : Infinity) - 3.2) return;
+    const deck = T.deck && T.deck[c.seg];
+    // (the car's middle never passes a barrier either: from where it was before this step's move)
+    if (T.barCross && !deck && dt > 0) {
+      const h = T.barCross(c.x - c.vx * dt, c.y - c.vy * dt, c.x, c.y, BX);
+      if (h && h.pen > 0) wallHit(c, 2, c.x, c.y, h.nx, h.ny, h.pen + 0.02);
+    }
     const ca = Math.cos(c.a), sa = Math.sin(c.a);
-    for (let k = 0; k < 4; k++) {
-      const fx = k < 2 ? 1 : -1, fy = (k & 1) ? 1 : -1;
-      const px = c.x + ca * CAR.HL * fx - sa * CAR.HW * fy;
-      const py = c.y + sa * CAR.HL * fx + ca * CAR.HW * fy;
-      F1.queryTrack(T, px, py, c.seg, Q2);
-      const w = F1.wallAt(T, Q2.idx, Q2.d);
-      if (Q2.dist > w && Q2.dist > 1e-6) {
-        const pen = Q2.dist - w;
-        const nx = (Q2.cx - px) / Q2.dist, ny = (Q2.cy - py) / Q2.dist;
-        const j = F1.contactImpulse(c, null, px, py, nx, ny, 0.25, 0.45, false);
-        c.x += nx * pen; c.y += ny * pen;
-        if (j > c.wallHit) c.wallHit = j;
-        if (k < 2) {                                // (the front of the car: damage - version 25: the corners that touched,
-          c.hitSide = (c.hitSide || 0) | (k === 0 ? 1 : 2);   // their sides: square on, both - whichever took the hit's speed)
-          if (F1.lastVn > (c.hitFront || 0)) { c.hitFront = F1.lastVn; c.hitSrc = -1; }
+    // (a second look when a corner was pushed: in a run-off pocket's corner, out of one barrier can be into the other)
+    for (let pass = 0; pass < 2; pass++) {
+      let pushed = false;
+      for (let k = 0; k < 4; k++) {
+        const fx = k < 2 ? 1 : -1, fy = (k & 1) ? 1 : -1;
+        const px = c.x + ca * CAR.HL * fx - sa * CAR.HW * fy;
+        const py = c.y + sa * CAR.HL * fx + ca * CAR.HW * fy;
+        F1.queryTrack(T, px, py, c.seg, Q2);
+        let w;
+        if (!T.barCross || deck || T.deck[Q2.idx] || (T.pit && T.wallPit[Q2.idx] > 0 && (Q2.d > 0 ? 1 : -1) === T.pit.side)) w = F1.wallAt(T, Q2.idx, Q2.d);
+        else {
+          const h = T.barCross(c.x, c.y, px, py, BX);
+          if (h && h.pen > 0) { wallHit(c, k, px, py, h.nx, h.ny, h.pen); pushed = true; continue; }
+          w = T.wallCap;
         }
+        if (Q2.dist > w && Q2.dist > 1e-6) { wallHit(c, k, px, py, (Q2.cx - px) / Q2.dist, (Q2.cy - py) / Q2.dist, Q2.dist - w); pushed = true; }
       }
+      if (!pushed || !T.barCross) break;
     }
   }
 
@@ -276,7 +298,7 @@
       c.delta = clamp(inp.steer || 0, -1, 1) * P.STEER_MAX * 0.6;
       c.load = 0; c.lockFx = false;
       c.x += c.vx * dt; c.y += c.vy * dt;
-      wallCollide(c, T);
+      wallCollide(c, T, dt);
       if (c.air <= 0) { c.air = 0; c.landed = true; c.vx *= 0.985; c.vy *= 0.985; }      // (the landing costs a little speed)
       return;
     }
@@ -405,7 +427,7 @@
     }
     c.x += c.vx * dt;
     c.y += c.vy * dt;
-    wallCollide(c, T);
+    wallCollide(c, T, dt);
   };
 
   function scrub(c) {

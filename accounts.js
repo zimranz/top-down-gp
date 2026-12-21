@@ -131,10 +131,16 @@ const SCHEMA = [
      driver TEXT NOT NULL DEFAULT '',
      updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
      PRIMARY KEY (track, user_id))`,
-  `CREATE INDEX IF NOT EXISTS tdgp_tt_track ON tdgp_tt (track, ms)`
+  `CREATE INDEX IF NOT EXISTS tdgp_tt_track ON tdgp_tt (track, ms)`,
+  // version 34: what has been done once to the stored data (one row each)
+  `CREATE TABLE IF NOT EXISTS tdgp_meta (
+     k TEXT PRIMARY KEY,
+     v TEXT,
+     updated_at TIMESTAMPTZ NOT NULL DEFAULT now())`
 ];
 /* Cloud save (version 20): the parts of a player's progress that are kept, and how big each may be. */
-// (version 22: rej - the lap times of laps put aside by the stricter track limits check, see public/js/cloud.js)
+// (version 22: rej - the lap times of laps put aside by the stricter track limits check; version 34: no more - still
+//  accepted from an older page, and not kept)
 // (version 27: cmode - Career mode, champ - the championship in progress, oseason / jseason - the online season you
 //  host and a friend's season you race in, settings - your settings but graphics and sound volumes; "null": none)
 const SAVE_KEY = /^(pb|tt|ach|rej|cmode|champ|oseason|jseason|settings|ghost\.[a-z0-9_]{2,32}|career@[a-z0-9]{12}|starts@[a-z0-9]{12})$/;
@@ -173,9 +179,50 @@ module.exports = function setupAccounts(app, express, F1, roomOf) {
       });
     });
   }
+  /* Version 34, once: the tracks whose air became thinner (F1.LAPS_RESET: Interlagos and the Red Bull Ring) start again
+     with no lap times - off the time trial boards, out of every cloud save (best laps, time trial laps, ghosts) and out
+     of what friends see; past daily results stay. The laps the old track limits checks put aside go too (rej). All of
+     it and the marker row in one go (a transaction): if something fails, nothing is changed and it is tried again at
+     the next start (and the accounts start anyway) - so it can never run twice, nor clear laps set since. */
+  function reset34() {
+    const R = F1.LAPS_RESET.tracks, ghosts = R.map(function (id) { return 'ghost.' + id; });
+    const steps = [
+      ['DELETE FROM tdgp_tt WHERE track = ANY($1::text[])', [R]],
+      ["DELETE FROM tdgp_saves WHERE k = ANY($1::text[]) OR k = 'rej'", [ghosts]],
+      ["UPDATE tdgp_users SET stats = jsonb_set(stats, '{pbs}', (stats->'pbs') - $1::text[]) WHERE jsonb_typeof(stats->'pbs') = 'object'", [R]]
+    ];
+    // (each player's best laps and time trial laps: read and written back here, the two tracks taken out - a part
+    //  that can't be read is left as it is)
+    const saves = function (c) {
+      return c.query("SELECT user_id, k, v FROM tdgp_saves WHERE k IN ('pb', 'tt')").then(function (r) {
+        return r.rows.reduce(function (p, x) {
+          let o = null;
+          try { o = JSON.parse(x.v); } catch (e) { o = null; }
+          if (!o || typeof o !== 'object' || Array.isArray(o) || !R.some(function (id) { return id in o; })) return p;
+          R.forEach(function (id) { delete o[id]; });
+          return p.then(function () { return c.query('UPDATE tdgp_saves SET v = $3 WHERE user_id = $1 AND k = $2', [x.user_id, x.k, JSON.stringify(o)]); });
+        }, Promise.resolve());
+      });
+    };
+    return A.pool.query("SELECT 1 FROM tdgp_meta WHERE k = 'laps34'").then(function (r) {
+      if (r.rows.length) return null;
+      return A.pool.connect().then(function (c) {
+        return c.query('BEGIN').then(function () {
+          return steps.reduce(function (p, st) { return p.then(function () { return c.query(st[0], st[1]); }); }, Promise.resolve());
+        }).then(function () { return saves(c); }).then(function () {
+          return c.query("INSERT INTO tdgp_meta (k, v) VALUES ('laps34', $1) ON CONFLICT (k) DO NOTHING", [R.join(',')]);
+        }).then(function () { return c.query('COMMIT'); }).then(function () {
+          c.release();
+          console.log('Accounts: version 34 - lap times at ' + R.join(', ') + ' and the laps put aside cleared');
+        }, function (e) {
+          return c.query('ROLLBACK').catch(function () {}).then(function () { c.release(); throw e; });
+        });
+      });
+    }).catch(function (e) { console.error('Accounts: the version 34 lap reset was not done (' + e.message + '); tried again at the next start'); });
+  }
   let readyWaits = [];
   function init() {
-    A.pool.query(SCHEMA.join(';\n')).then(tidyNames).then(function () {
+    A.pool.query(SCHEMA.join(';\n')).then(tidyNames).then(reset34).then(function () {
       A.ready = true;
       readyWaits.forEach(function (f) { f(true); }); readyWaits = [];
       console.log('Accounts: on (sign-in, daily board, friends)');
@@ -344,9 +391,13 @@ module.exports = function setupAccounts(app, express, F1, roomOf) {
     });
     return o;
   }
+  /* Version 34: a page from before 34 still open (it sends no version) must not bring back lap times at the tracks
+     that started again (F1.LAPS_RESET): its laps there are left out. */
+  const staleTracks = function (req) { return (parseFloat(req.get('x-tdgp-v')) || 0) >= 34 ? [] : F1.LAPS_RESET.tracks; };
   api.post('/stats', auth, function (req, res, next) {
     const st = cleanStats(req.body && req.body.stats);
     if (!st) return res.status(400).json({ error: 'No statistics' });
+    staleTracks(req).forEach(function (id) { delete st.pbs[id]; });
     q('UPDATE tdgp_users SET stats = $2 WHERE id = $1', [req.user.id, JSON.stringify(st)]).then(function () { res.json({ ok: true }); }).catch(next);
   });
 
@@ -454,6 +505,7 @@ module.exports = function setupAccounts(app, express, F1, roomOf) {
   api.post('/tt', auth, function (req, res, next) {
     const b = req.body || {}, track = String(b.track || '');
     if (!F1.TRACK_DEFS[track]) return res.status(400).json({ error: 'No such track' });
+    if (staleTracks(req).indexOf(track) >= 0) return ttBoard(track, req.user.id).then(function (x) { res.json(x); }).catch(next);
     ttKeep(req.user.id, track, Number(b.t), String(b.d || '')).then(function (ok) {
       if (!ok) return res.status(400).json({ error: 'That lap time could not be kept' });
       return ttBoard(track, req.user.id).then(function (x) { res.json(x); });
@@ -465,30 +517,14 @@ module.exports = function setupAccounts(app, express, F1, roomOf) {
   api.post('/tt/all', auth, function (req, res, next) {
     const laps = req.body && req.body.laps;
     if (!laps || typeof laps !== 'object' || Array.isArray(laps)) return res.status(400).json({ error: 'No laps' });
-    const ids = Object.keys(laps).filter(function (id) { return F1.TRACK_DEFS[id] && laps[id] && typeof laps[id] === 'object'; }).slice(0, 100);
+    const stale = staleTracks(req);
+    const ids = Object.keys(laps).filter(function (id) { return F1.TRACK_DEFS[id] && laps[id] && typeof laps[id] === 'object' && stale.indexOf(id) < 0; }).slice(0, 100);
     const kept = [];
     let p = Promise.resolve();
     ids.forEach(function (id) {
       p = p.then(function () { return ttKeep(req.user.id, id, Number(laps[id].t), String(laps[id].d || '')); }).then(function (ok) { if (ok) kept.push(id); });
     });
     p.then(function () { res.json({ ok: true, kept: kept }); }).catch(next);
-  });
-
-  /* Version 22: laps put aside by the stricter track limits check (in the game, public/js/backup.js) come off the
-     boards: your own entries with exactly those lap times are taken off (it can only take off your own times; your
-     next best is sent by the game). { laps: { track: [lap times in ms] } } -> { ok, tracks: [tracks taken off] } */
-  api.post('/tt/withdraw', auth, function (req, res, next) {
-    const laps = req.body && req.body.laps, tracks = [], times = [];
-    if (!laps || typeof laps !== 'object' || Array.isArray(laps)) return res.status(400).json({ error: 'Nothing to take off' });
-    Object.keys(laps).slice(0, 100).forEach(function (track) {
-      if (!F1.TRACK_DEFS[track] || !Array.isArray(laps[track])) return;
-      laps[track].slice(0, 50).forEach(function (ms) { if (Number.isInteger(ms) && ms > 0 && ms < 1e7) { tracks.push(track); times.push(ms); } });
-    });
-    if (!tracks.length) return res.json({ ok: true, tracks: [] });
-    q('DELETE FROM tdgp_tt t USING unnest($2::text[], $3::int[]) AS w(track, ms) WHERE t.user_id = $1 AND t.track = w.track AND t.ms = w.ms RETURNING t.track',
-      [req.user.id, tracks, times]).then(function (r) {
-      res.json({ ok: true, tracks: r.rows.map(function (x) { return x.track; }) });
-    }).catch(next);
   });
 
   // ---- friends
@@ -564,12 +600,19 @@ module.exports = function setupAccounts(app, express, F1, roomOf) {
   save.post('/', auth, function (req, res, next) {
     const b = req.body && req.body.keys;
     if (!b || typeof b !== 'object' || Array.isArray(b)) return res.status(400).json({ error: 'Nothing to save' });
-    const rows = [];
+    const rows = [], stale = staleTracks(req);
     for (const k of Object.keys(b)) {
-      const v = b[k];
+      let v = b[k];
       if (!SAVE_KEY.test(k) || typeof v !== 'string' || v.length > SAVE_ONE) return res.status(400).json({ error: 'That cannot be saved: ' + k.slice(0, 40) });
       let o = null;
       try { o = JSON.parse(v); } catch (e) { return res.status(400).json({ error: 'That cannot be saved: ' + k }); }
+      // (version 34: the list of laps put aside is no more - an older page's is not kept; nor its laps at the tracks
+      //  that started again)
+      if (k === 'rej' || (k.indexOf('ghost.') === 0 && stale.indexOf(k.slice(6)) >= 0)) continue;
+      if ((k === 'pb' || k === 'tt') && stale.length && o && typeof o === 'object' && !Array.isArray(o)) {
+        stale.forEach(function (id) { delete o[id]; });
+        v = JSON.stringify(o);
+      }
       // (a ghost: its lap time is kept beside it, so other devices can tell whether it is quicker without fetching it)
       const t = k.indexOf('ghost.') === 0 && o && isFinite(o.t) && o.t > 0 ? Number(o.t) : null;
       if (k.indexOf('ghost.') === 0 && t === null) return res.status(400).json({ error: 'That cannot be saved: ' + k });

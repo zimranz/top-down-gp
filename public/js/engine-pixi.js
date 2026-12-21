@@ -133,6 +133,9 @@
   R_.createLinearGradient = function (a, b, c, d) { return this.mc.createLinearGradient(a, b, c, d); };
   R_.createRadialGradient = function (a, b, c, d, e, f) { return this.mc.createRadialGradient(a, b, c, d, e, f); };
   R_.isPointInPath = function () { return false; };
+  // (version 34) a mark among the steps: where something drawn each picture goes among the layers (the dry line: just
+  // under what is painted on the track)
+  R_.mark = function (name) { this.ops.push({ k: 'mark', name: name, a: 1 }); };
 
   /* ---- 2. shapes into points (in metres, with every transform applied) ---- */
   function tx(m, x, y) { return [m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5]]; }
@@ -192,12 +195,44 @@
     const step = rr > tol ? 2 * Math.acos(Math.max(-1, 1 - tol / rr)) : Math.PI / 2;
     const n = Math.max(whole ? 8 : 1, Math.min(360, Math.ceil(Math.abs(sw) / Math.max(step, 0.005))));
     const cr = Math.cos(rot), sr = Math.sin(rot);
+    // (version 34: a whole circle that is a part on its own - nothing before it but the point where it starts, as
+    //  the trees' crowns are made - is marked, with its middle and size on the ground: see roundOf)
+    let round = false;
+    if (whole && rx === ry && rx > 0 && similar(m)) {
+      if (!S.has) round = true;
+      else if (S.sub && S.sub.p.length === 2) {
+        const ex = rx * Math.cos(a0), ey = ry * Math.sin(a0), px = x + ex * cr - ey * sr, py = y + ex * sr + ey * cr;
+        const qx = m[0] * px + m[2] * py + m[4], qy = m[1] * px + m[3] * py + m[5];
+        round = Math.abs(qx - S.sub.p[0]) <= 1e-6 * (1 + Math.abs(qx)) && Math.abs(qy - S.sub.p[1]) <= 1e-6 * (1 + Math.abs(qy));
+      }
+    }
     for (let s = 0; s <= n; s++) {
       const t = a0 + sw * s / n, ex = rx * Math.cos(t), ey = ry * Math.sin(t);
       const px = x + ex * cr - ey * sr, py = y + ex * sr + ey * cr;
       if (s === 0 && !S.has) start(S, out, px, py, m); else lineTo(S, out, px, py, m);
     }
+    if (round) {
+      // (its middle and size on the ground, its sides, and where its first corner is - an angle)
+      const ex = rx * Math.cos(a0), ey = ry * Math.sin(a0), px = x + ex * cr - ey * sr, py = y + ex * sr + ey * cr;
+      const mx = m[0] * x + m[2] * y + m[4], my = m[1] * x + m[3] * y + m[5];
+      S.sub.round = [mx, my, rx * scaleOf(m), n, Math.atan2(m[1] * px + m[3] * py + m[5] - my, m[0] * px + m[2] * py + m[4] - mx)];
+      S.sub.roundLen = S.sub.p.length;
+    }
   }
+  // a circle's points again - the same corners, the same way round as it was made (dir: 1 or -1)
+  function roundPoints(x, y, r, n, ph, dir) {
+    const p = new Array(2 * (n + 1));
+    for (let s = 0; s <= n; s++) { const t = ph + dir * 2 * Math.PI * s / n; p[2 * s] = x + r * Math.cos(t); p[2 * s + 1] = y + r * Math.sin(t); }
+    return p;
+  }
+  // (a transform that keeps a circle round: turned, moved, made bigger or smaller alike both ways, or mirrored)
+  function similar(m) {
+    const a = m[0], b = m[1], c = m[2], d = m[3], s = a * a + b * b;
+    return s > 0 && Math.abs(a * c + b * d) <= 1e-9 * s && Math.abs(c * c + d * d - s) <= 1e-9 * s;
+  }
+  // a part that is just one whole circle: [middle x, middle y, size, sides, first corner's angle] (metres), else null -
+  // anything added to the part after the circle (a line on from it) makes it another shape
+  function roundOf(sb) { return sb.round && sb.p.length === sb.roundLen ? sb.round : null; }
   function arcToS(S, out, m, x1, y1, x2, y2, r) {
     // a straight line, then the arc of radius r that touches both lines
     if (!S.has) { start(S, out, x1, y1, m); return; }
@@ -396,7 +431,22 @@
     this.dry = new Grow(Uint32Array, 512); this.wet = new Grow(Uint32Array, 512); this.meta = new Grow(Float32Array, 512);
     this.idxO = new Grow(Uint32Array, 1536); this.idxT = new Grow(Uint32Array, 256);
     this.blocks = []; this.lastO = -1;
+    // (version 34: the solid round shapes, drawn from one round shape: a block for each size of shape, all layers
+    //  together - the graphics chip keeps them in their layers)
+    this.rounds = null;
   }
+  // a solid round shape into the square: its middle, size, layer and colours, the sides it was made with (sides) and
+  // where its first corner is (ph, an angle), and the shape it is drawn from (N sides, as many or more: the extra
+  // corners all fall on its first one)
+  Cell.prototype.round = function (layer, N, sides, x, y, r, ph, dry, wet) {
+    const m = this.rounds || (this.rounds = new Map());
+    let b = m.get(N);
+    if (!b) { b = { N: N, f: new Grow(Float32Array, 320), c: new Grow(Uint32Array, 128), n: 0 }; m.set(N, b); }
+    b.f.room(5); b.c.room(2);
+    b.f.a[b.f.n++] = x; b.f.a[b.f.n++] = y; b.f.a[b.f.n++] = r; b.f.a[b.f.n++] = layer * 1024 + sides; b.f.a[b.f.n++] = ph;
+    b.c.a[b.c.n++] = dry; b.c.a[b.c.n++] = wet;
+    b.n++;
+  };
   Cell.prototype.list = function (opq, layer) {
     if (!opq) return this.idxT;
     if (layer !== this.lastO) { this.blocks.push(this.idxO.n); this.lastO = layer; }
@@ -467,6 +517,29 @@
     L.push('  finalColor = t * vColor;', '}');
     return L.join('\n');
   }
+
+  // (version 34) the solid round shapes - the trees' crowns: one round shape, each circle's corners worked out by the
+  // graphics chip for its own number of sides, size and place (the same colours, rain and layers as above)
+  const ROUND_VERT = [
+    'in float aK;', 'in vec4 aCircle;', 'in float aPhase;', 'in vec4 aDry;', 'in vec4 aWet;',
+    'out vec4 vColor;',
+    'uniform mat3 uProjectionMatrix;', 'uniform mat3 uWorldTransformMatrix;', 'uniform mat3 uTransformMatrix;',
+    'uniform float uWet;', 'uniform float uStep;', 'uniform vec4 uSheet;', 'uniform float uSheetLayer;',
+    'void main() {',
+    '  mat3 mvp = uProjectionMatrix * uWorldTransformMatrix * uTransformMatrix;',
+    '  float layer = floor(aCircle.w / 1024.0), n = aCircle.w - layer * 1024.0;',
+    '  vec2 corner = vec2(0.0);',                                   // (corner 0: the middle; then the edge, as the circle was made)
+    '  if (aK > 0.5) { float j = aK - 1.0; if (j > n - 0.5) j = 0.0; float a = aPhase + 6.283185307179586 * j / n; corner = vec2(cos(a), sin(a)); }',
+    '  vec4 c = mix(aDry, aWet, uWet);',
+    '  if (layer < uSheetLayer) c.rgb = mix(c.rgb, uSheet.rgb, uSheet.a * uWet);',
+    '  vColor = vec4(c.rgb * c.a, c.a);',
+    '  gl_Position = vec4((mvp * vec3(aCircle.xy + corner * aCircle.z, 1.0)).xy, 1.0 - (layer + 1.0) * uStep, 1.0);',
+    '  if (c.a <= 0.0) gl_Position = vec4(2.0, 2.0, 2.0, 1.0);',
+    '}'].join('\n');
+  const ROUND_FRAG = ['in vec4 vColor;', 'out vec4 finalColor;', 'void main() { finalColor = vColor; }'].join('\n');
+  // (the round shapes the circles are drawn from: the first with as many sides as the circle or more. A tree's
+  //  circles have 26 sides at most)
+  function baseFor(n) { return n <= 32 ? 32 : n <= 64 ? 64 : n <= 128 ? 128 : 360; }
 
   /* ---- 5b. what moves or changes on the ground each picture, over the static world: the night lamps' pools of light
      (added light, as a canvas's 'lighter'), and the flags in the wind - the same sums as render.js's drawFlags, done
@@ -554,14 +627,17 @@
     if (!this.ok || this.broken) return;
     try { this.app.renderer.resize(this.R.w, this.R.h, this.R.dpr); } catch (e) { this.fail('resize', e); }
   };
-  // a texture for a canvas or picture the drawing code made (smooth or in sharp pixels; repeating for a texture fill,
-  // otherwise not), kept per track
+  // a texture for a canvas or picture the drawing code made (repeating for a texture fill, otherwise not), kept per
+  // track. Version 34: always smooth, with smaller copies of itself (mipmaps) for when it is shown smaller than it is -
+  // without them its fine grain (the grass's speckles, the gravel, the crowds' dots) was picked afresh at each step of
+  // the movement and shimmered as the track went by (his "the surroundings have a little judder"). The stored tiles
+  // were painted once and then moved whole, so they never did; this is as steady, and as soft.
   E_.tex = function (memo, src, smooth, kind) {
     let per = memo.get(src);
     if (!per) { per = {}; memo.set(src, per); }
     const k = (smooth ? 's' : 'n') + (kind || 'r');
     if (!per[k]) {
-      const o = { resource: src, scaleMode: smooth ? 'linear' : 'nearest', addressMode: kind ? 'clamp-to-edge' : 'repeat', autoGenerateMipmaps: kind === 'mip' };
+      const o = { resource: src, scaleMode: 'linear', addressMode: kind && kind !== 'mip' ? 'clamp-to-edge' : kind === 'mip' ? 'clamp-to-edge' : 'repeat', autoGenerateMipmaps: true };
       const source = src instanceof HTMLImageElement ? new PX.ImageSource(o) : new PX.CanvasSource(o);
       per[k] = new PX.Texture({ source: source });
     }
@@ -605,6 +681,15 @@
     yield 0.08;
     ES.begin();
     try { R.paintTile(wet, G, T, x0, y0, x1, y1, true); } finally { ES.end(); }
+    // (version 34, stage 3) what the cars go under or over, drawn each picture today: the bridge's deck (the cars under
+    // it first) and the tunnels' roofs and Abu Dhabi's hotel bridge (over the cars) - recorded once, drawn by the engine
+    // between the cars
+    const ovB = G.bridge ? new Rec(mc) : null, ovO = G.over && G.over.length ? new Rec(mc) : null;
+    if (ovB || ovO) {
+      ES.begin();
+      try { if (ovB) R.drawBridge(ovB, G.bridge, T); if (ovO) R.drawOverhead(ovO, G, T); } catch (e) { this.stat.ovFail = String(e && e.message || e); } finally { ES.end(); }
+    }
+    out.ovB = ovB; out.ovO = ovO;
     this.stat.recordMs = Math.round(performance.now() - t0);
     out.dry = dry; out.wet = wet; out.box = [x0, y0, x1, y1]; out.G = G;
     yield 0.12;
@@ -624,10 +709,52 @@
     root.label = 'static ' + T.id;
     const cull = [];              // what is drawn only when in view: [object, x0, y0, x1, y1] (metres)
     const top = [];               // (for measuring: the points in each step)
-    const stat = { verts: 0, tris: 0, solidTris: 0, cells: 0, runs: 0, cut: 0, texts: 0, imgs: 0, clipped: 0, holes: 0, bytes: 0, mismatch: 0, slots: 0 };
+    const stat = { verts: 0, tris: 0, solidTris: 0, cells: 0, runs: 0, cut: 0, texts: 0, imgs: 0, clipped: 0, holes: 0, bytes: 0, mismatch: 0, slots: 0, rounds: 0, roundsBack: 0 };
     const uni = new PX.UniformGroup({ uWet: { value: 0, type: 'f32' }, uStep: { value: 0, type: 'f32' },
       uSheet: { value: new Float32Array([0, 0, 0, 0]), type: 'vec4<f32>' }, uSheetLayer: { value: -1, type: 'f32' } });
     const solidSet = new Set();   // (the solid layers' blocks - for measuring)
+    // (version 33: the blocks are kept on the graphics chip only - PixiJS keeps no copy of buffers made with a size
+    //  alone, written once now. At a wooded track a copy was 200 MB of the page's memory. When the graphics chip
+    //  resets they are lost, so the track's blocks are made again then)
+    const B = function (data, usage, fmt) {
+      const b = new PX.Buffer({ size: data.byteLength, usage: usage | PX.BufferUsage.COPY_DST, indexFormat: fmt });
+      gpu.write(b, data);
+      return b;
+    };
+    const VB = PX.BufferUsage.VERTEX;
+    // (version 34) the round shapes: one of each size for the track - the number of each corner (0 the middle, then
+    // the edge, in a fan) -, and a block for each square's circles drawn from it: each one's middle, size, layer and
+    // sides, and its colours
+    const bases = new Map();
+    let roundShader = null;
+    const rounds = function (b) {
+      const N = b.N;
+      let base = bases.get(N);
+      if (!base) {
+        const P = new Float32Array(N + 1), IX = new Uint16Array(3 * N);
+        for (let k = 0; k <= N; k++) P[k] = k;
+        for (let k = 0; k < N; k++) { IX[3 * k] = 0; IX[3 * k + 1] = k + 1; IX[3 * k + 2] = (k + 1) % N + 1; }
+        base = { pos: B(P, VB), idx: B(IX, PX.BufferUsage.INDEX, 'uint16') };
+        bases.set(N, base);
+        stat.bytes += P.byteLength + IX.byteLength;
+      }
+      if (!roundShader) roundShader = PX.Shader.from({ gl: { vertex: ROUND_VERT, fragment: ROUND_FRAG, name: 'rounds' }, resources: { ground: uni } });
+      const f = b.f.done(), col = b.c.done(), fb = B(f, VB), cb = B(new Uint8Array(col.buffer, col.byteOffset, col.byteLength), VB);
+      const geo = new PX.Geometry({
+        attributes: {
+          aK: { buffer: base.pos, format: 'float32' },
+          aCircle: { buffer: fb, format: 'float32x4', offset: 0, stride: 20, instance: true },
+          aPhase: { buffer: fb, format: 'float32', offset: 16, stride: 20, instance: true },
+          aDry: { buffer: cb, format: 'unorm8x4', offset: 0, stride: 8, instance: true },
+          aWet: { buffer: cb, format: 'unorm8x4', offset: 4, stride: 8, instance: true }
+        },
+        indexBuffer: base.idx, instanceCount: b.n });
+      const mesh = new PX.Mesh({ geometry: geo, shader: roundShader });
+      mesh.state = self.state;
+      solidSet.add(mesh);
+      stat.rounds += b.n; stat.bytes += f.byteLength + col.byteLength;
+      return mesh;
+    };
     // pair the dry and wet recordings: the same steps, the wet one with the darkening added (a 'screen' step)
     const pairs = [];
     let i = 0, j = 0;
@@ -641,6 +768,7 @@
     // (version 33: the recording let go as it is used - the prepared track and the lists of steps now, each layer's
     //  steps once made: a wooded track's recording is a few hundred MB while it lasts)
     const pal = G.pal;
+    const chunks = rc.G.chunks.map(function (ch) { return [ch.c0, ch.c1]; });     // (version 34: for the dry line's strands)
     rc.G = null; D.length = 0; W.length = 0;
     const step = 2 / (pairs.length + 2);
     uni.uniforms.uStep = step;
@@ -673,46 +801,44 @@
         let nc = 0;
         for (const c of run.cells.values()) {
           if (++nc % 6 === 0) yield pv;
-          if (!c.idxO.n && !c.idxT.n) continue;
-          const pos = c.pos.done(), uv = c.uv.done(), dr = c.dry.done(), we = c.wet.done(), me = c.meta.done();
-          // (version 33: the blocks are kept on the graphics chip only - PixiJS keeps no copy of buffers made with a
-          //  size alone, written once now. At a wooded track a copy was 200 MB of the page's memory. When the graphics
-          //  chip resets they are lost, so the track's blocks are made again then)
-          const B = function (data, usage, fmt) {
-            const b = new PX.Buffer({ size: data.byteLength, usage: usage | PX.BufferUsage.COPY_DST, indexFormat: fmt });
-            gpu.write(b, data);
-            return b;
-          };
-          const V = PX.BufferUsage.VERTEX;
-          const attrs = {
-            aPosition: { buffer: B(pos, V), format: 'float32x2' },
-            aUV: { buffer: B(uv, V), format: 'float32x2' },
-            aDry: { buffer: B(new Uint8Array(dr.buffer, dr.byteOffset, dr.byteLength), V), format: 'unorm8x4' },
-            aWet: { buffer: B(new Uint8Array(we.buffer, we.byteOffset, we.byteLength), V), format: 'unorm8x4' },
-            aMeta: { buffer: B(me, V), format: 'float32' }
-          };
+          if (!c.idxO.n && !c.idxT.n && !c.rounds) continue;
           const box = [c.cx * CELL, c.cy * CELL, (c.cx + 1) * CELL, (c.cy + 1) * CELL];
           // (version 33: each square's blocks a group of their own - shown or hidden as one as the view moves, without
           //  PixiJS going over all the others again, and moved with the view as one)
           const grp = new PX.Container({ isRenderGroup: true });
-          stat.verts += c.nv; stat.cells++;
-          stat.bytes += pos.byteLength + uv.byteLength + dr.byteLength + we.byteLength + me.byteLength;
-          for (const solid of [true, false]) {
-            const L = solid ? c.idxO : c.idxT;
-            if (!L.n) continue;
-            const ix32 = solid ? c.solid() : L.done(), idx = c.nv > 65535 ? ix32 : Uint16Array.from(ix32);
+          stat.cells++;
+          let attrs = null;
+          if (c.nv) {
+            const pos = c.pos.done(), uv = c.uv.done(), dr = c.dry.done(), we = c.wet.done(), me = c.meta.done();
+            attrs = {
+              aPosition: { buffer: B(pos, VB), format: 'float32x2' },
+              aUV: { buffer: B(uv, VB), format: 'float32x2' },
+              aDry: { buffer: B(new Uint8Array(dr.buffer, dr.byteOffset, dr.byteLength), VB), format: 'unorm8x4' },
+              aWet: { buffer: B(new Uint8Array(we.buffer, we.byteOffset, we.byteLength), VB), format: 'unorm8x4' },
+              aMeta: { buffer: B(me, VB), format: 'float32' }
+            };
+            stat.verts += c.nv;
+            stat.bytes += pos.byteLength + uv.byteLength + dr.byteLength + we.byteLength + me.byteLength;
+          }
+          const tris = function (ix32, solid) {
+            const idx = c.nv > 65535 ? ix32 : Uint16Array.from(ix32);
             const ib = B(idx, PX.BufferUsage.INDEX, idx instanceof Uint16Array ? 'uint16' : 'uint32');
             const mesh = new PX.Mesh({ geometry: new PX.Geometry({ attributes: attrs, indexBuffer: ib }), shader: shader });
             mesh.state = self.state;
             grp.addChild(mesh);
             if (solid) solidSet.add(mesh);
-            stat.tris += L.n / 3; stat.bytes += idx.byteLength;
-            if (solid) stat.solidTris += L.n / 3;
-          }
+            stat.tris += ix32.length / 3; stat.bytes += idx.byteLength;
+            if (solid) stat.solidTris += ix32.length / 3;
+          };
+          // the solid layers (the top one first), then the solid round shapes (the graphics chip skips what the layers
+          // already drawn hide - the trees are low down), then the see-through layers in order
+          if (c.idxO.n) tris(c.solid(), true);
+          if (c.rounds) for (const b of c.rounds.values()) grp.addChild(rounds(b));
+          if (c.idxT.n) tris(c.idxT.done(), false);
           root.addChild(grp);
           cull.push([grp, box[0], box[1], box[2], box[3]]);
           // (its growing lists let go now, not at the end of the track: less memory while the track is made)
-          c.pos = c.uv = c.dry = c.wet = c.meta = c.idxO = c.idxT = null; c.blocks = null;
+          c.pos = c.uv = c.dry = c.wet = c.meta = c.idxO = c.idxT = null; c.blocks = null; c.rounds = null;
         }
         stat.slots = Math.max(stat.slots, run.slots.length);
       }
@@ -844,12 +970,14 @@
 
     newRun();
     let ops = 0;
+    const marks = {};
     for (let k = 0; k < pairs.length; k++) {
       if (k) yield 0.12 + 0.78 * k / pairs.length;
       const d = pairs[k][0], w = pairs[k][1], o = w;
       pairs[k] = null;
       ops++;
       const meta0 = k * 16;
+      if (o.k === 'mark') { marks[o.name] = k; continue; }
       if (o.clip) {
         if (o.k === 'fill' || o.k === 'stroke') { endRun(); clipped(o, d); newRun(); }
         else rc.wet.note('clipped ' + o.k);
@@ -897,8 +1025,40 @@
       }
       // a fill or a stroke: PixiJS's shape code makes the triangles (and the texture places), then into the squares
       const subs0 = [];
-      yield* flattenSteps(o.p, subs0, 0.12 + 0.78 * k / pairs.length);
-      if (!subs0.length) continue;
+      // (version 34: a plain colour fill's whole circles - the trees' crowns, shadows and light, hundreds of thousands
+      //  at a wooded track - are taken aside as the shape is made into points: each one's middle, size, sides and way
+      //  round, its points let go at once - the browser has far less to clean up after the track is made. The solid
+      //  ones are drawn from one round shape each by the graphics chip, not as triangles of their own: a small part of
+      //  the memory and of the making, the same picture. The others - the see-through ones (drawn on their own they
+      //  would be more calls each picture) and any crossing a square's edge - are made into points again a few hundred
+      //  at a time, just as they were, and cut into triangles as before. A layer whose parts go both ways round may
+      //  have holes: its circles all go back in as points)
+      let rnd = null, sink = subs0;
+      if (o.k === 'fill' && typeof o.s === 'string') {
+        const R0 = rnd = { f: new Grow(Float64Array, 1536), n: 0, pos: false, neg: false };
+        sink = { push: function (sb) {
+          const rd = roundOf(sb);
+          if (!rd) { subs0.push(sb); return; }
+          const A = area(sb.p);
+          if (A > 0) R0.pos = true; else R0.neg = true;
+          R0.f.room(6);
+          const a = R0.f.a;
+          a[R0.f.n++] = rd[0]; a[R0.f.n++] = rd[1]; a[R0.f.n++] = rd[2]; a[R0.f.n++] = rd[3]; a[R0.f.n++] = rd[4]; a[R0.f.n++] = A > 0 ? 1 : -1;
+          R0.n++;
+        } };
+      }
+      yield* flattenSteps(o.p, sink, 0.12 + 0.78 * k / pairs.length);
+      if (rnd && rnd.n) {
+        let pos = rnd.pos, neg = rnd.neg;
+        for (let q = 0; q < subs0.length && !(pos && neg); q++) { const A = subs0[q].p.length >= 6 ? area(subs0[q].p) : 0; if (A > 0) pos = true; else if (A < 0) neg = true; }
+        if (pos && neg) {
+          // (both ways round: holes are possible - the circles back in as points, as they were)
+          const a = rnd.f.a;
+          for (let i = 0; i < rnd.f.n; i += 6) subs0.push({ p: roundPoints(a[i], a[i + 1], a[i + 2], a[i + 3], a[i + 4], a[i + 5]), closed: false });
+          rnd = null; stat.roundsBack++;
+        }
+      } else rnd = null;
+      if (!subs0.length && !(rnd && rnd.n)) continue;
       if (o.s && o.s.__stops) rc.wet.note('colour fade ' + (o.s.__rad ? 'round' : 'straight'));
 
       const sc = scaleOf(o.m || I6);
@@ -941,6 +1101,20 @@
       }
       if (cur.length) groups.push({ parts: cur });
       if (dots) for (let i = 0; i < dots.length; i += 1200) groups.push({ dots: dots.slice(i, i + 1200) });
+      // (the layer's circles: the solid ones within a square go to the round shapes, after; the others into groups,
+      //  made into points again one group at a time)
+      if (rnd) {
+        const a = rnd.f.a;
+        let rec = [];
+        rnd.most = 0;
+        for (let i = 0; i < rnd.f.n; i += 6) {
+          const x = a[i], y = a[i + 1], r = a[i + 2];
+          if (opq && Math.floor((x - r) / CELL) === Math.floor((x + r) / CELL) && Math.floor((y - r) / CELL) === Math.floor((y + r) / CELL)) { if (a[i + 3] > rnd.most) rnd.most = a[i + 3]; continue; }
+          rec.push(i);
+          if (rec.length >= 600) { groups.push({ recs: rec }); rec = []; }
+        }
+        if (rec.length) groups.push({ recs: rec });
+      }
       let pts = 0;
       for (let gi = 0; gi < groups.length; gi++) {
         if (gi) yield 0.12 + 0.78 * k / pairs.length;
@@ -949,6 +1123,10 @@
           const r = o.w * sc / 2, fs = typeof o.s === 'string' ? { color: 0xffffff, alpha: 1 } : this.style(memo, o.s, 1, o.sm, o.m);
           for (let i = 0; i < gr.dots.length; i += 2) gc.circle(gr.dots[i], gr.dots[i + 1], r);
           gc.fill(fs); pts += gr.dots.length / 2;
+        } else if (gr.recs) {
+          const a = rnd.f.a;
+          for (const i of gr.recs) { const P = roundPoints(a[i], a[i + 1], a[i + 2], a[i + 3], a[i + 4], a[i + 5]); gc.poly(P, true); pts += P.length / 2; }
+          gc.fill(st);
         } else if (o.k === 'fill') {
           if (gr.parts) { for (const q of gr.parts) { gc.poly(subs[q].p, true); pts += subs[q].p.length / 2; } gc.fill(st); }
           else { gc.poly(subs[gr.outer].p, true); gc.fill(st); pts += subs[gr.outer].p.length / 2; for (const h of gr.holes) { gc.poly(subs[h].p, true); pts += subs[h].p.length / 2; } gc.cut(); }
@@ -968,6 +1146,16 @@
         for (const b of gpu.batches) if (!b.topology || b.topology === 'triangle-list') prims.push([b.attributeOffset, b.attributeSize, b.indexOffset, b.indexSize]);
         emit(gd.vertices, gd.uvs, gd.indices, prims, dry, wet, meta0 + slot, opq);
         gpu.destroy(); gc.destroy();
+      }
+      // (then the layer's solid circles into their squares)
+      if (rnd && rnd.most) {
+        const N = baseFor(rnd.most), a = rnd.f.a;
+        for (let i = 0; i < rnd.f.n; i += 6) {
+          if (i && i % 98304 === 0) yield 0.12 + 0.78 * k / pairs.length;
+          const x = a[i], y = a[i + 1], r = a[i + 2], gx = Math.floor((x - r) / CELL), gy = Math.floor((y - r) / CELL);
+          if (gx !== Math.floor((x + r) / CELL) || gy !== Math.floor((y + r) / CELL)) continue;
+          cellOf(gx, gy).round(k, N, a[i + 3], x, y, r, a[i + 4], dry, wet);
+        }
       }
       if (pts) top.push([pts, o.k, typeof o.s === 'string' ? o.s : o.s && o.s.__src ? 'texture ' + o.s.__src.width : 'other', o.k === 'stroke' ? +(o.w * sc).toFixed(2) : 0, subs.length]);
     }
@@ -998,7 +1186,20 @@
     this.stat.uploadMs = Math.round(tu);
     this.stat.buildMs = Math.round(performance.now() - t0);
     const bg = colour(T.street ? pal.city : pal.forest).c;
-    return { root: root, cull: cull, T: T, uni: uni, memo: memo, bg: bg, sheet: sheet, solid: solidSet };
+    // (version 34, stage 3) the overlays, as PixiJS shapes of their own (drawn by the moving world, engine-live.js)
+    const ov = {};
+    for (const kk of ['ovB', 'ovO']) if (rc[kk] && rc[kk].ops.length && this.overlayOf) { try { ov[kk] = this.overlayOf(rc[kk], memo); } catch (e) { this.stat.ovFail = String(e && e.message || e); } }
+    rc.ovB = rc.ovO = null;
+    const scene = { root: root, cull: cull, T: T, uni: uni, memo: memo, bg: bg, sheet: sheet, solid: solidSet, marks: marks, layers: pairs.length, ov: ov };
+    // (and the dry line's strands, made now - behind the loading card - not when the track first dries in a race; and
+    //  the moving world's drawing programs made ready once, so none is made in the middle of a race)
+    //  (each strand a step of its own, and each program: a long track's strands, or a program made for the first time,
+    //  took a few hundred milliseconds together on a slow computer - a hitch behind the menus as the game opened)
+    if (this.dryStrands && marks.ontrack !== undefined) {
+      for (let g = 0; g < 16 && !scene.dry; g++) { yield 0.99; try { this.dryStrands(scene, T, chunks, true); } catch (e) { this.stat.dryFail = String(e && e.message || e); break; } }
+    }
+    if (this.liveWarm) for (let k = 0; k < 4 && !this.lvWarmed; k++) { yield 0.995; try { this.liveWarm(scene, k); } catch (e) { this.stat.warmFail = String(e && e.message || e); break; } }
+    return scene;
   };
 
   // (all at once: for the tests' probes)
@@ -1088,17 +1289,18 @@
     try { geos.forEach(function (g) { g.destroy(false); }); bufs.forEach(function (b) { b.destroy(); }); shaders.forEach(function (x) { x.destroy(); }); } catch (e) { /* ignore */ }
     sc.memo.forEach(function (per) { for (const k in per) { try { per[k].destroy(true); } catch (e) { /* ignore */ } } });
     this.decoDrop(sc.deco);
+    if (this.liveSceneDrop) this.liveSceneDrop(sc);
     delete this.scenes[id];
   };
   // one picture: the camera as the game's, the wetness, then the graphics chip draws it all
-  E_.frame = function (T, G, wet) {
+  E_.frame = function (T, G, wet, live) {
     // (the graphics chip's drawing reset by the browser - a phone that slept, a driver update: PixiJS puts everything
     //  back when it returns; until then today's drawing stands in)
     const gl = this.ok && this.app.renderer.gl;
     if (gl && gl.isContextLost()) { this.wasLost = true; return 'lost'; }
     // (version 33: the blocks live on the graphics chip only, so a reset lost them: made again, today's drawing
     //  standing in meanwhile)
-    if (this.wasLost) { this.wasLost = false; this.cancel(); this.dropAll(); }
+    if (this.wasLost) { this.wasLost = false; this.cancel(); this.dropAll(); if (this.liveDrop) this.liveDrop(); }
     const sc = this.scene(T);
     if (!sc) return this.job && this.job.id === T.id ? 'building' : false;
     try {
@@ -1142,6 +1344,8 @@
       this.stat.shown = shown;
       const wa = wet > 0.02 ? Math.min(1, wet) : 0;
       sc.uni.uniforms.uWet = wa;
+      // (version 34, stage 3) what moves, over the static world - the part of it the engine draws this picture
+      if (this.liveFrame) this.liveFrame(sc, T, G, live && live.upTo > 0 ? live : null);
       // (beyond the track's ground: its plain colour, darkened as the ground is in the rain)
       const sh = sc.sheet;
       this.app.renderer.background.color = sh ? mixC(sc.bg, sh.c, sh.dry + (sh.a - sh.dry) * wa) : sc.bg;
@@ -1213,5 +1417,6 @@
   // (every track's blocks let go: on a track the engine doesn't draw, or with Low graphics)
   E_.dropAll = function () { for (const id in this.scenes) this.drop(id); };
 
-  window.PixiEngine = { create: function (R) { return new Engine(R); }, version: PX.VERSION };
+  window.PixiEngine = { create: function (R) { return new Engine(R); }, version: PX.VERSION,
+    internal: { Engine: Engine, Rec: Rec, flatten: flatten, dashes: dashes, colour: colour, rgba: rgba, scaleOf: scaleOf, I6: I6, CELL: CELL } };
 })();

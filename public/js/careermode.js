@@ -69,44 +69,6 @@
     if (ch.id) { k.me = { self: false }; k.myId = ch.id; k.bench = null; }
     else { k.me = { self: true, name: ch.name, number: ch.number, country: ch.country }; k.myId = codeFor(ch.name); k.bench = d[d.length - 1]; }
   }
-  /* A career from before Version 22 racing as another team's driver (its seats were swapped): it chooses again. */
-  function needsChoice(k) {
-    if (!k.me.self && BASE[k.myId] !== k.team) return true;
-    return Object.keys(k.seats || {}).some(function (id) { return BASE[id] && k.seats[id] !== BASE[id]; });
-  }
-  /* Who races for each team: { team: [ids] } (you too; not the driver who sits out). */
-  function crews(k) {
-    const out = {};
-    Object.keys(BASE).concat(BASE[k.myId] ? [] : [k.myId]).forEach(function (id) {
-      if (id === k.bench) return;
-      const t = teamOf(k, id);
-      (out[t] || (out[t] = [])).push(id);
-    });
-    return out;
-  }
-  /* A career from before carries on with the driver chosen now, at the same team. This season's results follow the
-     cars: yours to your new name, your team-mate's car to your team-mate now, and every other car's to the driver who
-     races it now (the Ferrari car's from Bortoleto back to Hamilton, say). */
-  function reseat(k, ch) {
-    const was = crews(k), oldMe = k.myId, oldMate = mateOf(k);
-    seat(k, k.team, ch);
-    const now = crews(k), map = {};
-    map[oldMe] = k.myId;
-    if (oldMate) map[oldMate] = mateOf(k);
-    Object.keys(now).forEach(function (t) {
-      if (t === k.team) return;
-      const a = (was[t] || []).filter(function (id) { return map[id] === undefined; }), b = now[t].slice();
-      a.slice().forEach(function (id) { const j = b.indexOf(id); if (j >= 0) { map[id] = id; b.splice(j, 1); a.splice(a.indexOf(id), 1); } });
-      a.forEach(function (id, i) { if (b[i]) map[id] = b[i]; });
-    });
-    const to = function (id) { return map[id] !== undefined && map[id] !== null ? map[id] : id; }, c = k.c;
-    c.rounds.forEach(function (rd) { rd.res.forEach(function (x) { x.d = to(x.d); }); });
-    const ai = [];
-    c.aiDrivers.map(to).concat(Object.keys(BASE)).forEach(function (id) { if (id !== k.myId && id !== k.bench && ai.indexOf(id) < 0 && BASE[id]) ai.push(id); });
-    c.aiDrivers = ai;
-    c.opts.driverId = k.myId; c.opts.aiCount = ai.length;
-    if (c.paceLast) ['u', 'b'].forEach(function (f) { if (Array.isArray(c.paceLast[f])) c.paceLast[f] = c.paceLast[f].map(to); });
-  }
   function apply(k) {
     if (!k) { F1.setSeats(null); return; }
     F1.setSeats({ seats: k.seats, extra: k.me.self ? { id: k.myId, name: k.me.name, number: k.me.number, team: k.team, seat: k.bench, country: k.me.country } : null });
@@ -215,7 +177,6 @@
     if (!k) { apply(null); showNew(); }
     else { apply(k); if (k.c.done) showOffers(k); else showHub(k); }
     api.show('cmode');
-    if (k && needsChoice(k)) migrate(k);
   }
   // ---- a new career
   function showNew() {
@@ -377,8 +338,6 @@
     document.querySelector('.cm-rep-bar .m2').style.left = (MARK[1] * 100) + '%';
     $('cm-go').textContent = 'Go to round ' + (n + 1);
     $('cm-go').onclick = function () {
-      const kk = load();
-      if (kk && needsChoice(kk)) { migrate(kk); return; }
       api.fsGate(function () { const k2 = load(); if (k2 && !k2.c.done) { apply(k2); api.startRound(k2.c); } });
     };
     $('cm-standings').onclick = function () { api.showStandings(k.c); };
@@ -437,26 +396,11 @@
     chooseBox({ team: team, lead: 'You are moving to ' + F1.team(team).name + '. Choose one of its two drivers, or race under your own name.',
       back: true, pick: k.me.self ? { self: true } : { id: two(team)[0] }, me: meOf(k), done: go });
   }
-  // ---- version 22: choose your driver (a career from before, or a move to another team)
+  // ---- version 22: choose your driver (a move to another team; version 34: careers from before 22 no longer asked)
   /* Your own name's details to start from: yours if you race as yourself now. */
   function meOf(k) {
     if (k.me.self) return { name: k.me.name, number: k.me.number, country: k.me.country };
     return { name: (window.Account && window.Account.me && window.Account.me.name) || 'Driver', number: 7, country: 'Great Britain' };
-  }
-  /* A career from before Version 22 as another team's driver: the box, once; the career carries on as it was. */
-  function migrate(k) {
-    const was = !k.me.self && F1.driver(k.myId), home = was && F1.team(BASE[k.myId]), t = F1.team(k.team);
-    chooseBox({ team: k.team, pick: { id: two(k.team)[0] }, me: meOf(k),
-      lead: 'In Version 22 every driver races for their own team' + (was && home ? ', so ' + was.name + ' is back at ' + home.name : '') + '. Choose one of ' + poss(t.name) +
-        ' drivers, or race under your own name. Your career carries on from where you left off.',
-      done: function (ch) {
-        const kk = load();
-        if (!kk) return;
-        if (needsChoice(kk)) reseat(kk, ch);
-        save(kk);
-        apply(kk);
-        if (kk.c.done) showOffers(kk); else showHub(kk);
-      } });
   }
   let boxEsc = null;
   /* The box: o = { team, lead, back (a move: "Back to the offers"), pick: { id } | { self: true } (chosen first),
@@ -523,6 +467,6 @@
     init: function (a) { api = a; },
     open: open, load: load, saveSeason: saveSeason, apply: function () { apply(load()); }, clear: function () { F1.setSeats(null); },
     quali: quali, race: race, homeText: homeText, startOver: startOver,
-    hub: function () { const k = load(); if (!k) { open(); return; } apply(k); if (k.c.done) showOffers(k); else showHub(k); api.show('cmode'); if (needsChoice(k)) migrate(k); }
+    hub: function () { const k = load(); if (!k) { open(); return; } apply(k); if (k.c.done) showOffers(k); else showHub(k); api.show('cmode'); }
   };
 })();

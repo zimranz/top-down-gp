@@ -416,12 +416,16 @@
     }
   }
 
-  /* Thin air (Mexico City): say once per session, a moment after it starts (t: session time), why the car feels
-     different there. seen = {} kept by the game. */
+  /* Thin air: say once per session, a moment after it starts (t: session time), why the car feels different there.
+     Version 34: the track's own name and height (it was always Mexico City's - Kyalami's engineer talked about Mexico
+     City); where the air is only a little thinner (Interlagos, the Red Bull Ring), it says so. seen = {} kept by the
+     game. */
   function airHint(T, msgs, seen, t) {
     if (seen.air || !(T.airDown < 1) || !(t > 1.5)) return;
     seen.air = true;
-    msgs.add('THIN AIR', { sub: 'Mexico City is 2,200 m up: faster on the straights, less grip in the corners', color: '#3fb6ff', from: 'eng', key: 'air', dur: 5500 });
+    const little = T.airDown >= 0.9 ? 'a little ' : '', where = (/ Ring$/.test(T.name) ? 'The ' : '') + T.name;
+    const sub = where + ' is ' + (T.alt ? (little ? 'about ' : '') + T.alt.toLocaleString('en-GB') + ' m' : 'high') + ' up: ' + little + 'faster on the straights, ' + little + 'less grip in the corners';
+    msgs.add('THIN AIR', { sub: sub, color: '#3fb6ff', from: 'eng', key: 'air', dur: 5500 });
   }
 
   /* Version 18: your reaction time at the start of a race, from lights out (as this screen showed them) to pressing the
